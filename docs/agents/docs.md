@@ -9,8 +9,8 @@
   in `linux/restore_linux.py`), a restore step (`STEPS` in `linux/restore_linux.py`), the catalog format,
   the groups (`catalog/groups.json`), what the plan lists or leaves out of a Back up
   (`lib/Plan.ps1`), the scan (`Measure-Backup.ps1`, `Backup-Extras.ps1 -ListOnly`), or what the
-  page does (`ui/index.html`, the page API in `tests/api-cases.json`, the jobs in `lib/Jobs.ps1`)
-  changes.
+  page does (`ui/index.html`, the page API in `tests/api-cases.json`, the jobs in `lib/Jobs.ps1`,
+  a Restore in `Restore-Backup.ps1`, the to-do list in `lib/Todo.ps1`) changes.
 - `CHECKLIST.md`: the step-by-step order for moving a PC, from capture to wipe to restore. Update
   when a script is added or removed, when what a Back up leaves out changes (`lib/Plan.ps1`), or
   when the Ready check (`lib/Ready.ps1`, read through `lib/Probe.ps1`, with `Test-WipeReady.ps1`
@@ -56,9 +56,9 @@
 - Restore steps in `README.md`: `STEPS` in `linux/restore_linux.py`.
 - Configuration in `README.md`: `config.example.json`, and `Get-ConfigDefaults` and
   `Get-Options` in `lib/Common.ps1` (where options are read from, and in what order).
-- Hopover's page in `README.md` (Back up, its groups and Customize, background jobs, the token):
-  `tests/api-cases.json`, `Hopover.ps1`, `lib/Jobs.ps1`, `lib/Plan.ps1` and `MSG` in
-  `ui/index.html`.
+- Hopover's page in `README.md` (Back up, its groups and Customize, Restore and its to-do list,
+  background jobs, the token): `tests/api-cases.json`, `Hopover.ps1`, `lib/Jobs.ps1`,
+  `lib/Plan.ps1`, `Restore-Backup.ps1`, `lib/Todo.ps1` and `MSG` in `ui/index.html`.
 - Groups in `README.md`, `AGENTS.md` and `GLOSSARY.md`: `catalog/groups.json`.
 - CI jobs and their commands in `AGENTS.md` and `docs/agents/open-pr.md`:
   `.github/workflows/ci.yml`.

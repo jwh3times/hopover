@@ -1,8 +1,9 @@
-# Jobs: a Back up (and later a Restore or a Ready check) runs as a job in a child process, never in
+# Jobs: a Back up or a Restore (and later a Ready check) runs as a job in a child process, never in
 # the server's request handling. The job appends progress events, one JSON object per line, to its
 # events.jsonl; the server reads that file, so a page opened again reconnects by reading it again.
 #
-#   %LOCALAPPDATA%\Hopover\jobs\<id>\job.json       what was asked: kind, name, destination, started
+#   %LOCALAPPDATA%\Hopover\jobs\<id>\job.json       what was asked: kind, name, started, and a Back
+#                                                   up's destination or a Restore's backup (its path)
 #                                    events.jsonl   the events, in order (an event's index is its line)
 #                                    staging\       the job's working copy, removed when it ends
 #
@@ -141,6 +142,12 @@ function Close-EndedJob([string]$Dir, [string]$Code, $Details) {
         # FullName: in Windows PowerShell 5.1 a file from Get-ChildItem turns into its bare name.
         foreach ($f in @(Get-BackupFiles $job.destination $job.name)) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
     }
+    # A Restore ended part-way through unpacking leaves half a copy, unencrypted and of no use.
+    if ($job.kind -eq 'restore' -and $job.backup) {
+        $folder = Get-UnpackFolder $job.backup
+        $marker = Read-JsonFile (Join-Path $folder '.hopover-unpacked.json')
+        if ($marker -and -not $marker.complete) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
+    }
     Add-JobEvent -Path $events -Type 'job-finished' -Ok $false -Code $Code -Details $Details
     return $true
 }
@@ -231,8 +238,9 @@ function Start-JobProcess([string]$ScriptPath, [string[]]$Arguments, [securestri
 # started through the administrator prompt (UAC) once per job. It writes to the job's event log.
 # ---------------------------------------------------------------------------
 
-# The steps of each kind of job that need administrator rights.
-$JobAdminSteps = @{ backup = @('drivers') }
+# The steps of each kind of job that need administrator rights. A Restore's two are its elevated
+# passes, before the apps and after them (Restore.ps1 -Pass first, -Pass last).
+$JobAdminSteps = @{ backup = @('drivers'); restore = @('admin-first', 'admin-last') }
 
 # Points this process, and every process it starts, at the user's options file. The helper runs as
 # whoever approved the administrator prompt, possibly another account with Options of its own, so
@@ -255,11 +263,36 @@ function Invoke-AdminHelper {
         [string]$EventLog,
         [string]$AdminHelper
     )
+    $helper = Start-AdminHelper -Steps $Steps -DataDir $DataDir -StagingDir $StagingDir -EventLog $EventLog -AdminHelper $AdminHelper
+    if (-not $helper.Ran) { return $helper }
+    return (Wait-AdminHelper $helper)
+}
+
+# Starts the elevated helper as Invoke-AdminHelper does, without waiting for it: Windows asks for
+# the rights now. With -Signals (a folder) and -MigrationRoot (a Restore's unpacked copy) it holds
+# each step until Invoke-HeldAdminStep says it's due. Ran is false when the prompt was declined, or
+# the helper couldn't start (Reason says why).
+function Start-AdminHelper {
+    [CmdletBinding(PositionalBinding = $false)]
+    param(
+        [Parameter(Mandatory)][string[]]$Steps,
+        [Parameter(Mandatory)][string]$DataDir,
+        [Parameter(Mandatory)][string]$StagingDir,
+        [string]$MigrationRoot,
+        [string]$Signals,
+        [string]$EventLog,
+        [string]$AdminHelper
+    )
     $helperScript = if ($AdminHelper) { $AdminHelper } else { Join-Path $ToolRoot 'Invoke-AdminSteps.ps1' }
     $log = if ($EventLog) { Join-Path (Split-Path -Parent $EventLog) 'admin-steps.log' } else { Join-Path $env:TEMP "hopover-admin-steps-$(Get-Date -Format 'yyyyMMdd-HHmmss').log" }
     $arguments = @('-Steps', ($Steps -join ','), '-DataDir', $DataDir, '-StagingDir', $StagingDir,
         '-OptionsFile', (Get-OptionsPath), '-JobPid', $PID, '-LogFile', $log)
     if ($EventLog) { $arguments += @('-EventLog', $EventLog) }
+    if ($MigrationRoot) { $arguments += @('-MigrationRoot', $MigrationRoot) }
+    if ($Signals) {
+        New-Item -ItemType Directory -Path $Signals -Force | Out-Null
+        $arguments += @('-Signals', $Signals)
+    }
     $psi = New-ScriptStartInfo $helperScript $arguments
     if ($AdminHelper) {
         $psi.UseShellExecute = $false
@@ -276,15 +309,48 @@ function Invoke-AdminHelper {
         $reason = if ($e -is [System.ComponentModel.Win32Exception] -and $e.NativeErrorCode -eq 1223) { '' } else { $e.Message }
         return [pscustomobject]@{ Ran = $false; ExitCode = $null; Reason = $reason; Log = $null; Done = @() }
     }
-    try {
-        $p.WaitForExit()
-        $exit = $p.ExitCode
-    } finally { $p.Dispose() }
-    # The tests' stand-in declines the prompt by exiting with the same error.
-    if ($exit -eq 1223) { return [pscustomobject]@{ Ran = $false; ExitCode = $exit; Reason = ''; Log = $null; Done = @() } }
-    $done = @($Steps | Where-Object { Test-Path -LiteralPath (Join-Path $StagingDir $_) -PathType Container })
-    [pscustomobject]@{ Ran = $true; ExitCode = $exit; Reason = ''; Log = $log; Done = $done }
+    # The tests' stand-in declines the prompt by exiting at once with the same error.
+    if ($AdminHelper -and $p.WaitForExit(1500) -and $p.ExitCode -eq 1223) {
+        $p.Dispose()
+        return [pscustomobject]@{ Ran = $false; ExitCode = 1223; Reason = ''; Log = $null; Done = @() }
+    }
+    [pscustomobject]@{ Ran = $true; Process = $p; Steps = $Steps; StagingDir = $StagingDir; Signals = $Signals; Log = $log; ExitCode = $null; Reason = ''; Done = @() }
 }
+
+# Waits for a helper Start-AdminHelper started to end. Done lists the steps whose folder it left in
+# the staging folder, or with -Signals the steps it said it finished.
+function Wait-AdminHelper($Helper) {
+    try {
+        $Helper.Process.WaitForExit()
+        $exit = $Helper.Process.ExitCode
+    } finally { $Helper.Process.Dispose() }
+    if ($exit -eq 1223) { return [pscustomobject]@{ Ran = $false; ExitCode = $exit; Reason = ''; Log = $null; Done = @() } }
+    $done = if ($Helper.Signals) { @($Helper.Steps | Where-Object { Test-Path -LiteralPath (Join-Path $Helper.Signals "done-$_") }) }
+            else { @($Helper.Steps | Where-Object { Test-Path -LiteralPath (Join-Path $Helper.StagingDir $_) -PathType Container }) }
+    [pscustomobject]@{ Ran = $true; ExitCode = $exit; Reason = ''; Log = $Helper.Log; Done = $done }
+}
+
+# Lets a held step of the helper run, and waits for it: its exit code, or $null when the helper
+# ended without running it. A Restore waits as long as its step takes (installing apps can take an
+# hour); -TimeoutSeconds, for tests, gives up after that long, and throws.
+function Invoke-HeldAdminStep($Helper, [string]$Step, [int]$TimeoutSeconds = 0) {
+    $done = Join-Path $Helper.Signals "done-$Step"
+    [IO.File]::WriteAllText((Join-Path $Helper.Signals "go-$Step"), '')
+    $deadline = if ($TimeoutSeconds -gt 0) { (Get-Date).AddSeconds($TimeoutSeconds) } else { [datetime]::MaxValue }
+    while (-not (Test-Path -LiteralPath $done)) {
+        if ($Helper.Process.HasExited) { if (Test-Path -LiteralPath $done) { break }; return $null }
+        if ((Get-Date) -gt $deadline) { throw "The helper didn't finish $Step within $TimeoutSeconds seconds." }
+        Start-Sleep -Milliseconds 250
+    }
+    for ($try = 0; $try -lt 20; $try++) {
+        try { return [int](Get-Content -LiteralPath $done -Raw -ErrorAction Stop).Trim() } catch { Start-Sleep -Milliseconds 100 }
+    }
+    # It ran, but how it went can't be read: say there was a problem rather than that it went well.
+    return 1
+}
+
+# Tells a helper holding steps that none of the rest are coming.
+function Stop-HeldAdminSteps($Helper) { if ($Helper -and $Helper.Signals) { [IO.File]::WriteAllText((Join-Path $Helper.Signals 'quit'), '') } }
 
 # Runs a step's script in a process of its own, in a kill-on-close job object, with what it prints
 # going to $LogFile as well as this window once it ends. Returns the running step: Wait-StepProcess

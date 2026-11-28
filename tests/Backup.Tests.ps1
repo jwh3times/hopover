@@ -317,6 +317,12 @@ Describe 'Expand-Backup' {
         (Split-Path -Leaf $u.Folder) | Should -Be 'Backup'
     }
 
+    It 'names the folder of a renamed Backup after its file, less the extension' {
+        Get-BackupName 'E:\old\renamed.7z' | Should -BeExactly 'renamed'
+        Get-BackupName 'E:\old\pieces.7z.001' | Should -BeExactly 'pieces'
+        Get-BackupName 'E:\Laptop.hopover.7z.001' | Should -BeExactly 'Laptop'
+    }
+
     It 'calls a hopover.json whose formatVersion is not a number damaged' {
         $s = New-TestStaging
         Set-Content -LiteralPath (Join-Path $s 'hopover.json') -Value '{ "formatVersion": "two" }' -Encoding ASCII
@@ -471,6 +477,43 @@ Describe 'Find-Backup' {
 
     It 'skips other .7z files, later pieces, and anything deeper than -Depth' {
         @($found).Count | Should -Be 3
+    }
+
+    It 'lists a Backup two places reach once, newest first' {
+        (Get-Item -LiteralPath (Join-Path $tree 'F\Desktop.hopover.7z.001')).LastWriteTime = (Get-Date).AddDays(-1)
+        (Get-Item -LiteralPath (Join-Path $tree 'E\Hopover\Laptop 2026-11-20.hopover.7z')).LastWriteTime = (Get-Date)
+        $places = @([pscustomobject]@{ Path = (Join-Path $tree 'F'); Depth = 0 }, [pscustomobject]@{ Path = $tree; Depth = 2 }, [pscustomobject]@{ Path = (Join-Path $tree 'E'); Depth = 1 })
+        @(Find-BackupInPlaces $places | ForEach-Object Name) | Should -Be @('Laptop 2026-11-20', 'Desktop')
+    }
+}
+
+Describe 'Get-BackupSearchPlaces' {
+    BeforeAll {
+        $saved = $env:OneDrive
+        $env:OneDrive = Join-Path $TestDrive 'OneDrive'
+        $start = Join-Path $TestDrive 'usb\Hopover'
+        try { $places = @(Get-BackupSearchPlaces $start) } finally { $env:OneDrive = $saved }
+        function Get-Depth([string]$Path) { @($places | Where-Object { $_.Path.TrimEnd('\') -eq $Path.TrimEnd('\') } | ForEach-Object Depth) }
+    }
+
+    It 'looks at the root and the Hopover folder of the Windows drive' {
+        Get-Depth "$env:SystemDrive\" | Should -Be @(0)
+        Get-Depth "$env:SystemDrive\Hopover" | Should -Be @(1)
+    }
+
+    It 'looks two folders into Desktop, Documents and the OneDrive folder' {
+        Get-Depth ([Environment]::GetFolderPath('Desktop', 'DoNotVerify')) | Should -Be @(2)
+        Get-Depth ([Environment]::GetFolderPath('MyDocuments', 'DoNotVerify')) | Should -Be @(2)
+        Get-Depth (Join-Path $TestDrive 'OneDrive') | Should -Be @(2)
+    }
+
+    It 'looks in Downloads' {
+        @($places | Where-Object { $_.Path -match 'Downloads' -and $_.Depth -eq 2 }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'looks in the folder Hopover started from, and beside it, where the Backup sits next to its copy of Hopover' {
+        Get-Depth $start | Should -Be @(1)
+        Get-Depth (Join-Path $TestDrive 'usb') | Should -Be @(0)
     }
 }
 

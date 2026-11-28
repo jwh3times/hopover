@@ -30,6 +30,15 @@
         -List           list the steps, with their groups, and exit (-AsJson for lib\Plan.ps1)
         -IgnorePlan     restore everything, ignoring restore-plan.json
 
+    For Restore on Hopover's page (Restore-Backup.ps1), which runs it three times with one
+    administrator prompt:
+        -Pass first     elevated, before the apps: this prompt's steps but app-data
+        -Pass user      as you: this prompt's steps
+        -Pass last      elevated, once the apps are installed: app-data only
+        -EventLog       append each step's progress to this job event log (lib\Jobs.ps1)
+        -TodoFile       write what's left for you to do here, as message codes (lib\Todo.ps1)
+    Each pass keeps to the plan, and says nothing about running again from another prompt.
+
     <data>\restore-plan.json (written by Show-RestorePlan.ps1) lists steps and
     items to skip. Anything it doesn't list is restored.
 #>
@@ -49,7 +58,10 @@ param(
     [switch]$List,
     [switch]$AsJson,
     [string]$Plan,
-    [switch]$IgnorePlan
+    [switch]$IgnorePlan,
+    [ValidateSet('', 'first', 'user', 'last')][string]$Pass = '',
+    [string]$EventLog,
+    [string]$TodoFile
 )
 
 $ErrorActionPreference = 'Continue'
@@ -114,6 +126,17 @@ $Stamp    = Get-Date -Format 'yyyyMMdd-HHmmss'
 $IsAdmin  = Test-IsAdmin
 $Results  = New-Object System.Collections.Generic.List[object]
 $Manual   = New-Object System.Collections.Generic.List[string]
+$script:TodoList = New-Object System.Collections.Generic.List[object]
+
+# Something only you can do: printed at the end, and with -TodoFile kept for the page's to-do list
+# as a message code and its details (the page's string table words it). The list is named by its
+# scope: PowerShell looks names up through the callers, and a step's own $todo would hide it.
+function Add-Todo([string]$Code, $Details, [string]$Text) {
+    $Manual.Add($Text)
+    $script:TodoList.Add([ordered]@{ code = $Code; details = $(if ($null -ne $Details) { $Details } else { @{} }); text = $Text })
+}
+if ($EventLog) { . (Join-Path $scriptDir 'lib\Jobs.ps1') }
+function Send-Event { if ($EventLog) { Add-JobEvent -Path $EventLog @args } }
 
 # ---------------------------------------------------------------------------
 # Restore plan: steps and items to skip, by group id and key (see Show-RestorePlan.ps1).
@@ -224,7 +247,7 @@ $StepList = @(
     $dir = Join-Path $MigrationRoot 'drivers'
     if (-not @(Get-ChildItem -LiteralPath $dir -Recurse -Filter *.inf -ErrorAction SilentlyContinue).Count) { return "skipped: no drivers in $dir" }
     [void](Invoke-Change "pnputil /add-driver $dir\*.inf /subdirs /install" { pnputil /add-driver "$dir\*.inf" /subdirs /install | Select-Object -Last 4 | ForEach-Object { Write-Host "    $_" } })
-    $Manual.Add('Drivers: install current GPU and chipset drivers from the vendors; the exported copies are a fallback.')
+    Add-Todo 'todo-drivers' @{} 'Drivers: install current GPU and chipset drivers from the vendors; the exported copies are a fallback.'
     'done' } }
 
 @{ Name = 'drive-letters'; Admin = $true; Text = 'Reassign drive letters by label'; Run = {
@@ -286,7 +309,7 @@ $StepList = @(
         winget import -i $file --accept-package-agreements --accept-source-agreements --disable-interactivity
     })
     Update-SessionPath
-    $Manual.Add('Apps: install the "Not Available via winget" list in Installed-Apps-Catalog.md by hand.')
+    Add-Todo 'todo-apps-by-hand' @{ file = (Join-Path $DataDir 'Installed-Apps-Catalog.md') } 'Apps: install the "Not Available via winget" list in Installed-Apps-Catalog.md by hand.'
     'done' } }
 
 @{ Name = 'choco'; Admin = $true; Text = 'Install Chocolatey packages'; Run = {
@@ -328,10 +351,10 @@ $StepList = @(
     $r1 = Copy-Config (Join-Path $S 'dev\gitconfig') (Join-Path $env:USERPROFILE '.gitconfig')
     $r2 = Copy-Config (Join-Path $S 'dev\gitignore_global') (Join-Path $env:USERPROFILE '.gitignore_global')
     $npm = Join-Path $S 'dev\npmrc'
-    if (Test-Path -LiteralPath $npm) { $Manual.Add('npm: run "npm login" (the auth token was not exported).') }
+    if (Test-Path -LiteralPath $npm) { Add-Todo 'todo-npm-login' @{} 'npm: run "npm login" (the auth token was not exported).' }
     if (Test-Tool gh) {
         gh auth status 2>$null | Out-Null
-        if ($LASTEXITCODE -ne 0) { $Manual.Add('GitHub: run "gh auth login" before the repos step if cloning prompts for credentials.') }
+        if ($LASTEXITCODE -ne 0) { Add-Todo 'todo-gh-login' @{} 'GitHub: run "gh auth login" before the repos step if cloning prompts for credentials.' }
     }
     "gitconfig $r1; gitignore_global $r2" } }
 
@@ -358,7 +381,10 @@ $StepList = @(
             }
         }
     }
-    $Manual.Add("Repos: put back gitignored local files with -Steps dev-extras (listed in settings\dev\repos.md).")
+    # The dev-extras step puts them back; say so only when this run doesn't run it.
+    if ($repos.Count -and $RunNames -notcontains 'dev-extras') {
+        Add-Todo 'todo-repos-local-files' @{ file = (Join-Path $S 'dev\repos.md') } "Repos: put back gitignored local files with -Steps dev-extras (listed in settings\dev\repos.md)."
+    }
     "cloned $cloned, already there $skipped" + $(if ($notes.Count) { '; ' + ($notes -join '; ') } else { '' }) } }
 
 @{ Name = 'dev-extras'; Admin = $false; Text = 'Untracked dev folders, local .env files, patches'; Run = {
@@ -371,7 +397,7 @@ $StepList = @(
             $into = Join-Path $DevRoot '_restored-patches'
             if (-not $DryRun) { New-Item -ItemType Directory -Path $into -Force -ErrorAction SilentlyContinue | Out-Null }
             if (Expand-Extra $zip $into) { $n++ }
-            $Manual.Add("Uncommitted changes from the old PC are in $into; apply with: git -C <repo> apply <file>.patch")
+            Add-Todo 'todo-patches' @{ path = $into } "Uncommitted changes from the old PC are in $into; apply with: git -C <repo> apply <file>.patch"
             continue
         }
         if (-not $DryRun) { New-Item -ItemType Directory -Path $DevRoot -Force -ErrorAction SilentlyContinue | Out-Null }
@@ -429,7 +455,7 @@ $StepList = @(
     foreach ($m in $psList) {
         if (-not (Get-Module -ListAvailable -Name $m)) { [void](Invoke-Change "Install-Module $m -Scope CurrentUser" { Install-Module $m -Scope CurrentUser -Force }) }
     }
-    if ($missing.Count) { $Manual.Add("Dev packages: install $($missing -join ', ') and rerun -Steps dev-packages.") }
+    if ($missing.Count) { Add-Todo 'todo-dev-tools' @{ tools = @($missing) } "Dev packages: install $($missing -join ', ') and rerun -Steps dev-packages." }
     ($done -join ', ') + $(if ($missing.Count) { "; waiting on: $($missing -join ', ')" } else { '' }) } }
 
 @{ Name = 'vscode'; Admin = $false; Text = 'VS Code extensions and settings'; Run = {
@@ -481,7 +507,9 @@ $StepList = @(
             if (Invoke-Change "claude mcp add --transport $($cfg.type) $($prop.Name) $($cfg.url) --scope user" { claude mcp add --transport $cfg.type $prop.Name $cfg.url --scope user | Out-Null }) { $added++ }
         }
     }
-    $Manual.Add('Claude Code: sign in, reinstall skills (settings\claude\skills.md) and plugins (settings\claude\plugins), and re-add project MCP servers from settings\claude\mcp-servers.json.')
+    if (Test-Path -LiteralPath (Join-Path $S 'claude')) {
+        Add-Todo 'todo-claude' @{} 'Claude Code: sign in, reinstall skills (settings\claude\skills.md) and plugins (settings\claude\plugins), and re-add project MCP servers from settings\claude\mcp-servers.json.'
+    }
     ($res -join '; ') + "; $n hook/theme file(s); $mem memory file(s); desktop config $r; $added MCP server(s) added" } }
 
 @{ Name = 'codex'; Admin = $false; Text = 'Codex config'; Run = {
@@ -491,23 +519,27 @@ $StepList = @(
         $res += "$($f.Name) $(Copy-Config $f.FullName (Join-Path $c $f.Name))"
     }
     $n = Copy-ConfigDir (Join-Path $S 'codex\rules') (Join-Path $c 'rules')
-    $Manual.Add('Codex: sign in (auth.json was not exported) and reinstall skills listed in settings\codex\skills.md.')
+    if (Test-Path -LiteralPath (Join-Path $S 'codex')) {
+        Add-Todo 'todo-codex' @{} 'Codex: sign in (auth.json was not exported) and reinstall skills listed in settings\codex\skills.md.'
+    }
     ($res -join '; ') + "; $n rule file(s)" } }
 
 @{ Name = 'app-data'; Admin = $null; Text = 'App data and excluded file types from the extras archive'; Run = {
     $items = @(Get-ExtrasItems | Where-Object { ($_.Name -like 'app-*' -or $_.Name -like 'excluded-types-*') -and $_.File -and $_.Status -in $ArchivedStatus } | Where-Object { Test-Planned 'extras' $_.Name })
     if (-not $items.Count) { return "skipped: no app items in $Extras\manifest.json" }
-    $done = @(); $waiting = @(); $other = 0
+    $done = @(); $waiting = @(); $waitingNames = @(); $other = 0
     foreach ($i in $items) {
         # Program Files items need admin; everything else is restored as you, not as Administrators.
         if ([bool]$i.Admin -ne $IsAdmin) { $other++; continue }
         $target = [Environment]::ExpandEnvironmentVariables($i.RestoreTo).TrimEnd('\')
         $into   = if ($i.Kind -eq 'folder') { Split-Path -Parent $target } else { $target }
         if ($into -match '^[A-Za-z]:$') { $into += '\' }
-        if (-not (Test-Path -LiteralPath $into)) { $waiting += "$($i.Name) (needs $into)"; continue }
+        if (-not (Test-Path -LiteralPath $into)) { $waiting += "$($i.Name) (needs $into)"; $waitingNames += $i.Name; continue }
         if (Expand-Extra (Join-Path $Extras $i.File) $into) { $done += $i.Name }
     }
-    if ($waiting.Count) { $Manual.Add("App data waiting on the app or drive: $($waiting -join ', '). Install/launch it, then rerun -Steps app-data$(if ($IsAdmin) { ' (elevated)' })") }
+    if ($waiting.Count) {
+        Add-Todo 'todo-app-data-waiting' @{ items = @($waitingNames); elevated = $IsAdmin } "App data waiting on the app or drive: $($waiting -join ', '). Install/launch it, then rerun -Steps app-data$(if ($IsAdmin) { ' (elevated)' })"
+    }
     $otherNote = if ($other) { "; $other item(s) for the $(if ($IsAdmin) { 'normal' } else { 'elevated' }) pass" } else { '' }
     "restored $($done.Count)$(if ($waiting.Count) { ", waiting on $($waiting.Count)" })$otherNote" } }
 
@@ -556,7 +588,7 @@ function Restore-Env([string]$Scope) {
         Update-SessionPath
     }
     $missingSecrets = @(@($data.SecretNames) | Where-Object { $_ -and -not [Environment]::GetEnvironmentVariable($_, $Scope) })
-    if ($missingSecrets.Count) { $Manual.Add("Secrets: set $Scope env vars from your password manager: $($missingSecrets -join ', ')") }
+    if ($missingSecrets.Count) { Add-Todo 'todo-secrets' @{ scope = $lower; names = @($missingSecrets) } "Secrets: set $Scope env vars from your password manager: $($missingSecrets -join ', ')" }
     "$set var(s) set, $($add.Count) PATH entr(ies) added" + $(if ($missingSecrets.Count) { "; $($missingSecrets.Count) secret(s) to set" } else { '' })
 }
 
@@ -599,26 +631,40 @@ if ($PlanData) {
     Write-Host 'Plan: none (no restore-plan.json); restoring everything' -ForegroundColor Cyan
 }
 $explicit = $Steps -notcontains 'all'
+# The steps after the apps: app data under Program Files needs its app installed first, so
+# Hopover's page runs them in a last elevated pass.
+$AfterApps = @('app-data')
 $deferred = @()
+$RunNames = @()
 foreach ($step in $StepList) {
     if ($explicit -and $Steps -notcontains $step.Name) { continue }
+    if ($Pass -eq 'first' -and $AfterApps -contains $step.Name) { continue }
+    if ($Pass -eq 'last' -and $AfterApps -notcontains $step.Name) { continue }
     # Naming a step with -Steps runs it even when the plan turns it off.
     if (-not $explicit -and $PlanSkipSteps -contains $step.Name) { $Results.Add([pscustomobject]@{ Step = $step.Name; Status = 'skipped by plan' }); continue }
     if ($null -ne $step.Admin -and $step.Admin -ne $IsAdmin) { $deferred += $step.Name; continue }
+    $RunNames += $step.Name
+}
+foreach ($step in @($StepList | Where-Object { $RunNames -contains $_.Name })) {
     Write-Host ''
     Write-Host "== $($step.Name): $($step.Text)" -ForegroundColor Cyan
+    Send-Event -Type 'step-started' -Step $step.Name
     $script:PlanHits = 0
     try { $status = [string](& $step.Run | Select-Object -Last 1) } catch { $status = "FAILED: $($_.Exception.Message)" }
     if (-not $status) { $status = 'done' }
     if ($script:PlanHits) { $status += "; $($script:PlanHits) item(s) skipped by plan" }
     $Results.Add([pscustomobject]@{ Step = $step.Name; Status = $status })
     Write-Host "  -> $status" -ForegroundColor $(if ($status -like 'FAILED*') { 'Red' } elseif ($status -like 'skipped*' -or $status -like 'partly*') { 'Yellow' } else { 'Green' })
+    $failed = $status -like 'FAILED*'
+    if ($failed) { Send-Event -Type 'message' -Step $step.Name -Code 'restore-step-failed' -Details @{ status = $status } }
+    Send-Event -Type 'step-finished' -Step $step.Name -Ok (-not $failed)
 }
+if ($TodoFile) { [IO.File]::WriteAllText($TodoFile, (ConvertTo-Json -InputObject @($script:TodoList.ToArray()) -Depth 6), $Utf8) }
 
 Write-Host ''
 Write-Host 'Summary' -ForegroundColor Cyan
 foreach ($r in $Results) { Write-Host ("  {0,-15} {1}" -f $r.Step, $r.Status) }
-if ($deferred.Count) {
+if ($deferred.Count -and -not $Pass) {
     $how = if ($IsAdmin) { 'a normal (non-elevated) prompt' } else { 'an elevated prompt' }
     Write-Host ''
     Write-Host "Run again from $how for: $($deferred -join ', ')" -ForegroundColor Yellow
@@ -631,7 +677,10 @@ if ($Manual.Count) {
 if (-not $DryRun) { Stop-Transcript | Out-Null; Write-Host "Log: $log" }
 Remove-DryRunCopy
 if ($unpackedCopy) {
+    # Hopover's page lists it, with its size, until I'm done deletes it.
+    . (Join-Path $scriptDir 'lib\Todo.ps1')
+    [void](Save-RestoreTodo $Backup $unpackedCopy $null)
     Write-Host ''
     Write-Host "The unpacked copy in $unpackedCopy holds this Backup's files unencrypted, passwords and keys included." -ForegroundColor Yellow
-    Write-Host "Your next runs reuse it. Once the restore is finished, delete it: Remove-Item -Recurse -LiteralPath '$unpackedCopy'" -ForegroundColor Yellow
+    Write-Host "Your next runs reuse it. Once the restore is finished, click I'm done on Hopover's page (Hopover.cmd), or delete it yourself: Remove-Item -Recurse -LiteralPath '$unpackedCopy'" -ForegroundColor Yellow
 }

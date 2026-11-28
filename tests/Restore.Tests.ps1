@@ -28,8 +28,13 @@ BeforeAll {
     Set-Content -LiteralPath (Join-Path $staging 'data\settings\dev\gitconfig') -Value "[user]`n`tname = Fixture User" -Encoding ASCII
     Set-Content -LiteralPath (Join-Path $TestDrive 'app\FixtureApp\settings.txt') -Value 'fixture settings' -Encoding ASCII
     & (Join-Path $env:SystemRoot 'System32\tar.exe') -a -c -f (Join-Path $staging 'extras\app-fixture.zip') -C (Join-Path $TestDrive 'app') FixtureApp
-    $item = @{ Name = 'app-fixture'; File = 'app-fixture.zip'; Status = 'ok'; Kind = 'folder'; Admin = $Elevated; RestoreTo = '%LOCALAPPDATA%\FixtureApp' }
-    Set-Content -LiteralPath (Join-Path $staging 'extras\manifest.json') -Value (ConvertTo-Json @{ Items = @($item) } -Depth 4) -Encoding UTF8
+    # app-waiting's app isn't installed, so its data waits for it, on the to-do list.
+    Copy-Item -LiteralPath (Join-Path $staging 'extras\app-fixture.zip') -Destination (Join-Path $staging 'extras\app-waiting.zip')
+    $items = @(
+        @{ Name = 'app-fixture'; File = 'app-fixture.zip'; Status = 'ok'; Kind = 'folder'; Admin = $Elevated; RestoreTo = '%LOCALAPPDATA%\FixtureApp' }
+        @{ Name = 'app-waiting'; File = 'app-waiting.zip'; Status = 'ok'; Kind = 'folder'; Admin = $Elevated; RestoreTo = '%LOCALAPPDATA%\NotInstalled\Data' }
+    )
+    Set-Content -LiteralPath (Join-Path $staging 'extras\manifest.json') -Value (ConvertTo-Json @{ Items = $items } -Depth 4) -Encoding UTF8
     $BackupFile = Join-Path $TestDrive 'Fixture PC.hopover.7z'
     Push-Location $staging
     try { & $SevenZip a -t7z '-pcorrect horse battery' -mhe=on $BackupFile * | Out-Null } finally { Pop-Location }
@@ -104,6 +109,12 @@ Describe 'Restore.ps1 -Backup, for real' {
         $run.Output | Should -Match 'unencrypted'
     }
 
+    It 'puts that copy on Hopover''s to-do list, so I''m done on the page deletes it' {
+        $todo = Read-JsonFile (Join-Path $p.AppData 'Hopover\todo.json')
+        $todo.copy | Should -Be $p.Unpacked
+        $todo.backup.path | Should -Be $BackupFile
+    }
+
     It 'reuses that copy on the next run, a dry run included' {
         $again = Invoke-Restore $p
         $again.ExitCode | Should -Be 0
@@ -136,6 +147,85 @@ Describe 'Restore.ps1 -Backup with the password piped in' {
         $out = Get-Content -LiteralPath $stdout -Raw
         $child.ExitCode | Should -Be 0 -Because $out
         $out | Should -Match 'unpacked for this dry run'
+    }
+}
+
+Describe 'Restore.ps1 -Pass, the three passes of a Restore from the page' {
+    It 'leaves app-data out of the first pass, and runs only app-data in the last' {
+        $first = Invoke-Restore (New-Profile) -Arguments @('-DryRun', '-Pass', 'first')
+        $first.ExitCode | Should -Be 0 -Because $first.Output
+        $first.Output | Should -Not -Match '(?m)^== app-data:'
+        $first.Output | Should -Match '(?m)^== [a-z-]+: ' -Because 'the rest of this prompt''s steps run'
+        $last = Invoke-Restore (New-Profile) -Arguments @('-DryRun', '-Pass', 'last')
+        $last.ExitCode | Should -Be 0 -Because $last.Output
+        @([regex]::Matches($last.Output, '(?m)^== ([a-z-]+): ') | ForEach-Object { $_.Groups[1].Value }) | Should -Be @('app-data')
+    }
+
+    It 'says nothing about running again from another prompt, since the other passes do that' {
+        (Invoke-Restore (New-Profile) -Arguments @('-DryRun')).Output | Should -Match 'Run again from'
+        $pass = Invoke-Restore (New-Profile) -Arguments @('-DryRun', '-Pass', 'user')
+        $pass.ExitCode | Should -Be 0 -Because $pass.Output
+        $pass.Output | Should -Match '(?m)^Summary' -Because 'the pass ran to its end'
+        $pass.Output | Should -Not -Match 'Run again from'
+    }
+
+    It 'writes what is left to do as message codes, and each step''s progress as job events' {
+        $p = New-Profile
+        $todo = Join-Path $p.Home 'todo.json'
+        $events = Join-Path $p.Home 'events.jsonl'
+        $run = Invoke-Restore $p -Arguments @('-DryRun', '-Pass', 'user', '-Steps', 'app-data', '-TodoFile', $todo, '-EventLog', $events)
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        $items = @(Read-JsonList $todo)
+        $items.Count | Should -Be 1
+        $items[0].code | Should -Be 'todo-app-data-waiting'
+        @($items[0].details.items) | Should -Be @('app-waiting')
+        $types = @(Get-Content -LiteralPath $events | ConvertFrom-Json | ForEach-Object { "$($_.type):$($_.step):$($_.ok)" })
+        $types | Should -Be @('step-started:app-data:', 'step-finished:app-data:True')
+    }
+}
+
+Describe 'Invoke-AdminSteps.ps1 holding a Restore''s two passes' {
+    BeforeAll {
+        . (Join-Path $root 'lib\Jobs.ps1')
+        # A Restore's unpacked copy, the folder the job and the helper talk through, and the helper
+        # started as a Restore starts it (without the prompt: these steps don't need the rights).
+        $p = New-Profile
+        $saved = @{ LOCALAPPDATA = $env:LOCALAPPDATA; USERPROFILE = $env:USERPROFILE; TEMP = $env:TEMP; TMP = $env:TMP }
+        $env:LOCALAPPDATA = $p.AppData; $env:USERPROFILE = $p.Home; $env:TEMP = $p.Temp; $env:TMP = $p.Temp
+        try {
+            [void](Expand-Backup -Path $BackupFile -Password $pw -SevenZip $SevenZip)
+            $signals = Join-Path $p.Home 'admin'
+            $events = Join-Path $p.Home 'events.jsonl'
+            $helper = Start-AdminHelper -Steps 'admin-first', 'admin-last' -DataDir (Join-Path $p.Unpacked 'data') -StagingDir $signals -MigrationRoot $p.Unpacked `
+                -Signals $signals -EventLog $events -AdminHelper (Join-Path $root 'Invoke-AdminSteps.ps1')
+        } finally {
+            foreach ($k in $saved.Keys) { Set-Item -Path "env:$k" -Value $saved[$k] }
+        }
+        function Get-Steps { @(Read-JobEvents $events).Events | Where-Object { $_.type -like 'step-*' } | ForEach-Object { "$($_.type):$($_.step)" } }
+    }
+    AfterAll { if ($helper.Process -and -not $helper.Process.HasExited) { $helper.Process.Kill() } }
+
+    It 'holds each step until the job says it''s due, then runs Restore.ps1''s first pass and says it''s done' {
+        $helper.Ran | Should -BeTrue
+        Start-Sleep -Seconds 3
+        @(Get-Steps).Count | Should -Be 0 -Because 'nothing runs before the job says so'
+        Invoke-HeldAdminStep $helper 'admin-first' -TimeoutSeconds 180 | Should -Be 0
+        $steps = @(Get-Steps)
+        $steps[0] | Should -Be 'step-started:admin-first'
+        $steps[-1] | Should -Be 'step-finished:admin-first'
+        # A step of this prompt's pass (the tests run the helper without the rights it would have).
+        $ours = if ($Elevated) { 'hosts' } else { 'git-config' }
+        $steps | Should -Contain "step-started:$ours" -Because 'Restore.ps1''s own steps report through the same log'
+        $steps | Should -Not -Contain 'step-started:app-data' -Because 'app data waits for the last pass'
+        Join-Path $signals 'todo-admin-first.json' | Should -Exist
+    }
+
+    It 'ends without the steps still held when the job says none are coming' {
+        Stop-HeldAdminSteps $helper
+        $helper.Process.WaitForExit(30000) | Should -BeTrue
+        @(Get-Steps) | Should -Not -Contain 'step-started:admin-last'
+        Join-Path $signals 'done-admin-last' | Should -Not -Exist
+        Join-Path $signals 'done-admin-first' | Should -Exist -Because 'the step it ran says it is done'
     }
 }
 

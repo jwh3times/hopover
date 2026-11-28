@@ -90,6 +90,8 @@ main h2 { font-size: 20px; margin: 0; font-weight: 600; }
 .group-row input { margin: 3px 0 0; }
 .group-row .body { flex: 1; min-width: 0; }
 .group-row .hint { color: var(--muted); font-size: 12.5px; }
+.group-row.done .body { text-decoration: line-through; color: var(--muted); }
+.home h3 .hint { color: var(--muted); font-weight: 400; font-size: 13px; }
 .empty { color: var(--faint); padding: 10px 12px; }
 
 table.summary { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
@@ -602,14 +604,17 @@ const MSG = {
   'backup-failed': d => `The Backup wasn't made: ${d.reason}`,
   'backup-file': d => `${d.path} (${size(d.bytes)})`,
   'admin-skipped': d => `${d.reason ? `Hopover couldn't get administrator rights (${d.reason})` : 'Administrator rights weren\'t given'}, so this Backup leaves out: ${(d.steps || []).join(', ')}. To include them, start the Back up again and choose Yes when Windows asks.`,
-  'admin-failed': d => `The part of Hopover with administrator rights stopped before it saved: ${(d.steps || []).join(', ')}, so this Backup leaves them out. The details are in ${d.log}.`,
-  'step-problem': d => `This step reported a problem (exit code ${d.exitCode}), so the Backup may be missing some of it. ${d.log ? `The details are in ${d.log}.` : 'Hopover\'s window shows the details.'}`,
+  'admin-failed': d => d.kind === 'restore'
+    ? `The part of Hopover with administrator rights stopped before: ${(d.steps || []).map(s => stepText(s, 'restore')).join(', ')}, so those didn't run. The details are in ${d.log}. To run them, restore again.`
+    : `The part of Hopover with administrator rights stopped before it saved: ${(d.steps || []).join(', ')}, so this Backup leaves them out. The details are in ${d.log}.`,
+  'step-problem': d => `This step reported a problem (exit code ${d.exitCode}), so ${d.kind === 'restore' ? 'some of it may not have been restored' : 'the Backup may be missing some of it'}. ${d.log ? `The details are in ${d.log}.` : 'Hopover\'s window shows the details.'}`,
   'left-out-secrets': d => `Left out because this Backup isn't encrypted (they hold passwords and keys): ${(d.items || []).join(', ')}.`,
   'only-some-steps': d => `This Backup holds only: ${(d.captured || []).join(', ') || 'Hopover\'s Options'}.`,
   'staging-not-removed': d => `Couldn't remove the working copy in ${d.path}. It holds an unencrypted copy of everything in the Backup: delete it yourself.`,
   // how a job ended without finishing
   // (the page adds the job's kind to their details)
-  'job-stopped': d => `Stopped${d.kind === 'backup' ? '. No Backup was made, and' : ', and'} what it had done so far was removed.`,
+  'job-stopped': d => d.kind === 'restore' ? 'Stopped. What it had restored so far stays, and restoring again carries on from there: every step is safe to run again.'
+    : `Stopped${d.kind === 'backup' ? '. No Backup was made, and' : ', and'} what it had done so far was removed.`,
   'job-ended': d => `The ${t('kind-' + d.kind)} ended unexpectedly (exit code ${d.exitCode})${d.kind === 'backup' ? ', so no Backup was made' : ''}. Hopover's window shows why.`,
   'job-interrupted': d => `Hopover was closed while this was running, so it stopped${d.kind === 'backup' ? '. No Backup was made, unless it had finished packing it' : ''}.`,
   // the API's refusals
@@ -640,9 +645,9 @@ const MSG = {
   'last-job': d => `Last ${t('kind-' + d.kind)}, "${d.name}": ${{ finished: 'finished', failed: 'didn\'t finish', stopped: 'stopped' }[d.status] || d.status}.`,
   'working': d => `Working… ${d.percent}%. You can close this tab; opening Hopover again comes back here.`,
   'stop-title': d => `Stop the ${t('kind-' + d.kind)}?`,
-  'stop-text': d => `${d.kind === 'backup' ? 'The Backup won\'t be made, and what' : 'What'} Hopover has done so far is removed. You can start again afterwards.`,
+  'stop-text': d => d.kind === 'restore' ? 'What Hopover has restored so far stays. You can restore again afterwards, and it carries on.'
+    : `${d.kind === 'backup' ? 'The Backup won\'t be made, and what' : 'What'} Hopover has done so far is removed. You can start again afterwards.`,
   'not-yet-ready-check': () => 'Check I\'m ready comes in a later version. For now, run .\\Test-WipeReady.ps1 -Backup "<your Backup file>" in PowerShell, from the Hopover folder.',
-  'not-yet-restore': () => 'Restore from the page comes in a later version. For now, run .\\Restore.ps1 -Backup "<the .hopover.7z file>" in PowerShell, from the Hopover folder.',
   'password-warning': () => 'Hopover can\'t recover a forgotten password, and nobody else can either. Keep it in your password manager.',
   // the scan, the groups and Customize
   'kind-scan': () => 'Look through this PC',
@@ -667,11 +672,72 @@ const MSG = {
   'groups-intro': () => 'What Hopover found on this PC. Turn off what you don\'t want back: the Back up leaves it out, and the restore skips it.',
   'groups-none': () => 'Hopover found nothing here to back up.',
   'big-item': () => 'over 50 GB',
-  'customize-meta': d => `Customize: everything a Back up of ${d.computer} would hold`
+  'customize-meta': d => `Customize: everything a Back up of ${d.computer} would hold`,
+  // a Restore
+  'kind-restore': () => 'Restore',
+  'restore-started': d => `Restoring from ${d.path}.`,
+  'restore-made': d => `Restored from "${d.name}".` + (d.todo ? ` ${d.todo === 1 ? 'One thing is' : `${d.todo} things are`} left for you to do: the list is on Hopover's start page.` : ''),
+  'restore-failed': d => `The restore stopped: ${d.reason}`,
+  'restore-elevated': () => 'Hopover is running with administrator rights, so what it restores as you would belong to Administrators instead. Close Hopover, then double-click Hopover.cmd (not "Run as administrator").',
+  'restore-admin-skipped': d => `${d.reason ? `Hopover couldn't get administrator rights (${d.reason})` : 'Administrator rights weren\'t given'}, so the steps that need them didn't run. To run them, restore again and choose Yes when Windows asks.`,
+  'restore-step-failed': d => `This step failed: ${d.status}`,
+  'backup-wrong-password': d => `That password doesn't open "${d.name}". Check it, and try again.`,
+  'backup-password-needed': d => `"${d.name}" is encrypted: type its password.`,
+  'backup-missing': d => `There is no Backup at ${d.path}. Connect the drive it's on, or choose it again.`,
+  'backup-damaged': d => `${d.path || d.name} isn't a Backup Hopover can open. It may be damaged, or not a Backup at all.`,
+  'backup-newer': () => 'This Backup was made by a newer Hopover. Download the latest Hopover, and restore with that.',
+  'backup-path-missing': () => 'Choose the Backup to restore.',
+  'backup-path-not-whole': d => `Give the Backup's whole path, starting with its drive, not "${d.path}".`,
+  'looking-for-backups': () => 'Looking for Backups on this PC\'s drives, and in Desktop, Documents, Downloads and OneDrive…',
+  'no-backups-found': () => 'Hopover found no Backup on this PC\'s drives or in your folders. Connect the drive it\'s on and look again, or use Choose file… for one kept anywhere else, or renamed.',
+  'restore-admin-note': () => 'Windows asks for administrator rights once, as the restore starts: choose Yes. Hopover then restores the drivers and Windows settings, your apps and their settings, then the app data that needs the apps installed first.',
+  'step-restore-open': () => 'Opening the Backup',
+  'step-restore-unpack': () => 'Unpacking the Backup',
+  'step-restore-admin-first': () => 'The steps that need administrator rights',
+  'step-restore-admin-last': () => 'App data that needs administrator rights, now the apps are installed',
+  'step-restore-drivers': () => 'Installing drivers',
+  'step-restore-drive-letters': () => 'Giving the drives their letters back',
+  'step-restore-prefs': () => 'Windows settings',
+  'step-restore-winget': () => 'Installing your apps',
+  'step-restore-choco': () => 'Installing Chocolatey packages',
+  'step-restore-env-machine': () => 'System environment variables',
+  'step-restore-env-user': () => 'Your environment variables',
+  'step-restore-hosts': () => 'The hosts file',
+  'step-restore-git-config': () => 'Git and npm settings',
+  'step-restore-repos': () => 'Cloning your repos',
+  'step-restore-dev-extras': () => 'Your repos\' local files',
+  'step-restore-dev-packages': () => 'Developer packages',
+  'step-restore-vscode': () => 'VS Code',
+  'step-restore-terminal': () => 'Windows Terminal',
+  'step-restore-claude': () => 'Claude Code',
+  'step-restore-codex': () => 'Codex',
+  'step-restore-app-data': () => 'Your apps\' data',
+  'step-restore-docker-volumes': () => 'Docker volumes',
+  'restore-try-again': () => 'Try again',
+  // the to-do list a Restore leaves
+  'todo-title': () => 'Still to do after your restore',
+  'todo-intro': () => 'Only you can do these. Tick each one when it\'s done; Hopover shows this list until every item is ticked.',
+  'todo-copy': d => `The unpacked copy of the Backup, in ${d.path}, takes ${size(d.bytes)}. It holds the Backup's files unencrypted, passwords and keys included. Hopover deletes it when you click I'm done, or tick the last item.`,
+  'todo-copy-gone': () => 'The unpacked copy has been deleted.',
+  'todo-not-found': () => 'That item isn\'t on the to-do list any more.',
+  'copy-not-removed': d => `The unpacked copy couldn't be deleted: ${d.reason}`,
+  'todo-drivers': () => 'Install the current graphics and chipset drivers from their makers\' websites. The drivers Hopover restored are only a fallback.',
+  'todo-apps-by-hand': d => `Install the apps winget can't, listed under "Not Available via winget" in ${d.file} (it goes with the unpacked copy).`,
+  'todo-npm-login': () => 'Sign in to npm: run npm login. Its token wasn\'t saved in the Backup.',
+  'todo-gh-login': () => 'Sign in to GitHub: run gh auth login.',
+  'todo-repos-local-files': d => `Put back your repos' gitignored local files, listed in ${d.file}.`,
+  'todo-patches': d => `Apply the uncommitted changes from the old PC, saved as patches in ${d.path}: git -C <repo> apply <file>.patch`,
+  'todo-dev-tools': d => `Install ${(d.tools || []).join(', ')}, then restore again for their packages.`,
+  'todo-claude': () => 'Claude Code: sign in, reinstall your skills and plugins, and add back your projects\' MCP servers.',
+  'todo-codex': () => 'Codex: sign in, and reinstall your skills.',
+  'todo-app-data-waiting': d => `Install the apps these belong to (or open them once), then restore again: ${(d.items || []).join(', ')}.`,
+  'todo-secrets': d => `Set these ${d.scope === 'machine' ? 'system' : 'user'} environment variables from your password manager: ${(d.names || []).join(', ')}.`,
+  'todo-admin-skipped': () => 'Restore again, and choose Yes when Windows asks for administrator rights: the steps that need them didn\'t run.'
 };
 const groupText = id => MSG['group-' + id] ? t('group-' + id) : id;
 function t(code, details) { const f = MSG[code]; return f ? f(details || {}) : code; }
-const stepText = s => MSG['step-' + s] ? t('step-' + s) : s;
+// A step's words, the kind of job's own first: a Restore's drivers step installs them.
+const stepText = (s, kind) => MSG[`step-${kind}-${s}`] ? t(`step-${kind}-${s}`) : MSG['step-' + s] ? t('step-' + s) : s;
 const kindText = k => MSG['kind-' + k] ? t('kind-' + k) : k;
 
 // ---------- home ----------
@@ -797,11 +863,111 @@ function renderHomeStart(note) {
     el('div', { class: 'cards' },
       card('Back up', 'Save this PC\'s apps, settings and files into one encrypted file that you keep somewhere safe.', () => renderBackupForm()),
       card('Check I\'m ready', 'Before you wipe this PC: make sure the Backup is good and somewhere the wipe won\'t reach.', () => renderHomeStart(t('not-yet-ready-check'))),
-      card('Restore', 'Put a Backup onto this PC: apps, settings and files.', () => renderHomeStart(t('not-yet-restore')))),
+      card('Restore', 'Put a Backup onto this PC: apps, settings and files.', () => renderRestoreForm())),
     note ? el('div', { class: 'note' }, note) : null,
+    todoSection(),
     last && last.status !== 'running' ? el('div', { class: 'note' },
       t('last-job', last) + ' ',
       el('button', { class: 'btn small', onclick: () => followJob(last) }, 'Show what happened')) : null);
+}
+
+// ---------- Restore ----------
+const when = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); };
+const samePath = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+// Pick a Backup (found on the drives and in the user's folders, or chosen with the file dialog),
+// type its password once, and restore. $chosen keeps the pick when the page comes back to it.
+function renderRestoreForm(chosen, problem) {
+  let picked = chosen || null, found = [];
+  const list = el('div', {}, el('div', { class: 'hint' }, t('looking-for-backups')));
+  const pw = el('input', { type: 'password', autocomplete: 'current-password', 'aria-label': 'Password' });
+  const show = el('button', { class: 'btn', 'aria-label': 'Show or hide the password', onclick: () => {
+    pw.type = pw.type === 'password' ? 'text' : 'password'; show.textContent = pw.type === 'password' ? 'Show' : 'Hide'; } }, 'Show');
+  const msg = el('div');
+  const say = text => msg.replaceChildren(text ? el('div', { class: 'error' }, text) : '');
+  const draw = () => {
+    const all = picked && !found.some(b => samePath(b.path, picked.path)) ? [picked, ...found] : found;
+    if (!all.length) { list.replaceChildren(el('div', { class: 'hint' }, t('no-backups-found'))); return; }
+    list.replaceChildren(el('div', { class: 'group-rows', role: 'radiogroup' }, all.map(b =>
+      el('div', { class: 'group-row', onclick: () => { picked = b; draw(); } },
+        el('input', { type: 'radio', name: 'backup', checked: !!picked && samePath(picked.path, b.path), 'aria-label': b.name }),
+        el('div', { class: 'body' }, el('div', {}, b.name), el('div', { class: 'hint mono' }, b.path)),
+        el('span', { class: 'size' }, [when(b.modified), size(b.size)].filter(x => x).join(' · '))))));
+  };
+  const look = async () => {
+    list.replaceChildren(el('div', { class: 'hint' }, t('looking-for-backups')));
+    try {
+      found = (await (await api('/api/backups')).json()).backups || [];
+      if (!picked && found.length) picked = found[0];
+      draw();
+    } catch (e) { list.replaceChildren(el('div', { class: 'error' }, e.message)); }
+  };
+  const choose = el('button', { class: 'btn', onclick: async () => {
+    choose.disabled = true;
+    try {
+      const start = picked ? picked.path.replace(/[\\/][^\\/]*$/, '') : '';
+      const r = await (await api('/api/pick-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start }) })).json();
+      if (r.backup) { picked = r.backup; draw(); }
+    } catch (e) { say(e.message); }
+    finally { choose.disabled = false; }
+  } }, 'Choose file…');
+  const go = el('button', { class: 'btn primary', onclick: async () => {
+    if (!picked) { say(t('backup-path-missing')); return; }
+    go.disabled = true; say('');
+    try {
+      const r = await (await api('/api/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: picked.path, password: pw.value }) })).json();
+      pw.value = '';
+      followJob(r.job, { backup: picked });
+    } catch (e) { say(e.message); go.disabled = false; }
+  } }, 'Restore');
+  renderHome(
+    el('h2', {}, 'Restore'),
+    el('div', { class: 'sub' }, 'Hopover puts a Backup onto this PC: your apps, their settings and data, and Windows\' settings. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.'),
+    problem ? el('div', { class: 'error' }, problem) : null,
+    el('div', { class: 'form' },
+      el('div', { class: 'field' }, el('label', {}, 'Backup'), list,
+        el('div', { class: 'row', style: 'margin-top: 8px' }, choose, el('button', { class: 'btn small', onclick: look }, 'Look again'))),
+      el('div', { class: 'field' }, el('label', {}, 'Password'), el('div', { class: 'row' }, pw, show),
+        el('div', { class: 'hint' }, 'The password the Backup was made with. Leave it empty for a Backup made without one.')),
+      el('div', { class: 'note' }, t('restore-admin-note')),
+      msg,
+      el('div', { class: 'buttons' }, go, el('button', { class: 'btn', onclick: () => renderHomeStart() }, 'Cancel'))));
+  if (picked) draw();
+  look();
+  pw.focus();
+}
+
+// The to-do list the last Restore left, on the start page until every item is ticked, with the
+// unpacked copy's size and I'm done, which deletes it.
+function todoSection() {
+  const box = el('div');
+  const draw = () => {
+    const td = H && H.todo;
+    if (!td) { box.replaceChildren(); return; }
+    const rows = (td.items || []).map(i => {
+      const tick = el('input', { type: 'checkbox', checked: i.done, 'aria-label': t(i.code, i.details) });
+      tick.onchange = async () => {
+        tick.disabled = true;
+        try { H.todo = (await (await api('/api/todo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: i.id, done: tick.checked }) })).json()).todo; draw(); }
+        catch (e) { toast(e.message, true); tick.checked = !tick.checked; tick.disabled = false; }
+      };
+      return el('label', { class: 'group-row' + (i.done ? ' done' : '') }, tick, el('div', { class: 'body' }, t(i.code, i.details)));
+    });
+    const finish = el('button', { class: 'btn primary', onclick: async () => {
+      finish.disabled = true;
+      try { H.todo = (await (await api('/api/restore/finish', { method: 'POST' })).json()).todo; draw(); toast(t('todo-copy-gone')); }
+      catch (e) { toast(e.message, true); finish.disabled = false; }
+    } }, 'I\'m done');
+    box.replaceChildren(el('div', { class: 'form' },
+      el('h3', { style: 'margin-top: 0' }, t('todo-title'), td.backup ? el('span', { class: 'hint' }, ` · ${td.backup.name}`) : null),
+      rows.length ? el('div', { class: 'hint' }, t('todo-intro')) : null,
+      rows.length ? el('div', { class: 'group-rows' }, rows) : null,
+      td.copy ? el('div', { class: 'warn' }, t('todo-copy', td.copy)) : null,
+      td.copy ? el('div', { class: 'buttons' }, finish) : null));
+  };
+  draw();
+  return box;
 }
 
 // A passphrase of four words, picked with the browser's cryptographic random numbers.
@@ -908,7 +1074,9 @@ function renderBackupForm(values) {
 }
 
 // ---------- a job's progress ----------
-function followJob(job) {
+// A Restore's Backup failures the user can put right on the form: $from.backup is what was picked.
+const RETRY = ['backup-wrong-password', 'backup-password-needed', 'backup-missing'];
+function followJob(job, from) {
   if (poll) clearTimeout(poll);
   const events = [];
   let next = 0, current = job;
@@ -942,16 +1110,20 @@ function followJob(job) {
     list.replaceChildren(
       ...[...steps.values()].map(s => el('li', {},
         el('span', { class: 'mark' }, !s.done ? (running ? '…' : '✕') : s.ok ? '✓' : '!'),
-        el('span', {}, stepText(s.step)))),
-      ...notes.map(n => el('li', { class: 'note-line' }, el('span', { class: 'mark' }, '!'), el('span', {}, (n.step ? stepText(n.step) + ': ' : '') + say(n)))),
+        el('span', {}, stepText(s.step, job.kind)))),
+      ...notes.map(n => el('li', { class: 'note-line' }, el('span', { class: 'mark' }, '!'), el('span', {}, (n.step ? stepText(n.step, job.kind) + ': ' : '') + say(n)))),
       ...(files.length > 1 ? files.map(f => el('li', {}, el('span', { class: 'mark' }, '·'), el('span', { class: 'mono' }, say(f)))) : []));
     result.replaceChildren(end ? el('div', { class: end.ok ? 'ok-box' : 'error' }, say(end)) : '');
     // Rebuilt only when the job's state changes, so a click never lands on a button just replaced.
     if (shownRunning !== running) {
       shownRunning = running;
-      buttons.replaceChildren(running
-        ? el('button', { class: 'btn', onclick: confirmStop }, 'Stop…')
-        : el('button', { class: 'btn primary', onclick: () => startHome() }, 'Back to the start'));
+      // A Restore the password or the Backup's place stopped goes back to its form, the Backup still picked.
+      const retry = !running && job.kind === 'restore' && end && RETRY.includes(end.code);
+      const backup = (from && from.backup) || (job.backup ? { name: job.name, path: job.backup } : null);
+      buttons.replaceChildren(...(running
+        ? [el('button', { class: 'btn', onclick: confirmStop }, 'Stop…')]
+        : [retry ? el('button', { class: 'btn primary', onclick: () => renderRestoreForm(backup) }, t('restore-try-again')) : null,
+           el('button', { class: retry ? 'btn' : 'btn primary', onclick: () => startHome() }, 'Back to the start')].filter(b => b)));
     }
   };
   let shownRunning = null;

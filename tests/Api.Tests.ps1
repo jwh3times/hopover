@@ -25,21 +25,49 @@ BeforeAll {
     $Http = New-Object System.Net.Http.HttpClient
     $Http.Timeout = [TimeSpan]::FromSeconds(60)
 
+    # The Backup the Restore cases restore: a version-1 Backup packed by hand (password "correct
+    # horse battery") holding the exports under data\ and two app-data items of this prompt's pass
+    # (GitHub's runners are elevated): app-fixture restores %LOCALAPPDATA%\FixtureApp, and
+    # app-waiting waits for an app that isn't installed, so it goes on the to-do list.
+    $staging = Join-Path $TestDrive 'fixture-staging'
+    New-Item -ItemType Directory -Path (Join-Path $staging 'data\settings\dev'), (Join-Path $staging 'extras'), (Join-Path $TestDrive 'fixture-app\FixtureApp') | Out-Null
+    Set-Content -LiteralPath (Join-Path $staging 'hopover.json') -Encoding ASCII -Value (
+        '{ "formatVersion": 1, "hopoverVersion": "v0.9.0", "created": "2026-11-27T09:00:00.0000000Z", "sourceOs": "windows", ' +
+        '"computerName": "FIXTURE-PC", "encrypted": true, "includesPasswordsAndKeys": false, "captured": ["settings", "extras"], ' +
+        '"groups": ["settings"], "apps": [] }')
+    Set-Content -LiteralPath (Join-Path $staging 'data\settings\dev\gitconfig') -Value "[user]`n`tname = Fixture User" -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $TestDrive 'fixture-app\FixtureApp\settings.txt') -Value 'fixture settings' -Encoding ASCII
+    & (Join-Path $env:SystemRoot 'System32\tar.exe') -a -c -f (Join-Path $staging 'extras\app-fixture.zip') -C (Join-Path $TestDrive 'fixture-app') FixtureApp
+    Copy-Item -LiteralPath (Join-Path $staging 'extras\app-fixture.zip') -Destination (Join-Path $staging 'extras\app-waiting.zip')
+    $admin = Test-IsAdmin
+    $items = @(
+        @{ Name = 'app-fixture'; File = 'app-fixture.zip'; Status = 'ok'; Kind = 'folder'; Admin = $admin; RestoreTo = '%LOCALAPPDATA%\FixtureApp' }
+        @{ Name = 'app-waiting'; File = 'app-waiting.zip'; Status = 'ok'; Kind = 'folder'; Admin = $admin; RestoreTo = '%LOCALAPPDATA%\NotInstalled\Data' }
+    )
+    Set-Content -LiteralPath (Join-Path $staging 'extras\manifest.json') -Value (ConvertTo-Json @{ Items = $items } -Depth 4) -Encoding UTF8
+    $FixtureBackup = Join-Path $TestDrive 'Fixture PC.hopover.7z'
+    Push-Location $staging
+    try { & $SevenZip a -t7z '-pcorrect horse battery' -mhe=on $FixtureBackup * | Out-Null } finally { Pop-Location }
+
     # A user with nothing on record: their own per-user folders, the 7zr.exe these tests
-    # downloaded, an empty data folder and an empty folder to save Backups in.
+    # downloaded, an empty data folder, an empty folder to save Backups in, and the folder Restore
+    # looks for Backups in, holding the fixture Backup twice: as made, and renamed.
     function New-Profile {
         $d = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
-        foreach ($sub in 'appdata\Hopover\bin', 'temp', 'data', 'out') { New-Item -ItemType Directory -Path (Join-Path $d $sub) | Out-Null }
+        foreach ($sub in 'appdata\Hopover\bin', 'temp', 'home', 'data', 'out', 'backups\old') { New-Item -ItemType Directory -Path (Join-Path $d $sub) | Out-Null }
         Copy-Item -LiteralPath $SevenZip -Destination (Join-Path $d 'appdata\Hopover\bin')
-        [pscustomobject]@{ Dir = $d; AppData = (Join-Path $d 'appdata'); Temp = (Join-Path $d 'temp'); Data = (Join-Path $d 'data'); Out = (Join-Path $d 'out') }
+        Copy-Item -LiteralPath $FixtureBackup -Destination (Join-Path $d 'backups\Fixture PC.hopover.7z')
+        Copy-Item -LiteralPath $FixtureBackup -Destination (Join-Path $d 'backups\old\renamed.7z')
+        [pscustomobject]@{ Dir = $d; AppData = (Join-Path $d 'appdata'); Temp = (Join-Path $d 'temp'); Home = (Join-Path $d 'home'); Data = (Join-Path $d 'data')
+            Out = (Join-Path $d 'out'); Backups = (Join-Path $d 'backups') }
     }
 
     # Runs $Block with that user's per-user folders as the environment, then puts it back. $Mode
     # and $HelperMode tell the stand-in Back up and the stand-in helper what to do.
     function Invoke-AsUser($Where, [scriptblock]$Block, [string]$Mode, [string]$HelperMode) {
-        $names = 'LOCALAPPDATA', 'TEMP', 'TMP', 'HOPOVER_DATA', 'HOPOVER_STUB', 'HOPOVER_STUB_HELPER', 'HOPOVER_OPTIONS'
+        $names = 'LOCALAPPDATA', 'USERPROFILE', 'TEMP', 'TMP', 'HOPOVER_DATA', 'HOPOVER_STUB', 'HOPOVER_STUB_HELPER', 'HOPOVER_OPTIONS'
         $saved = @{}; foreach ($k in $names) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
-        $env:LOCALAPPDATA = $Where.AppData; $env:TEMP = $Where.Temp; $env:TMP = $Where.Temp; $env:HOPOVER_DATA = $Where.Data; $env:HOPOVER_STUB = $Mode
+        $env:LOCALAPPDATA = $Where.AppData; $env:USERPROFILE = $Where.Home; $env:TEMP = $Where.Temp; $env:TMP = $Where.Temp; $env:HOPOVER_DATA = $Where.Data; $env:HOPOVER_STUB = $Mode
         $env:HOPOVER_STUB_HELPER = $HelperMode; $env:HOPOVER_OPTIONS = $null
         try { & $Block }
         finally { foreach ($k in $names) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
@@ -49,7 +77,8 @@ BeforeAll {
     # elevated helper. Returns once it is serving.
     function Start-Server($Where, [string]$Mode = 'finishes', [switch]$Real, [string]$HelperMode) {
         $port = Get-Random -Minimum 20000 -Maximum 45000
-        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', """$Hopover""", '-NoBrowser', '-Port', $port, '-AdminHelper', """$StubHelper""", '-ScanScript', """$StubScan""")
+        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', """$Hopover""", '-NoBrowser', '-Port', $port, '-AdminHelper', """$StubHelper""", '-ScanScript', """$StubScan""",
+            '-SearchFolder', """$($Where.Backups)""")
         if (-not $Real) { $arguments += @('-BackupScript', """$Stub""") }
         $p = Invoke-AsUser $Where { Start-Process -FilePath $Shell -ArgumentList $arguments -WindowStyle Hidden -PassThru } $Mode $HelperMode
         $file = Join-Path $Where.AppData 'Hopover\server.json'
@@ -116,9 +145,10 @@ BeforeAll {
         $text | ConvertFrom-Json
     }
 
+    # A dotted path into JSON; a number picks an array's item.
     function Get-JsonPath($Json, [string]$Path) {
         $v = $Json
-        foreach ($part in $Path.Split('.')) { $v = $v.$part }
+        foreach ($part in $Path.Split('.')) { if ($part -match '^\d+$') { $v = @($v)[[int]$part] } else { $v = $v.$part } }
         $v
     }
 
@@ -130,10 +160,15 @@ BeforeAll {
         $stubMode = if ($Case.backup) { $Case.backup } else { 'finishes' }
         $server = Start-Server $where $stubMode -Real:($stubMode -eq 'real') -HelperMode ([string]$Case.helper)
         try {
-            $vars = @{ destination = $where.Out; missing = (Join-Path $where.Dir 'nowhere'); data = $where.Data }
+            $vars = @{ destination = $where.Out; missing = (Join-Path $where.Dir 'nowhere'); data = $where.Data; backups = $where.Backups; appdata = $where.AppData }
             $n = 0
             foreach ($raw in @($Case.steps)) {
                 $n++
+                if ($raw.restart) {
+                    Stop-Server $server
+                    $server = Start-Server $where $stubMode -Real:($stubMode -eq 'real') -HelperMode ([string]$Case.helper)
+                    continue
+                }
                 $step = Expand-Step $raw $vars
                 $r = $step.request
                 $token = -not ($r.PSObject.Properties.Name -contains 'token' -and $r.token -eq $false)
@@ -199,14 +234,19 @@ Describe 'The page API (api-cases.json)' {
 Describe 'The page''s string table' {
     It 'words every message code the scripts and the server send' {
         $page = Get-Content -LiteralPath (Join-Path $root 'ui\index.html') -Raw
-        $codes = foreach ($f in 'Hopover.ps1', 'New-Backup.ps1', 'Measure-Backup.ps1', 'Invoke-AdminSteps.ps1', 'lib\Jobs.ps1', 'lib\Server.ps1', 'lib\Plan.ps1') {
+        $codes = foreach ($f in 'Hopover.ps1', 'New-Backup.ps1', 'Measure-Backup.ps1', 'Restore-Backup.ps1', 'Restore.ps1', 'Invoke-AdminSteps.ps1', 'lib\Jobs.ps1', 'lib\Server.ps1', 'lib\Plan.ps1', 'lib\Todo.ps1') {
             $text = Get-Content -LiteralPath (Join-Path $root $f) -Raw
-            [regex]::Matches($text, "-Code '([a-z-]+)'|Send-Error \`$\w+ \d+ '([a-z-]+)'|Close-EndedJob \`$\w+ '([a-z-]+)'") |
-                ForEach-Object { @($_.Groups[1].Value, $_.Groups[2].Value, $_.Groups[3].Value) | Where-Object { $_ } }
+            [regex]::Matches($text, "-Code '([a-z-]+)'|Send-Error \`$\w+ \d+ '([a-z-]+)'|Close-EndedJob \`$\w+ '([a-z-]+)'|Add-Todo '([a-z-]+)'|code = '([a-z-]+)'") |
+                ForEach-Object { @($_.Groups[1].Value, $_.Groups[2].Value, $_.Groups[3].Value, $_.Groups[4].Value, $_.Groups[5].Value) | Where-Object { $_ } }
         }
         $codes = @($codes | Sort-Object -Unique)
         $codes.Count | Should -BeGreaterThan 15
         foreach ($c in $codes) { $page | Should -Match "'$([regex]::Escape($c))':" -Because "the code $c" }
+    }
+
+    It 'words every way a Backup can fail to open, which a Restore reports as backup- and the result' {
+        $page = Get-Content -LiteralPath (Join-Path $root 'ui\index.html') -Raw
+        foreach ($r in 'wrong-password', 'password-needed', 'missing', 'damaged', 'newer') { $page | Should -Match "'backup-$r':" -Because "Read-BackupManifest's result $r" }
     }
 }
 
