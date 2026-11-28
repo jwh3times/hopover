@@ -27,7 +27,7 @@
         -Steps a,b      run only these steps (see -List); runs them even if the plan turns them off
         -DryRun         report what would change, change nothing
         -NoOverwrite    leave existing config files alone (default: back them up, then replace)
-        -List           list the steps and exit (-AsJson for Show-RestorePlan.ps1)
+        -List           list the steps, with their groups, and exit (-AsJson for lib\Plan.ps1)
         -IgnorePlan     restore everything, ignoring restore-plan.json
 
     <data>\restore-plan.json (written by Show-RestorePlan.ps1) lists steps and

@@ -6,13 +6,14 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 
 | Script | Run | What it does |
 | --- | --- | --- |
-| `Hopover.cmd` | both | Double-click it: Hopover's page in your browser. **Back up** there runs `New-Backup.ps1` in the background; **Check I'm ready** and **Restore** come later. |
-| `New-Backup.ps1` | old PC | Runs the four capture scripts below and packs everything into one encrypted file, `<name>.hopover.7z`. On the new Windows PC, `Restore.ps1 -Backup <file>` restores from it; the steps below still work without one. |
+| `Hopover.cmd` | both | Double-click it: Hopover's page in your browser. **Back up** there shows the groups it found on this PC to turn off, and **Customize…** every item, then runs `New-Backup.ps1` in the background; **Check I'm ready** and **Restore** come later. |
+| `New-Backup.ps1` | old PC | Runs the four capture scripts below and packs everything into one encrypted file, `<name>.hopover.7z`, leaving out what the plan turns off. On the new Windows PC, `Restore.ps1 -Backup <file>` restores from it; the steps below still work without one. |
 | `Catalog-InstalledApps.ps1` | old PC | Lists installed, Store and portable apps and runs `winget export`. |
 | `Export-Settings.ps1` | old PC | Writes `settings\`: PATH, env vars (secrets withheld), Windows preferences, drive layout, hardware, dev config and package lists, VS Code, Terminal, Claude Code, Codex, startup apps, and `settings\dev\repos.md` (work not in git). |
 | `Set-WindowsPreferences.ps1` | both | Captures and applies Explorer, taskbar, theme, input, Game Bar, power plan, time zone, long paths, Developer Mode and optional features. |
-| `Backup-Extras.ps1` | old PC | Archives app data, files cloud backups skip, dev extras and Docker volumes to `<migrationRoot>\extras`. |
+| `Backup-Extras.ps1` | old PC | Archives app data, files cloud backups skip, dev extras and Docker volumes to `<migrationRoot>\extras`, leaving out what the plan turns off. |
 | `Save-Drivers.ps1` | old PC, elevated | Exports every third-party driver to `<migrationRoot>\drivers`, including network drivers. |
+| `Measure-Backup.ps1` | old PC | Looks through this PC for what a Back up would hold, with sizes, and archives nothing. Hopover's **Back up** runs it for you. |
 | `Show-RestorePlan.ps1` | both | A page in your browser to look through the exports and untick anything you don't want restored. Saves `restore-plan.json`. |
 | `Test-WipeReady.ps1` | old PC | The Ready check for a Backup: exits 0 only when a copy survives the wipe and opens with its password, it was made in the last day, your files are backed up somewhere, and every repo is pushed. |
 | `Restore.ps1` | new Windows | Does the scriptable setup. Run it once elevated and once normally; every step is safe to rerun. |
@@ -37,10 +38,10 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 3. `Export-Settings.ps1`
 4. `Backup-Extras.ps1`. It must end without "Needs attention".
 5. From an elevated prompt, `Save-Drivers.ps1`.
-6. Optional: `Show-RestorePlan.ps1` to untick apps, repos, settings or anything else you don't want back. Save the plan.
+6. Optional: `Show-RestorePlan.ps1` to untick apps, repos, settings or anything else you don't want back. Save the plan. The Backup leaves out the app data, dev folders, Docker volumes and drivers it turns off, so the new PC can't have them back.
 7. Commit and push the data folder (and the tool, if you changed it).
 8. Wait for the cloud backup to upload the new archives on the migration drive.
-9. Make a Backup (`New-Backup.ps1 -Destination <a drive you keep>`, or **Back up** in `Hopover.cmd`), and copy it anywhere else you want a copy.
+9. Make a Backup (`New-Backup.ps1 -Destination <a drive you keep>`, or **Back up** in `Hopover.cmd`, where you can also turn groups off or **Customize…** the plan), and copy it anywhere else you want a copy.
 10. `Test-WipeReady.ps1 -Backup <file>[,<copy>]` must print **READY**. Then tick off its "confirm yourself" list.
 11. Shut down. **Unplug the drives you're keeping.**
 

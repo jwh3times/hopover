@@ -7,11 +7,14 @@
   parameter, an option or where options are read from (`config.example.json`,
   `Get-ConfigDefaults`, `Get-Options` and `Get-OptionsPath` in `lib/Common.ps1`, `options_path`
   in `linux/restore_linux.py`), a restore step (`STEPS` in `linux/restore_linux.py`), the catalog format,
-  or what the page does (`ui/index.html`, the page API in `tests/api-cases.json`, the jobs in
-  `lib/Jobs.ps1`) changes.
+  the groups (`catalog/groups.json`), what the plan lists or leaves out of a Back up
+  (`lib/Plan.ps1`), the scan (`Measure-Backup.ps1`, `Backup-Extras.ps1 -ListOnly`), or what the
+  page does (`ui/index.html`, the page API in `tests/api-cases.json`, the jobs in `lib/Jobs.ps1`)
+  changes.
 - `CHECKLIST.md`: the step-by-step order for moving a PC, from capture to wipe to restore. Update
-  when a script is added or removed, or when the Ready check (`lib/Ready.ps1`, read through
-  `lib/Probe.ps1`, with `Test-WipeReady.ps1` its command line) checks something new.
+  when a script is added or removed, when what a Back up leaves out changes (`lib/Plan.ps1`), or
+  when the Ready check (`lib/Ready.ps1`, read through `lib/Probe.ps1`, with `Test-WipeReady.ps1`
+  its command line) checks something new.
 - `CHANGELOG.md`: one dated section per version a merge mints, stamped by the release workflow's
   `scripts/stamp-changelog.mjs` after the merge (`docs/agents/releases.md`). `frozen`: no branch
   writes its sections.
@@ -28,9 +31,9 @@
   rewrite.
 - `AGENTS.md`: guidance for every coding agent: the layout, the private companion, the rules for
   changes, the commands, the development flow and the agent skills. Update when a command, a
-  folder or a cross-file rule (plan keys, the page API contract in `tests/api-cases.json`,
-  PowerShell 5.1 traps, `.gitattributes` line endings) changes, or when
-  `.claude/settings.json` does. The `shared:` blocks are written by `scripts/sync-agents.mjs`;
+  folder or a cross-file rule (plan keys, the groups in `catalog/groups.json`, the page API
+  contract in `tests/api-cases.json`, PowerShell 5.1 traps, `.gitattributes` line endings)
+  changes, or when `.claude/settings.json` does. The `shared:` blocks are written by `scripts/sync-agents.mjs`;
   never edit them here.
 - `CLAUDE.md`: imports `AGENTS.md` for Claude Code. `owner-only`.
 - `docs/agents/*.md`: settings the shared skills read. Update when this repository's process
@@ -53,8 +56,10 @@
 - Restore steps in `README.md`: `STEPS` in `linux/restore_linux.py`.
 - Configuration in `README.md`: `config.example.json`, and `Get-ConfigDefaults` and
   `Get-Options` in `lib/Common.ps1` (where options are read from, and in what order).
-- Hopover's page in `README.md` (Back up, background jobs, the token): `tests/api-cases.json`,
-  `Hopover.ps1`, `lib/Jobs.ps1` and `MSG` in `ui/index.html`.
+- Hopover's page in `README.md` (Back up, its groups and Customize, background jobs, the token):
+  `tests/api-cases.json`, `Hopover.ps1`, `lib/Jobs.ps1`, `lib/Plan.ps1` and `MSG` in
+  `ui/index.html`.
+- Groups in `README.md`, `AGENTS.md` and `GLOSSARY.md`: `catalog/groups.json`.
 - CI jobs and their commands in `AGENTS.md` and `docs/agents/open-pr.md`:
   `.github/workflows/ci.yml`.
 - Dev tools in `docs/agents/dependabot.md`: `pyproject.toml` and `tests/Invoke-PowerShellChecks.ps1`.

@@ -11,8 +11,8 @@
     Options:
         -Destination    the folder to write the scan to (made if missing)
         -Steps a,b      look only at these: catalog, settings, extras (default: all)
-        -DataDir        the data folder whose Options and plan apply (default: $env:HOPOVER_DATA,
-                        else .\data); it is only read
+        -DataDir        the data folder whose Options apply (default: $env:HOPOVER_DATA, else
+                        .\data); it is only read. The scan lists what the plan turns off too.
         -EventLog       also append progress events to this file, one JSON object per line
                         (lib\Jobs.ps1); Hopover's page runs it this way
 
