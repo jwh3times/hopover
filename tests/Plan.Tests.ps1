@@ -237,9 +237,13 @@ Describe 'A scan lists what a Back up would hold' {
     }
 
     It 'is what Preview restore previews: the dry run restores its items as though they were archived' {
+        # The restore puts an item back only from its own kind of prompt, and CI's is elevated: so the
+        # item is one for this prompt's pass.
         $pc = New-FixturePc
         $manifest = Join-Path $pc.Root 'extras\manifest.json'
-        [IO.File]::WriteAllText($manifest, ([IO.File]::ReadAllText($manifest) -replace '"ok"', '"listed"'), $Utf8)
+        $m = Read-JsonFile $manifest
+        foreach ($i in @($m.Items)) { $i.Status = 'listed'; $i.Admin = (Test-IsAdmin) }
+        [IO.File]::WriteAllText($manifest, (ConvertTo-Json -Depth 4 -InputObject $m), $Utf8)
         $out = & $Restore -DryRun -Steps app-data -DataDir $pc.Data -MigrationRoot $pc.Root -DevRoot $pc.Dev -IgnorePlan *>&1 | Out-String
         $out | Should -Match 'extract app-notepadplusplus\.zip'
     }
