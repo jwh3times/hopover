@@ -320,6 +320,41 @@ function Find-Backup {
     }
 }
 
+# Where Restore looks for Backups without the user browsing, each with how deep: the root (0) and
+# the Hopover folder (1) of every fixed and removable drive, the Desktop, Documents and Downloads
+# folders and the OneDrive folder (2), and the folder Hopover was started from (1) with the one
+# above it (0), where a Backup sits beside the copy of Hopover written next to it. Network drives
+# are left out: a disconnected one can hold the search up for a long time; Choose file reaches them.
+function Get-BackupSearchPlaces([string]$StartedFrom) {
+    $places = New-Object System.Collections.Generic.List[object]
+    $add = { param($Path, $Depth) if ($Path) { $places.Add([pscustomobject]@{ Path = [string]$Path; Depth = $Depth }) } }
+    foreach ($d in @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -in 'Fixed', 'Removable' -and $_.IsReady })) {
+        & $add $d.RootDirectory.FullName 0
+        & $add (Join-Path $d.RootDirectory.FullName 'Hopover') 1
+    }
+    & $add ([Environment]::GetFolderPath('Desktop')) 2
+    & $add ([Environment]::GetFolderPath('MyDocuments')) 2
+    $downloads = $null
+    try { $downloads = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders' -ErrorAction Stop).'{374DE290-123F-4565-9164-39C4925E467B}' } catch { }
+    if (-not $downloads -and $env:USERPROFILE) { $downloads = Join-Path $env:USERPROFILE 'Downloads' }
+    & $add $downloads 2
+    foreach ($o in @($env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial | Where-Object { $_ } | Select-Object -Unique)) { & $add $o 2 }
+    if ($StartedFrom) {
+        & $add $StartedFrom 1
+        & $add (Split-Path -Parent $StartedFrom) 0
+    }
+    return $places.ToArray()
+}
+
+# Every Backup in those places (Get-BackupSearchPlaces' shape), each once, newest first.
+function Find-BackupInPlaces($Places) {
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+    $found = foreach ($p in @($Places)) {
+        foreach ($b in @(Find-Backup -Root $p.Path -Depth $p.Depth)) { if ($seen.Add($b.Path)) { $b } }
+    }
+    @($found | Sort-Object Modified -Descending)
+}
+
 # Opens a Backup and checks every file in it. Result: ok, wrong-password, password-needed,
 # missing, or damaged (with 7-Zip's words in Message).
 function Test-Backup {
@@ -358,7 +393,8 @@ function Get-BackupName([string]$Path) {
     foreach ($end in ($BackupSuffix + '.001'), $BackupSuffix) {
         if ($leaf.EndsWith($end, [StringComparison]::OrdinalIgnoreCase)) { $name = $leaf.Substring(0, $leaf.Length - $end.Length); break }
     }
-    if ($null -eq $name) { $name = [IO.Path]::GetFileNameWithoutExtension($leaf -replace '\.\d{3}$', '') }
+    # Parenthesised: inside a method's brackets, -replace's comma would split it into two arguments.
+    if ($null -eq $name) { $name = [IO.Path]::GetFileNameWithoutExtension(($leaf -replace '\.\d{3}$', '')) }
     foreach ($c in [IO.Path]::GetInvalidFileNameChars()) { $name = $name.Replace([string]$c, '_') }
     $name = $name.Trim().Trim('.').Trim()
     if (-not $name) { return 'Backup' }
@@ -406,8 +442,9 @@ function Get-BackupIdentity([string]$ManifestText) {
 
 # Where a Backup is (or would be) unpacked: <RestoreRoot>\<its name>, the restore root being
 # %LOCALAPPDATA%\Hopover\restore by default.
+function Get-RestoreRoot { Join-Path (Split-Path -Parent (Get-OptionsPath)) 'restore' }
 function Get-UnpackFolder([string]$Path, [string]$RestoreRoot) {
-    if (-not $RestoreRoot) { $RestoreRoot = Join-Path (Split-Path -Parent (Get-OptionsPath)) 'restore' }
+    if (-not $RestoreRoot) { $RestoreRoot = Get-RestoreRoot }
     return Join-Path $RestoreRoot (Get-BackupName $Path)
 }
 

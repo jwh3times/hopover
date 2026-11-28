@@ -15,6 +15,12 @@
     Customize lists every item; what you turn off goes in the plan (restore-plan.json in the data
     folder), which the Back up honours and carries for the restore (lib\Plan.ps1).
 
+    Restore lists the Backups it finds on this PC's drives and in your folders (or one you choose
+    with Choose file...), and restores the one you pick with its password, as a job of its own
+    (Restore-Backup.ps1): one administrator prompt, the administrator steps, your steps, then the
+    app data that needs administrator rights. What's left for you to do is a to-do list the page
+    shows every time Hopover opens, until each item is ticked (lib\Todo.ps1).
+
     The page is served on http://localhost only, and every request has to carry a token that
     changes each run, so other sites in the browser can't use it. Hopover makes no network request
     of its own except downloading 7-Zip (and, when restoring, apps).
@@ -28,6 +34,8 @@
                          Invoke-AdminSteps.ps1, without asking for administrator rights
         -ScanScript      for tests: the script a scan runs instead of Measure-Backup.ps1
                          (same parameters)
+        -SearchFolder    for tests: look for Backups in this folder (two folders deep) instead
+                         of this PC's drives and your folders
 
     The page and a job run as you, so what they write belongs to you. A job's steps that need
     administrator rights run in one helper, and Windows asks for the rights once, as the job starts.
@@ -41,7 +49,8 @@ param(
     [switch]$NoBrowser,
     [string]$BackupScript,
     [string]$AdminHelper,
-    [string]$ScanScript
+    [string]$ScanScript,
+    [string]$SearchFolder
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,7 +61,9 @@ $scriptDir = $scriptDir.TrimEnd('\')
 . (Join-Path $scriptDir 'lib\Server.ps1')
 . (Join-Path $scriptDir 'lib\Jobs.ps1')
 . (Join-Path $scriptDir 'lib\Plan.ps1')
+. (Join-Path $scriptDir 'lib\Todo.ps1')
 if (-not $BackupScript) { $BackupScript = Join-Path $scriptDir 'New-Backup.ps1' }
+$RestoreScript = Join-Path $scriptDir 'Restore-Backup.ps1'
 if (-not $ScanScript) { $ScanScript = Join-Path $scriptDir 'Measure-Backup.ps1' }
 $PagePath   = Join-Path $scriptDir 'ui\index.html'
 $HopoverDir = Get-HopoverHome
@@ -106,7 +117,9 @@ function Sync-Job([string]$Dir) {
         [void](Close-EndedJob $Dir 'job-interrupted')
     }
     $status = Get-JobStatusFromEvents (Read-JobEvents $events).Events
-    [ordered]@{ id = $job.id; kind = $job.kind; status = $status; started = $job.started; name = $job.name; destination = $job.destination }
+    $summary = [ordered]@{ id = $job.id; kind = $job.kind; status = $status; started = $job.started; name = $job.name; destination = $job.destination }
+    if ($job.kind -eq 'restore') { $summary.backup = $job.backup }
+    $summary
 }
 
 function Get-ActiveJob {
@@ -214,6 +227,73 @@ function Start-BackupJob($Ctx, $Body) {
     Send-Json $Ctx @{ job = (Sync-Job $dir) }
 }
 
+# A Backup as the page lists it.
+function ConvertTo-BackupEntry($Found) {
+    [ordered]@{ name = $Found.Name; path = $Found.Path; size = [long]$Found.Size; split = [bool]$Found.Split; modified = $Found.Modified.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
+}
+
+# The Backups Restore offers without the user browsing (lib\Backup.ps1's places), newest first.
+function Get-FoundBackups {
+    $places = if ($SearchFolder) { @([pscustomobject]@{ Path = $SearchFolder; Depth = 2 }) } else { Get-BackupSearchPlaces $scriptDir }
+    @(Find-BackupInPlaces $places | ForEach-Object { ConvertTo-BackupEntry $_ })
+}
+
+# A Restore from the page: Restore-Backup.ps1, the password on its standard input. It checks the
+# password itself, so a big Backup's check doesn't hold up the page.
+function Start-RestoreJob($Ctx, $Body) {
+    if (Get-ActiveJob) { Send-Error $Ctx 409 'job-running'; return }
+    $path = [Environment]::ExpandEnvironmentVariables(([string]$Body.path).Trim().Trim('"'))
+    if (-not $path) { Send-Error $Ctx 400 'backup-path-missing'; return }
+    if ($path -notmatch '^([A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)') { Send-Error $Ctx 400 'backup-path-not-whole' @{ path = $path }; return }
+    try { $path = [IO.Path]::GetFullPath($path) } catch { Send-Error $Ctx 400 'backup-missing' @{ path = $path }; return }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Send-Error $Ctx 400 'backup-missing' @{ path = $path }; return }
+    $name = Get-BackupName $path
+
+    $id = New-JobId
+    $dir = Join-Path (Get-JobsRoot) $id
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $job = [ordered]@{ id = $id; kind = 'restore'; started = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); name = $name; backup = $path }
+    [IO.File]::WriteAllText((Join-Path $dir 'job.json'), (ConvertTo-Json -InputObject $job), $Utf8)
+    $events = Get-JobEventsPath $dir
+    Add-JobEvent -Path $events -Type 'job-started' -Code 'restore-started' -Details @{ name = $name; path = $path }
+
+    $arguments = @('-Backup', $path, '-EventLog', $events)
+    if ($AdminHelper) { $arguments += @('-AdminHelper', $AdminHelper) }
+    # For tests, as for a Back up: only these steps in the pass that runs as you.
+    if ($Body.PSObject.Properties.Name -contains 'steps') {
+        $list = (@($Body.steps) | ForEach-Object { [string]$_ }) -join ','
+        $arguments += @('-Steps', "$list,")
+    }
+    $secure = (New-Object System.Net.NetworkCredential('', [string]$Body.password)).SecurePassword
+    try {
+        $script:Running[$id] = Start-JobProcess $RestoreScript $arguments $secure
+    } catch {
+        [void](Close-EndedJob $dir 'restore-failed' @{ reason = $_.Exception.Message })
+        throw
+    }
+    Write-Host "Restore started: $path" -ForegroundColor Cyan
+    Send-Json $Ctx @{ job = (Sync-Job $dir) }
+}
+
+# Ticks or unticks a to-do item; ticking the last deletes the unpacked copy, unless a Restore is
+# running from it.
+function Set-HopoverTodo($Ctx, $Body) {
+    $active = Get-ActiveJob
+    $restoring = [bool]($active -and $active.kind -eq 'restore')
+    if (-not (Set-TodoItem ([string]$Body.id) ($Body.done -eq $true) -KeepCopy:$restoring)) { Send-Error $Ctx 404 'todo-not-found'; return }
+    Send-Json $Ctx @{ todo = (Get-TodoState) }
+}
+
+# I'm done: deletes the unpacked copy, which holds the Backup's files unencrypted. Not while a
+# Restore runs from it.
+function Complete-HopoverRestore($Ctx) {
+    $active = Get-ActiveJob
+    if ($active -and $active.kind -eq 'restore') { Send-Error $Ctx 409 'job-running'; return }
+    $problem = Remove-RestoreCopy
+    if ($problem) { Send-Error $Ctx 500 'copy-not-removed' @{ reason = $problem }; return }
+    Send-Json $Ctx @{ todo = (Get-TodoState) }
+}
+
 # A confirmed Stop. A job that finished just before it was stopped stays finished.
 function Stop-HopoverJob($Ctx, [string]$Dir, $Body) {
     if (-not ($Body -and $Body.confirm -eq $true)) { Send-Error $Ctx 400 'confirm-needed'; return }
@@ -247,10 +327,33 @@ $dialog = New-Object System.Windows.Forms.FolderBrowserDialog -Property @{ Descr
 if ($env:HOPOVER_PICK_START -and (Test-Path -LiteralPath $env:HOPOVER_PICK_START)) { $dialog.SelectedPath = $env:HOPOVER_PICK_START }
 if ($dialog.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($dialog.SelectedPath) }
 '@
+    Invoke-Picker $picker $Start
+}
+
+# A Backup chosen in Windows' own file dialog, whatever it's called, or $null.
+function Get-PickedFile([string]$Start) {
+    $picker = @'
+Add-Type -AssemblyName System.Windows.Forms
+$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }
+$dialog = New-Object System.Windows.Forms.OpenFileDialog -Property @{ Title = 'Choose the Backup to restore'; Filter = 'Hopover Backups|*.hopover.7z;*.hopover.7z.001|7-Zip files|*.7z;*.7z.001|All files|*.*'; CheckFileExists = $true }
+if ($env:HOPOVER_PICK_START -and (Test-Path -LiteralPath $env:HOPOVER_PICK_START)) { $dialog.InitialDirectory = $env:HOPOVER_PICK_START }
+if ($dialog.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($dialog.FileName) }
+'@
+    $path = Invoke-Picker $picker $Start
+    if (-not $path) { return $null }
+    $f = Get-Item -LiteralPath $path
+    $split = $f.Name -match '\.001$'
+    # A split one's size is all its pieces (<name>.001, .002, ...).
+    $size = if ($split) { (@(Get-ChildItem -LiteralPath $f.DirectoryName -File -Filter ($f.Name -replace '\.001$', '.???') | Where-Object { $_.Name -match '\.\d{3}$' }) | Measure-Object Length -Sum).Sum } else { $f.Length }
+    ConvertTo-BackupEntry ([pscustomobject]@{ Name = (Get-BackupName $path); Path = $f.FullName; Size = $size; Split = $split; Modified = $f.LastWriteTime })
+}
+
+# Runs a dialog script in a Windows PowerShell of its own, starting at $Start: what it wrote, or $null.
+function Invoke-Picker([string]$Picker, [string]$Start) {
     $env:HOPOVER_PICK_START = $Start
     try {
         $exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($picker))
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Picker))
         $out = & $exe -NoProfile -STA -ExecutionPolicy Bypass -EncodedCommand $encoded
     } finally { Remove-Item Env:\HOPOVER_PICK_START -ErrorAction SilentlyContinue }
     $path = (@($out) -join '').Trim()
@@ -308,11 +411,17 @@ function Invoke-Request($Ctx) {
                 activeJob            = Get-ActiveJob
                 lastJob              = Get-LastJob
                 scan                 = $(foreach ($d in @(Get-LastScanDir)) { Sync-Job $d })
+                todo                 = Get-TodoState
             })
         }
         'POST /api/backup' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-BackupJob $Ctx $body } }
         'POST /api/scan' { Start-ScanJob $Ctx }
         'POST /api/pick-folder' { Send-Json $Ctx @{ path = (Get-PickedFolder ([string]$body.start)) } }
+        'GET /api/backups' { Send-Json $Ctx @{ backups = @(Get-FoundBackups) } }
+        'POST /api/pick-file' { Send-Json $Ctx @{ backup = (Get-PickedFile ([string]$body.start)) } }
+        'POST /api/restore' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-RestoreJob $Ctx $body } }
+        'POST /api/restore/finish' { Complete-HopoverRestore $Ctx }
+        'POST /api/todo' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Set-HopoverTodo $Ctx $body } }
         default { Send-Error $Ctx 404 'not-found' }
     }
 }
