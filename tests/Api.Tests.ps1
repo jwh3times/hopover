@@ -19,6 +19,7 @@ BeforeAll {
     $Hopover = Join-Path $root 'Hopover.ps1'
     $Stub = Join-Path $PSScriptRoot 'fixtures\Stub-Backup.ps1'
     $StubHelper = Join-Path $PSScriptRoot 'fixtures\Stub-AdminSteps.ps1'
+    $StubScan = Join-Path $PSScriptRoot 'fixtures\Stub-Scan.ps1'
     $Shell = (Get-Process -Id $PID).Path
     Add-Type -AssemblyName System.Net.Http
     $Http = New-Object System.Net.Http.HttpClient
@@ -48,7 +49,7 @@ BeforeAll {
     # elevated helper. Returns once it is serving.
     function Start-Server($Where, [string]$Mode = 'finishes', [switch]$Real, [string]$HelperMode) {
         $port = Get-Random -Minimum 20000 -Maximum 45000
-        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', """$Hopover""", '-NoBrowser', '-Port', $port, '-AdminHelper', """$StubHelper""")
+        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', """$Hopover""", '-NoBrowser', '-Port', $port, '-AdminHelper', """$StubHelper""", '-ScanScript', """$StubScan""")
         if (-not $Real) { $arguments += @('-BackupScript', """$Stub""") }
         $p = Invoke-AsUser $Where { Start-Process -FilePath $Shell -ArgumentList $arguments -WindowStyle Hidden -PassThru } $Mode $HelperMode
         $file = Join-Path $Where.AppData 'Hopover\server.json'
@@ -129,7 +130,7 @@ BeforeAll {
         $stubMode = if ($Case.backup) { $Case.backup } else { 'finishes' }
         $server = Start-Server $where $stubMode -Real:($stubMode -eq 'real') -HelperMode ([string]$Case.helper)
         try {
-            $vars = @{ destination = $where.Out; missing = (Join-Path $where.Dir 'nowhere') }
+            $vars = @{ destination = $where.Out; missing = (Join-Path $where.Dir 'nowhere'); data = $where.Data }
             $n = 0
             foreach ($raw in @($Case.steps)) {
                 $n++
@@ -149,6 +150,7 @@ BeforeAll {
                 $res.Status | Should -Be $step.expect.status -Because $where_
                 if ($step.expect.headers) { foreach ($h in $step.expect.headers.PSObject.Properties) { $res.Headers[$h.Name] | Should -BeLikeExactly $h.Value -Because $where_ } }
                 if ($step.expect.PSObject.Properties.Name -contains 'json') { Test-Subset $step.expect.json $res.Json | Should -BeTrue -Because $where_ }
+                if ($step.expect.PSObject.Properties.Name -contains 'text') { $res.Text | Should -BeLike $step.expect.text -Because $where_ }
                 if ($step.save) { foreach ($s in $step.save.PSObject.Properties) { $vars[$s.Name] = Get-JsonPath $res.Json $s.Value } }
                 if ($step.files) {
                     foreach ($f in @($step.files.present | Where-Object { $_ })) { $f | Should -Exist -Because $where_ }
@@ -197,7 +199,7 @@ Describe 'The page API (api-cases.json)' {
 Describe 'The page''s string table' {
     It 'words every message code the scripts and the server send' {
         $page = Get-Content -LiteralPath (Join-Path $root 'ui\index.html') -Raw
-        $codes = foreach ($f in 'Hopover.ps1', 'New-Backup.ps1', 'Invoke-AdminSteps.ps1', 'lib\Jobs.ps1', 'lib\Server.ps1') {
+        $codes = foreach ($f in 'Hopover.ps1', 'New-Backup.ps1', 'Measure-Backup.ps1', 'Invoke-AdminSteps.ps1', 'lib\Jobs.ps1', 'lib\Server.ps1', 'lib\Plan.ps1') {
             $text = Get-Content -LiteralPath (Join-Path $root $f) -Raw
             [regex]::Matches($text, "-Code '([a-z-]+)'|Send-Error \`$\w+ \d+ '([a-z-]+)'|Close-EndedJob \`$\w+ '([a-z-]+)'") |
                 ForEach-Object { @($_.Groups[1].Value, $_.Groups[2].Value, $_.Groups[3].Value) | Where-Object { $_ } }
@@ -205,6 +207,47 @@ Describe 'The page''s string table' {
         $codes = @($codes | Sort-Object -Unique)
         $codes.Count | Should -BeGreaterThan 15
         foreach ($c in $codes) { $page | Should -Match "'$([regex]::Escape($c))':" -Because "the code $c" }
+    }
+}
+
+Describe 'Customize, from the latest scan that finished' {
+    BeforeAll {
+        # A scan this user ran before the server started, which found one app: $Finished says
+        # whether it said it finished; one that didn't ended with the server that ran it.
+        function New-ScanJob($Where, [string]$Id, [string]$App, [switch]$Finished) {
+            $dir = Join-Path $Where.AppData "Hopover\jobs\$Id"
+            New-Item -ItemType Directory -Path (Join-Path $dir 'scan\data') -Force | Out-Null
+            [IO.File]::WriteAllText((Join-Path $dir 'job.json'), (ConvertTo-Json -InputObject ([ordered]@{ id = $Id; kind = 'scan'; started = '2026-01-01T00:00:00Z'; name = 'Old PC' })), $Utf8)
+            [IO.File]::WriteAllText((Join-Path $dir 'scan\data\winget-packages.json'), "{ ""Sources"": [ { ""SourceDetails"": { ""Name"": ""winget"" }, ""Packages"": [ { ""PackageIdentifier"": ""$App"" } ] } ] }", $Utf8)
+            $events = Join-Path $dir 'events.jsonl'
+            Add-JobEvent -Path $events -Type 'job-started' -Code 'scan-started'
+            if ($Finished) { Add-JobEvent -Path $events -Type 'job-finished' -Ok $true -Code 'scan-made' }
+        }
+        function Get-Apps($Server) {
+            $r = Invoke-Api $Server 'GET' '/api/data' $null
+            if ($r.Status -ne 200) { return "status $($r.Status)" }
+            @($r.Json.steps | Where-Object name -EQ 'winget')[0].groups | ForEach-Object { $_.items } | ForEach-Object key
+        }
+    }
+
+    It 'has nothing to customize when the only scan never finished' {
+        $where = New-Profile
+        New-ScanJob $where '20260101-000000-aaaaaa' 'Unfinished.App'
+        $server = Start-Server $where
+        try { (Invoke-Api $server 'GET' '/api/data' $null).Json.error | Should -Be 'scan-needed' }
+        finally { Stop-Server $server }
+    }
+
+    It 'customizes the newest scan, not an older one' {
+        $where = New-Profile
+        New-ScanJob $where '20260101-000000-aaaaaa' 'Old.App' -Finished
+        $server = Start-Server $where
+        try {
+            Get-Apps $server | Should -Be @('Old.App')
+            $id = (Invoke-Api $server 'POST' '/api/scan' $null).Json.job.id
+            Wait-HopoverJob $server $id { param($r) $r.job.status -ne 'running' } | Out-Null
+            Get-Apps $server | Should -Be @('Mozilla.Firefox')
+        } finally { Stop-Server $server }
     }
 }
 
@@ -400,6 +443,19 @@ Describe 'Hopover.ps1 jobs' {
         Get-BackupListing $made | Should -Contain 'drivers\README.md'
         Get-BackupListing $made | Should -Contain 'data\settings\windows\drivers.md' -Because "the restore plan's Drivers view reads the device list there"
         @((Get-BackupManifest $made).captured) | Should -Contain 'drivers'
+    }
+
+    It 'leaves the drivers out of a Back up whose plan turns them off, and asks for no administrator rights' {
+        $where = New-Profile
+        [IO.File]::WriteAllText((Join-Path $where.Data 'restore-plan.json'), '{ "SkipSteps": [ "drivers" ], "Skip": {} }', $Utf8)
+        $server = Start-Server $where -Real
+        $id = Start-Backup $server 'Plan PC' 'correct horse battery' @{ steps = @('drivers') }
+        $done = Wait-HopoverJob $server $id { param($r) $r.job.status -ne 'running' }
+        $done.job.status | Should -Be 'finished' -Because (ConvertTo-Json -InputObject $done.events -Depth 6)
+        @($done.events | Where-Object { $_.code -eq 'helper-given' }).Count | Should -Be 0 -Because 'no step needs the rights'
+        $made = @($done.events | Where-Object { $_.type -eq 'job-finished' })[0].details.path
+        @(Get-BackupListing $made | Where-Object { $_ -like 'drivers*' }).Count | Should -Be 0
+        Get-BackupListing $made | Should -Contain 'data\restore-plan.json' -Because 'the restore reads the same plan'
     }
 
     It 'leaves the drivers out of the Backup when the administrator helper <Why>' -ForEach @(

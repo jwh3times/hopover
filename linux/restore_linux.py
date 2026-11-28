@@ -145,6 +145,17 @@ def expand(path):
     return Path(os.path.expandvars(os.path.expanduser(str(path))))
 
 
+def load_groups():
+    """The groups of a Backup (catalog/groups.json), shared with the page and Restore.ps1: each
+    with its id and the restore steps it owns on Windows and on Linux."""
+    return load_json(CATALOG / "groups.json", {}).get("groups", [])
+
+
+def step_group(name):
+    """The group that owns a step of this restore, or None for a step no group names."""
+    return next((g["id"] for g in load_groups() if name in g.get("linux", [])), None)
+
+
 def options_path():
     """Where Hopover keeps its Options on Linux: $XDG_CONFIG_HOME/hopover/options.json (~/.config),
     or the file HOPOVER_OPTIONS names, as an elevated helper is given the user's. lib/Common.ps1's
@@ -2102,7 +2113,7 @@ def main():
 
     if args.list:
         for name, text in STEPS:
-            print(f"{name:16} {text}")
+            print(f"{name:16} {step_group(name) or '-':16} {text}")
         return 0
     if os.geteuid() == 0 and os.environ.get("SUDO_USER"):
         print(

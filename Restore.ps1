@@ -27,7 +27,7 @@
         -Steps a,b      run only these steps (see -List); runs them even if the plan turns them off
         -DryRun         report what would change, change nothing
         -NoOverwrite    leave existing config files alone (default: back them up, then replace)
-        -List           list the steps and exit (-AsJson for Show-RestorePlan.ps1)
+        -List           list the steps, with their groups, and exit (-AsJson for lib\Plan.ps1)
         -IgnorePlan     restore everything, ignoring restore-plan.json
 
     <data>\restore-plan.json (written by Show-RestorePlan.ps1) lists steps and
@@ -204,6 +204,9 @@ function Get-ExtrasItems {
     if ($null -eq $m) { return @() }
     return @($m.Items | ForEach-Object { $_ })
 }
+# The extras items there are to restore. A scan (Measure-Backup.ps1) lists what a Back up would
+# archive as "listed": a dry run of one previews restoring those too, and a real run never would.
+$ArchivedStatus = if ($DryRun) { @('ok', 'PARTIAL', 'listed') } else { @('ok', 'PARTIAL') }
 
 # Extracts an extras archive without overwriting existing files (-k).
 function Expand-Extra([string]$Zip, [string]$Into) {
@@ -359,7 +362,7 @@ $StepList = @(
     "cloned $cloned, already there $skipped" + $(if ($notes.Count) { '; ' + ($notes -join '; ') } else { '' }) } }
 
 @{ Name = 'dev-extras'; Admin = $false; Text = 'Untracked dev folders, local .env files, patches'; Run = {
-    $items = @(Get-ExtrasItems | Where-Object { $_.Name -like 'dev-*' -and $_.File -and $_.Status -in 'ok', 'PARTIAL' } | Where-Object { Test-Planned 'extras' $_.Name })
+    $items = @(Get-ExtrasItems | Where-Object { $_.Name -like 'dev-*' -and $_.File -and $_.Status -in $ArchivedStatus } | Where-Object { Test-Planned 'extras' $_.Name })
     if (-not $items.Count) { return "skipped: no dev items in $Extras\manifest.json" }
     $n = 0
     foreach ($i in $items) {
@@ -492,7 +495,7 @@ $StepList = @(
     ($res -join '; ') + "; $n rule file(s)" } }
 
 @{ Name = 'app-data'; Admin = $null; Text = 'App data and excluded file types from the extras archive'; Run = {
-    $items = @(Get-ExtrasItems | Where-Object { ($_.Name -like 'app-*' -or $_.Name -like 'excluded-types-*') -and $_.File -and $_.Status -in 'ok', 'PARTIAL' } | Where-Object { Test-Planned 'extras' $_.Name })
+    $items = @(Get-ExtrasItems | Where-Object { ($_.Name -like 'app-*' -or $_.Name -like 'excluded-types-*') -and $_.File -and $_.Status -in $ArchivedStatus } | Where-Object { Test-Planned 'extras' $_.Name })
     if (-not $items.Count) { return "skipped: no app items in $Extras\manifest.json" }
     $done = @(); $waiting = @(); $other = 0
     foreach ($i in $items) {
@@ -563,11 +566,11 @@ function Restore-Env([string]$Scope) {
 # Note: loop variables must not be $s; PowerShell names are case-insensitive and $S is the settings path.
 if ($List) {
     if ($AsJson) {
-        return (ConvertTo-Json -Depth 3 -InputObject @($StepList | ForEach-Object { [ordered]@{ name = $_.Name; admin = $_.Admin; text = $_.Text } }))
+        return (ConvertTo-Json -Depth 3 -InputObject @($StepList | ForEach-Object { [ordered]@{ name = $_.Name; admin = $_.Admin; text = $_.Text; group = (Get-StepGroup $_.Name) } }))
     }
     foreach ($step in $StepList) {
         $who = if ($null -eq $step.Admin) { 'both' } elseif ($step.Admin) { 'elevated' } else { 'normal' }
-        Write-Host ("{0,-15} {1,-9} {2}" -f $step.Name, $who, $step.Text)
+        Write-Host ("{0,-15} {1,-9} {2,-16} {3}" -f $step.Name, $who, (Get-StepGroup $step.Name), $step.Text)
     }
     return
 }

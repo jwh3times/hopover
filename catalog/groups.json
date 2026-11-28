@@ -1,0 +1,14 @@
+{
+  "_comment": "The groups (GLOSSARY.md) of a Backup, in the order the page shows them, and the restore steps each one owns: on Windows (Restore.ps1 -List) and on Linux (restore_linux.py --list). It is the one definition the page, both restores and the Back up share, and every step of each restore is in exactly one group. An app-data item can belong to another group than its step: its \"group\" in catalog/app-data.json says which. Turning a group off turns off the steps it owns and unticks its items in other steps, in the plan's own keys (SkipSteps, LinuxSkipSteps, Skip).",
+  "groups": [
+    { "id": "apps", "windows": ["winget", "choco"], "linux": ["packages"] },
+    { "id": "your-files", "windows": [], "linux": [] },
+    { "id": "settings", "windows": ["drivers", "drive-letters", "prefs", "env-machine", "env-user", "hosts", "terminal", "app-data"], "linux": [] },
+    { "id": "games", "windows": [], "linux": [] },
+    {
+      "id": "developer-tools",
+      "windows": ["git-config", "repos", "dev-extras", "dev-packages", "vscode", "claude", "codex", "docker-volumes"],
+      "linux": ["dev-packages", "git-config", "repos", "dev-extras", "vscode", "claude", "codex", "docker-volumes"]
+    }
+  ]
+}

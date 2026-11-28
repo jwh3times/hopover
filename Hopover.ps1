@@ -10,6 +10,11 @@
     opening Hopover again reconnects to it; closing this window, or a confirmed Stop on the page,
     ends it. While it runs, starting Hopover again just opens the page again.
 
+    Opening Back up first scans this PC (Measure-Backup.ps1, a job of its own) for the groups and
+    items a Back up would hold, with their sizes. The page shows the groups it found, and
+    Customize lists every item; what you turn off goes in the plan (restore-plan.json in the data
+    folder), which the Back up honours and carries for the restore (lib\Plan.ps1).
+
     The page is served on http://localhost only, and every request has to carry a token that
     changes each run, so other sites in the browser can't use it. Hopover makes no network request
     of its own except downloading 7-Zip (and, when restoring, apps).
@@ -21,6 +26,8 @@
                          (same parameters, the password on standard input)
         -AdminHelper     for tests: the script a job runs instead of the administrator helper,
                          Invoke-AdminSteps.ps1, without asking for administrator rights
+        -ScanScript      for tests: the script a scan runs instead of Measure-Backup.ps1
+                         (same parameters)
 
     The page and a job run as you, so what they write belongs to you. A job's steps that need
     administrator rights run in one helper, and Windows asks for the rights once, as the job starts.
@@ -33,7 +40,8 @@ param(
     [int]$Port = 8765,
     [switch]$NoBrowser,
     [string]$BackupScript,
-    [string]$AdminHelper
+    [string]$AdminHelper,
+    [string]$ScanScript
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,7 +51,9 @@ $scriptDir = $scriptDir.TrimEnd('\')
 . (Join-Path $scriptDir 'lib\Backup.ps1')
 . (Join-Path $scriptDir 'lib\Server.ps1')
 . (Join-Path $scriptDir 'lib\Jobs.ps1')
+. (Join-Path $scriptDir 'lib\Plan.ps1')
 if (-not $BackupScript) { $BackupScript = Join-Path $scriptDir 'New-Backup.ps1' }
+if (-not $ScanScript) { $ScanScript = Join-Path $scriptDir 'Measure-Backup.ps1' }
 $PagePath   = Join-Path $scriptDir 'ui\index.html'
 $HopoverDir = Get-HopoverHome
 $ServerFile = Join-Path $HopoverDir 'server.json'
@@ -107,10 +117,50 @@ function Get-ActiveJob {
     return $null
 }
 
+# The last Back up (or other job the home page reports on); a scan is only a step towards one.
 function Get-LastJob {
-    $dir = @(Get-JobDirs) | Select-Object -First 1
+    $dir = @(Get-JobDirs | Where-Object { (Read-Job $_).kind -ne 'scan' }) | Select-Object -First 1
     if ($dir) { return Sync-Job $dir }
     return $null
+}
+
+# The latest scan's folder and summary, whatever its state, or $null when this user has none.
+function Get-LastScanDir { @(Get-JobDirs | Where-Object { (Read-Job $_).kind -eq 'scan' }) | Select-Object -First 1 }
+
+# What Customize plans: the latest scan that finished, with the user's own plan and Options, or
+# $null before one has.
+function Get-ScanSource {
+    $dir = Get-LastScanDir
+    if (-not $dir -or (Sync-Job $dir).status -ne 'finished') { return $null }
+    $data = Resolve-DataDir $null
+    $options = Get-Options $data
+    $scan = Join-Path $dir 'scan'
+    return @{ DataDir = (Join-Path $scan 'data'); MigrationRoot = $scan; DevRoot = (Expand-ConfigPath $options.devRoot); PlanPath = (Join-Path $data 'restore-plan.json'); Config = $options }
+}
+
+# A scan of this PC for Back up's groups and Customize. Only the latest scan is kept: it holds
+# the settings export unencrypted (redacted, as in a Back up).
+function Start-ScanJob($Ctx) {
+    if (Get-ActiveJob) { Send-Error $Ctx 409 'job-running'; return }
+    foreach ($old in Get-JobDirs) {
+        $s = Join-Path $old 'scan'
+        if (Test-Path -LiteralPath $s) { Remove-Item -LiteralPath $s -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    $id = New-JobId
+    $dir = Join-Path (Get-JobsRoot) $id
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $job = [ordered]@{ id = $id; kind = 'scan'; started = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); name = $env:COMPUTERNAME }
+    [IO.File]::WriteAllText((Join-Path $dir 'job.json'), (ConvertTo-Json -InputObject $job), $Utf8)
+    $events = Get-JobEventsPath $dir
+    Add-JobEvent -Path $events -Type 'job-started' -Code 'scan-started'
+    try {
+        $script:Running[$id] = Start-JobProcess $ScanScript @('-Destination', (Join-Path $dir 'scan'), '-EventLog', $events) $null
+    } catch {
+        [void](Close-EndedJob $dir 'scan-failed' @{ reason = $_.Exception.Message })
+        throw
+    }
+    Write-Host 'Looking through this PC for what a Back up would hold...' -ForegroundColor Cyan
+    Send-Json $Ctx @{ job = (Sync-Job $dir) }
 }
 
 # Jobs an earlier run left unfinished ended with it: say so, and clear what they left behind.
@@ -224,12 +274,16 @@ function Invoke-Request($Ctx) {
     if (-not (Test-RequestToken $Ctx $Token)) { Send-Text $Ctx 403 'text/plain' 'Forbidden'; return }
 
     $body = $null
+    $text = ''
     if ($method -eq 'POST') {
         $text = Read-Body $Ctx
         if ($text.Trim()) {
             try { $body = $text | ConvertFrom-Json } catch { Send-Error $Ctx 400 'not-json'; return }
         }
     }
+
+    # Customize: the latest scan's items, the plan, groups and the dry run (lib\Plan.ps1).
+    if ($PlanRoutes.ContainsKey($path)) { [void](Invoke-PlanRequest $Ctx $method $path $text (Get-ScanSource)); return }
 
     if ($path -match '^/api/jobs/([^/]+)/(events|stop)$') {
         $dir = Get-JobDir $Matches[1]
@@ -253,9 +307,11 @@ function Invoke-Request($Ctx) {
                 suggestedDestination = $(if ($suggested -and (Test-Path -LiteralPath $suggested -PathType Container)) { $suggested } else { '' })
                 activeJob            = Get-ActiveJob
                 lastJob              = Get-LastJob
+                scan                 = $(foreach ($d in @(Get-LastScanDir)) { Sync-Job $d })
             })
         }
         'POST /api/backup' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-BackupJob $Ctx $body } }
+        'POST /api/scan' { Start-ScanJob $Ctx }
         'POST /api/pick-folder' { Send-Json $Ctx @{ path = (Get-PickedFolder ([string]$body.start)) } }
         default { Send-Error $Ctx 404 'not-found' }
     }
