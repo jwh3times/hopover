@@ -502,8 +502,8 @@ Describe 'Get-BackupSearchPlaces' {
     }
 
     It 'looks two folders into Desktop, Documents and the OneDrive folder' {
-        Get-Depth ([Environment]::GetFolderPath('Desktop')) | Should -Be @(2)
-        Get-Depth ([Environment]::GetFolderPath('MyDocuments')) | Should -Be @(2)
+        Get-Depth ([Environment]::GetFolderPath('Desktop', 'DoNotVerify')) | Should -Be @(2)
+        Get-Depth ([Environment]::GetFolderPath('MyDocuments', 'DoNotVerify')) | Should -Be @(2)
         Get-Depth (Join-Path $TestDrive 'OneDrive') | Should -Be @(2)
     }
 

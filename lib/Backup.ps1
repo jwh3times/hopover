@@ -332,8 +332,10 @@ function Get-BackupSearchPlaces([string]$StartedFrom) {
         & $add $d.RootDirectory.FullName 0
         & $add (Join-Path $d.RootDirectory.FullName 'Hopover') 1
     }
-    & $add ([Environment]::GetFolderPath('Desktop')) 2
-    & $add ([Environment]::GetFolderPath('MyDocuments')) 2
+    # DoNotVerify: PowerShell 7's .NET returns nothing for a known folder that doesn't exist, where
+    # 5.1's returns its path; Find-Backup skips a missing folder either way.
+    & $add ([Environment]::GetFolderPath('Desktop', 'DoNotVerify')) 2
+    & $add ([Environment]::GetFolderPath('MyDocuments', 'DoNotVerify')) 2
     $downloads = $null
     try { $downloads = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders' -ErrorAction Stop).'{374DE290-123F-4565-9164-39C4925E467B}' } catch { }
     if (-not $downloads -and $env:USERPROFILE) { $downloads = Join-Path $env:USERPROFILE 'Downloads' }
