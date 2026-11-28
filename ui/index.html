@@ -82,6 +82,14 @@ main h2 { font-size: 20px; margin: 0; font-weight: 600; }
 .pill.differs { background: var(--differs-bg); color: var(--differs); }
 .pill.new { background: var(--new-bg); color: var(--new); }
 .pill.waiting { background: var(--waiting-bg); color: var(--waiting); }
+.pill.big { background: var(--differs-bg); color: var(--differs); }
+.size { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; margin-top: 2px; }
+.group-rows { margin: 6px 0 0; }
+.group-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); cursor: pointer; }
+.group-row:first-child { border-top: 0; }
+.group-row input { margin: 3px 0 0; }
+.group-row .body { flex: 1; min-width: 0; }
+.group-row .hint { color: var(--muted); font-size: 12.5px; }
 .empty { color: var(--faint); padding: 10px 12px; }
 
 table.summary { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
@@ -157,6 +165,7 @@ table.summary tr.link:hover td { background: var(--hover); }
   <button class="btn plan-only" id="btnPreview" title="Save, then run Restore.ps1 -DryRun">Preview restore</button>
   <button class="btn primary plan-only" id="btnSave">Save plan</button>
   <button class="btn plan-only" id="btnQuit" title="Stop Show-RestorePlan.ps1">Quit</button>
+  <button class="btn" id="btnBack" title="Save, then go back to Back up" hidden>Back to Back up</button>
 </header>
 <div class="layout" id="planView">
   <nav id="nav"></nav>
@@ -177,8 +186,10 @@ const STATUS_HELP = {
   waiting: "Restore can't do this yet (see the detail)"
 };
 
+const BIG = 50 * 1024 ** 3; // an item over 50 GB is flagged in amber
 let D = null;              // catalog from /api/data
 let skipSteps = new Set(); // step names turned off
+let linuxSkipSteps = [];   // the Linux restore's steps turned off (by a group); kept as they are
 let skip = new Map();      // group id -> Map(lowercase key -> key as written)
 let savedSnapshot = '';
 let view = { type: 'overview' };
@@ -233,11 +244,12 @@ function promptLabel(admin) { return admin === true ? 'elevated' : admin === fal
 
 // ---------- plan ----------
 function loadPlan(text) {
-  skipSteps = new Set(); skip = new Map();
+  skipSteps = new Set(); skip = new Map(); linuxSkipSteps = [];
   if (!text) return;
   let p;
   try { p = JSON.parse(text); } catch (e) { toast('restore-plan.json is not valid JSON; starting from "restore everything".', true); return; }
   for (const s of p.SkipSteps || []) skipSteps.add(lc(s));
+  linuxSkipSteps = [...new Set((p.LinuxSkipSteps || []).map(lc))].sort();
   for (const [g, keys] of Object.entries(p.Skip || {})) for (const k of keys || []) setSkipped(g, k, true);
 }
 // Keys for items no longer exported stay in the plan; they do no harm and survive a disconnected G:.
@@ -248,8 +260,9 @@ function buildPlan() {
     if (keys.length) Skip[g] = keys;
   }
   return {
-    Note: 'Written by Show-RestorePlan.ps1. Restore.ps1 skips the steps in SkipSteps and the items in Skip (by group); everything else is restored.',
+    Note: 'Written by Hopover. Restore.ps1 skips the steps in SkipSteps and the items in Skip (by group), restore_linux.py the steps in LinuxSkipSteps and the same items; everything else is restored, and a Back up leaves out what they skip.',
     SkipSteps: [...skipSteps].sort(),
+    LinuxSkipSteps: linuxSkipSteps,
     Skip
   };
 }
@@ -259,10 +272,14 @@ function markDirty() { document.getElementById('dirty').hidden = planJson() === 
 async function save() {
   const plan = buildPlan();
   plan.Updated = new Date().toLocaleString('sv-SE').slice(0, 16);
-  await api('/api/plan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(plan, null, 2) });
+  const text = JSON.stringify(plan, null, 2);
+  const r = await (await api('/api/plan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text })).json();
+  D.planText = text;
+  if (r.groups) D.groups = r.groups;
   savedSnapshot = planJson();
   markDirty();
-  toast('Saved restore-plan.json in the data folder. Commit and push it so the new PC uses it.');
+  toast(START === 'home' ? 'Saved. The Back up leaves out what you turned off, and the restore skips it.'
+    : 'Saved restore-plan.json in the data folder. Commit and push it so the new PC uses it.');
 }
 
 // ---------- load ----------
@@ -275,8 +292,8 @@ async function load(refresh) {
   savedSnapshot = planJson();
   if (keepDirty) loadPlan(JSON.stringify(keepDirty));
   const m = D.meta;
-  document.getElementById('meta').textContent =
-    `Exported from ${m.exportedFrom || '?'} on ${m.exported || '?'} · viewing on ${m.computer} (${m.isAdmin ? 'elevated' : 'normal'} prompt, ${m.shell})`;
+  document.getElementById('meta').textContent = START === 'home' ? t('customize-meta', { computer: m.computer })
+    : `Exported from ${m.exportedFrom || '?'} on ${m.exported || '?'} · viewing on ${m.computer} (${m.isAdmin ? 'elevated' : 'normal'} prompt, ${m.shell})`;
   markDirty();
   if (!refresh) view = viewFromHash();
   render();
@@ -290,15 +307,22 @@ function renderNav() {
   const rows = [el('h3', {}, 'Restore'),
     el('div', { class: 'nav-row' + (view.type === 'overview' ? ' sel' : ''), onclick: () => go({ type: 'overview' }) },
       el('span', { class: 'name' }, 'Overview'))];
-  for (const s of D.steps) {
-    const c = stepCounts(s);
-    const off = skipSteps.has(s.name);
-    rows.push(el('div', { class: 'nav-row' + (view.type === 'step' && view.name === s.name ? ' sel' : '') + (off ? ' off' : ''),
-        onclick: () => go({ type: 'step', name: s.name }), title: s.text },
-      el('input', { type: 'checkbox', checked: !off, title: off ? 'Step is off' : 'Step is on',
-        onclick: e => { e.stopPropagation(); toggleStep(s.name, !e.target.checked); } }),
-      el('span', { class: 'name' }, s.name),
-      el('span', { class: 'count' }, c.total ? `${c.on}/${c.total}` : '')));
+  // The steps under the group (catalog/groups.json) that owns each, in the groups' order.
+  const order = (D.groups || []).map(g => g.id);
+  const headed = [...order, null].map(id => ({ id, steps: D.steps.filter(s => id === null ? !order.includes(s.group) : s.group === id) }));
+  for (const { id, steps } of headed) {
+    if (!steps.length) continue;
+    rows.push(el('h3', {}, id ? groupText(id) : 'Other'));
+    for (const s of steps) {
+      const c = stepCounts(s);
+      const off = skipSteps.has(s.name);
+      rows.push(el('div', { class: 'nav-row' + (view.type === 'step' && view.name === s.name ? ' sel' : '') + (off ? ' off' : ''),
+          onclick: () => go({ type: 'step', name: s.name }), title: s.text },
+        el('input', { type: 'checkbox', checked: !off, title: off ? 'Step is off' : 'Step is on',
+          onclick: e => { e.stopPropagation(); toggleStep(s.name, !e.target.checked); } }),
+        el('span', { class: 'name' }, s.name),
+        el('span', { class: 'count' }, c.total ? `${c.on}/${c.total}` : '')));
+    }
   }
   rows.push(el('h3', {}, 'Reports (view only)'));
   for (const r of D.reports) {
@@ -309,7 +333,8 @@ function renderNav() {
 
 function go(v) {
   view = v; query = '';
-  history.replaceState(null, '', v.type === 'step' ? '#step=' + encodeURIComponent(v.name) : location.pathname);
+  // Hopover.ps1's page keeps this run's token in its address, so only the plan page names a step there.
+  if (START !== 'home') history.replaceState(null, '', v.type === 'step' ? '#step=' + encodeURIComponent(v.name) : location.pathname);
   render(); window.scrollTo(0, 0);
 }
 function viewFromHash() {
@@ -359,6 +384,13 @@ function renderOverview() {
       el('dt', {}, 'Data folder'), el('dd', {}, m.repo),
       el('dt', {}, 'Plan'), el('dd', {}, D.planText ? `${m.planFile} in the data folder` : `no ${m.planFile} yet, so everything is restored`),
       el('dt', {}, 'Currently'), el('dd', {}, `${offSteps.length} step(s) off${offSteps.length ? ' (' + offSteps.join(', ') + ')' : ''}, ${unticked} item(s) unticked`)),
+    START === 'home' ? el('div', { class: 'note steps-help' },
+      el('strong', {}, 'How this works'),
+      el('ol', {},
+        el('li', {}, 'Pick a step on the left to see every item Hopover found on this PC, with its size. Untick anything you don\'t want back, or turn a whole step off.'),
+        el('li', {}, 'Save plan keeps your choices. The Back up leaves out the app data, dev folders, Docker volumes and drivers you turned off, and the restore skips everything you turned off.'),
+        el('li', {}, 'Preview restore shows what a restore onto this PC would change, and changes nothing.')),
+      'Items over 50 GB are marked in amber: check you have room for them.') :
     el('div', { class: 'note steps-help' },
       el('strong', {}, 'How this works'),
       el('ol', {},
@@ -367,7 +399,7 @@ function renderOverview() {
         el('li', {}, 'Restore.ps1 skips whatever the plan lists. Anything new in a later export is restored unless you untick it.')),
       'The pills compare each item with ', el('em', {}, 'this'), ' PC. On the old PC most things show "already here"; on the new PC they show what\'s still to do.'),
     el('div', { class: 'toolbar' },
-      el('button', { class: 'btn', onclick: () => { skipSteps = new Set(); skip = new Map(); markDirty(); render(); } }, 'Tick everything'),
+      el('button', { class: 'btn', onclick: () => { skipSteps = new Set(); skip = new Map(); linuxSkipSteps = []; markDirty(); render(); } }, 'Tick everything'),
       el('button', { class: 'btn', onclick: () => { loadPlan(D.planText); markDirty(); render(); } }, 'Undo unsaved changes')),
     el('table', { class: 'summary' },
       el('thead', {}, el('tr', {}, el('th', {}, 'Step'), el('th', {}, 'Prompt'), el('th', {}, 'Restoring'), el('th', {}, 'Compared with this PC'))),
@@ -426,6 +458,9 @@ function renderStep(s) {
         el('div', { class: 'body' },
           el('div', { class: 'label' + (i.viewKind === 'file' || g.id !== 'prefs' ? ' mono' : '') }, i.label),
           i.detail ? el('div', { class: 'detail' }, i.detail) : null),
+        i.group && i.group !== s.group ? el('span', { class: 'badge', title: 'The group this item belongs to' }, groupText(i.group)) : null,
+        i.size > 0 ? el('span', { class: 'size' }, size(i.size)) : null,
+        i.size > BIG ? el('span', { class: 'pill big', title: 'A big item: check the Backup\'s drive has room for it' }, t('big-item')) : null,
         i.status ? el('span', { class: 'pill ' + i.status, title: STATUS_HELP[i.status] || '' }, STATUS_TEXT[i.status] || i.status) : null,
         i.view ? el('button', { class: 'btn small', onclick: () => i.viewKind === 'archive' ? openArchive(i.view) : openFile(i.view, i.label) }, 'View') : null);
       box.append(row);
@@ -608,8 +643,33 @@ const MSG = {
   'stop-text': d => `${d.kind === 'backup' ? 'The Backup won\'t be made, and what' : 'What'} Hopover has done so far is removed. You can start again afterwards.`,
   'not-yet-ready-check': () => 'Check I\'m ready comes in a later version. For now, run .\\Test-WipeReady.ps1 -Backup "<your Backup file>" in PowerShell, from the Hopover folder.',
   'not-yet-restore': () => 'Restore from the page comes in a later version. For now, run .\\Restore.ps1 -Backup "<the .hopover.7z file>" in PowerShell, from the Hopover folder.',
-  'password-warning': () => 'Hopover can\'t recover a forgotten password, and nobody else can either. Keep it in your password manager.'
+  'password-warning': () => 'Hopover can\'t recover a forgotten password, and nobody else can either. Keep it in your password manager.',
+  // the scan, the groups and Customize
+  'kind-scan': () => 'Look through this PC',
+  'scan-started': () => 'Looking through this PC for what a Back up would hold.',
+  'scan-made': () => 'Hopover has looked through this PC.',
+  'scan-failed': d => `Hopover couldn't look through this PC: ${d.reason}`,
+  'scan-step-problem': d => `This step reported a problem (exit code ${d.exitCode}), so Customize may not list all of it. Hopover's window shows the details.`,
+  'scan-needed': () => 'Hopover hasn\'t looked through this PC yet. Open Back up, and it does.',
+  'scanning': d => `Looking through this PC for what to back up… ${d.percent}%`,
+  'plan-invalid': () => 'That plan is missing its SkipSteps or Skip list.',
+  'group-unknown': d => `Hopover has no group called "${d.group}".`,
+  'group-apps': () => 'Apps',
+  'group-your-files': () => 'Your files',
+  'group-settings': () => 'Settings',
+  'group-games': () => 'Games',
+  'group-developer-tools': () => 'Developer tools',
+  'group-apps-text': () => 'The apps installed here, to install again on the new PC.',
+  'group-your-files-text': () => 'Desktop, Documents, Pictures, Music, Videos and Downloads.',
+  'group-settings-text': () => 'Windows\' settings, and your apps\' own settings and data.',
+  'group-games-text': () => 'Game settings and add-ons.',
+  'group-developer-tools-text': () => 'Repos, dev tools and their settings, and Docker volumes.',
+  'groups-intro': () => 'What Hopover found on this PC. Turn off what you don\'t want back: the Back up leaves it out, and the restore skips it.',
+  'groups-none': () => 'Hopover found nothing here to back up.',
+  'big-item': () => 'over 50 GB',
+  'customize-meta': d => `Customize: everything a Back up of ${d.computer} would hold`
 };
+const groupText = id => MSG['group-' + id] ? t('group-' + id) : id;
 function t(code, details) { const f = MSG[code]; return f ? f(details || {}) : code; }
 const stepText = s => MSG['step-' + s] ? t('step-' + s) : s;
 const kindText = k => MSG['kind-' + k] ? t('kind-' + k) : k;
@@ -629,8 +689,103 @@ async function startHome() {
   try { H = await (await api('/api/state')).json(); }
   catch (e) { renderHome(el('div', { class: 'error' }, 'Could not load: ' + e.message)); return; }
   document.getElementById('meta').textContent = `${H.computer}${H.version ? ' · Hopover ' + H.version : ''}`;
-  if (H.activeJob) followJob(H.activeJob); else renderHomeStart();
+  // A scan is only a step towards a Back up: its own form follows it.
+  if (H.activeJob && H.activeJob.kind !== 'scan') followJob(H.activeJob); else renderHomeStart();
 }
+
+// ---------- groups and Customize ----------
+// Back up's "What to back up": the groups the latest scan found, each turned on or off in the plan.
+// A finished scan is listed; otherwise one is started (or the running one followed) first.
+function groupsSection(go) {
+  const box = el('div');
+  const say = (...kids) => box.replaceChildren(...kids);
+  const again = () => el('button', { class: 'btn small', onclick: () => startScan() }, 'Look again');
+  let following = null;
+
+  const show = async () => {
+    try { D = await (await api('/api/data')).json(); }
+    catch (e) { say(el('div', { class: 'error' }, e.message), again()); return; }
+    loadPlan(D.planText); savedSnapshot = planJson();
+    draw();
+  };
+  const draw = () => {
+    const found = (D.groups || []).filter(g => g.found);
+    const bigIn = id => D.steps.some(s => s.groups.some(l => l.items.some(i => (i.group || s.group) === id && i.size > BIG)));
+    const rows = found.map(g => {
+      const box2 = el('input', { type: 'checkbox', checked: g.state !== 'off', onclick: e => e.preventDefault(), tabindex: '-1' });
+      box2.indeterminate = g.state === 'some';
+      return el('div', { class: 'group-row', onclick: () => toggle(g) }, box2,
+        el('div', { class: 'body' }, el('div', {}, groupText(g.id)), el('div', { class: 'hint' }, t(`group-${g.id}-text`))),
+        g.size ? el('span', { class: 'size' }, size(g.size)) : null,
+        bigIn(g.id) ? el('span', { class: 'pill big', title: 'It holds an item over 50 GB' }, t('big-item')) : null);
+    });
+    say(el('div', { class: 'hint' }, found.length ? t('groups-intro') : t('groups-none')),
+      el('div', { class: 'group-rows' }, rows),
+      el('div', { class: 'row', style: 'margin-top: 8px' },
+        el('button', { class: 'btn small', onclick: () => openCustomize(draw) }, 'Customize…'), again()));
+  };
+  const toggle = async g => {
+    try {
+      const r = await (await api('/api/plan/group', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ group: g.id, off: g.state !== 'off' }) })).json();
+      D.groups = r.groups; D.planText = r.planText; loadPlan(D.planText); savedSnapshot = planJson();
+      draw();
+    } catch (e) { toast(e.message, true); }
+  };
+  const follow = job => {
+    go.disabled = true;
+    let next = 0, percent = 0;
+    const tick = async () => {
+      try {
+        const r = await (await api(`/api/jobs/${encodeURIComponent(job.id)}/events?since=${next}`)).json();
+        next = r.next;
+        let end = null;
+        for (const e of r.events) { if (e.type === 'percent') percent = e.percent; if (e.type === 'job-finished') end = e; }
+        if (r.job.status === 'running') { say(el('div', { class: 'hint' }, t('scanning', { percent }))); following = setTimeout(tick, 1000); return; }
+        go.disabled = false;
+        H.scan = r.job;
+        if (r.job.status === 'finished') { show(); return; }
+        say(el('div', { class: 'warn' }, end ? t(end.code, { ...(end.details || {}), kind: 'scan' }) : t('job-ended', { kind: 'scan', exitCode: '?' })), again());
+      } catch (e) { go.disabled = false; say(el('div', { class: 'error' }, e.message), again()); }
+    };
+    tick();
+  };
+  const startScan = async () => {
+    if (following) clearTimeout(following);
+    try { follow((await (await api('/api/scan', { method: 'POST' })).json()).job); }
+    catch (e) { say(el('div', { class: 'error' }, e.message), again()); }
+  };
+
+  const s = H.scan;
+  if (s && s.status === 'finished') show();
+  else if (s && s.status === 'running') follow(s);
+  else startScan();
+  return box;
+}
+
+// Customize: the restore plan's view of the latest scan, over Back up's form, which keeps what was typed.
+let closeCustomizeThen = null;
+function setCustomizeShown(on) {
+  document.getElementById('homeView').hidden = on;
+  document.getElementById('planView').style.display = on ? '' : 'none';
+  for (const n of document.querySelectorAll('.plan-only')) n.hidden = !on || n.id === 'btnQuit';
+  document.getElementById('btnBack').hidden = !on;
+  document.getElementById('heading').textContent = on ? 'Customize' : 'Hopover';
+}
+async function openCustomize(then) {
+  closeCustomizeThen = then;
+  setCustomizeShown(true);
+  view = { type: 'overview' };
+  await load(false).catch(e => document.getElementById('main').replaceChildren(el('div', { class: 'note' }, 'Could not load: ' + e.message)));
+}
+document.getElementById('btnBack').onclick = async () => {
+  try { if (D && planJson() !== savedSnapshot) await save(); }
+  catch (e) { toast('Save failed: ' + e.message, true); return; }
+  setCustomizeShown(false);
+  document.getElementById('meta').textContent = `${H.computer}${H.version ? ' · Hopover ' + H.version : ''}`;
+  window.scrollTo(0, 0);
+  if (closeCustomizeThen) closeCustomizeThen();
+};
 function renderHome(...kids) { document.getElementById('homeView').replaceChildren(el('div', { class: 'home' }, ...kids)); window.scrollTo(0, 0); }
 
 function renderHomeStart(note) {
@@ -733,6 +888,7 @@ function renderBackupForm(values) {
       followJob(r.job);
     } catch (e) { say(e.message); go.disabled = false; }
   } }, 'Back up');
+  const groups = groupsSection(go);
   renderHome(
     el('h2', {}, 'Back up'),
     el('div', { class: 'sub' }, 'Hopover saves this PC\'s apps, settings and files into one encrypted file. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.'),
@@ -740,6 +896,7 @@ function renderBackupForm(values) {
       el('div', { class: 'field' }, el('label', {}, 'Name'), name, el('div', { class: 'hint' }, 'The file is called this, with .hopover.7z after it.')),
       el('div', { class: 'field' }, el('label', {}, 'Where to save it'), el('div', { class: 'row' }, dest, choose),
         el('div', { class: 'hint' }, 'Somewhere the reinstall won\'t erase: a USB drive, another drive, or a folder that syncs to the cloud.')),
+      el('div', { class: 'field' }, el('label', {}, 'What to back up'), groups),
       el('div', { class: 'field' }, el('label', {}, 'Password'), el('div', { class: 'row' }, pw1,
         show, el('button', { class: 'btn', onclick: () => { pw1.value = pw2.value = suggestPassphrase(); reveal(true); } }, 'Suggest one')),
         el('div', { class: 'hint' }, 'At least 8 characters. Four random words are easy to type and hard to guess.')),

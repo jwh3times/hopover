@@ -45,14 +45,21 @@ param(
     [string[]]$Only = @('*'),
 
     # Repos (relative to DevRoot) whose uncommitted changes you don't care about.
-    [string[]]$UseOnlyRepos
+    [string[]]$UseOnlyRepos,
+
+    # List each item with what it would archive (its files and their size) and archive nothing:
+    # the scan Hopover's page runs before a Back up. It lists what the plan turns off as well.
+    [switch]$ListOnly
 )
 
 $ErrorActionPreference = 'Continue'
 $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 . (Join-Path $scriptDir 'lib\Common.ps1')
+. (Join-Path $scriptDir 'lib\Plan.ps1')
 $DataDir = Resolve-DataDir $DataDir
 $Config  = Get-Options $DataDir
+# What the plan turns off isn't archived: a restore wouldn't put it back.
+$Plan    = Read-PlanFile $DataDir
 
 if (-not $Destination) {
     Assert-ConfigValue $Config 'migrationRoot' 'a folder on a drive that will not be wiped'
@@ -88,12 +95,24 @@ if (Test-Path -LiteralPath $manifestPath) {
 
 function Test-Wanted([string]$Name) { foreach ($p in $Only) { if ($Name -like $p) { return $true } }; return $false }
 
-function Save-Entry($Name, $Kind, $File, $RestoreTo, [bool]$Admin, $Count, $Status, $Note) {
+# The restore step that puts an item back, which the plan can turn off as a whole.
+function Get-ExtrasStep([string]$Name) { if ($Name -like 'dev-*') { 'dev-extras' } elseif ($Name -eq 'docker-volumes') { 'docker-volumes' } else { 'app-data' } }
+
+# True, with the item recorded as skipped, when the plan unticks it or turns its step off.
+function Test-LeftOut([string]$Name, [string]$Kind, [string]$RestoreTo, [bool]$Admin) {
+    if ($ListOnly -or -not (Test-PlanLeavesOut $Plan (Get-ExtrasStep $Name) 'extras' $Name)) { return $false }
+    Save-Entry $Name $Kind $null $RestoreTo $Admin 0 'skipped' 'left out by the plan'
+    return $true
+}
+
+# $Bytes is what a listed item would archive; an archived one's is its archive's size.
+function Save-Entry($Name, $Kind, $File, $RestoreTo, [bool]$Admin, $Count, $Status, $Note, $Bytes = $null) {
     $path = if ($File) { Join-Path $Destination $File } else { $null }
-    $mb   = if ($path -and (Test-Path -LiteralPath $path)) { [math]::Round((Get-Item -LiteralPath $path).Length / 1MB, 1) } else { 0 }
+    if ($null -eq $Bytes) { $Bytes = if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { (Get-Item -LiteralPath $path).Length } else { 0 } }
+    $mb = [math]::Round($Bytes / 1MB, 1)
     $entries[$Name] = [pscustomobject]@{
         Name = $Name; Kind = $Kind; File = $File; RestoreTo = $RestoreTo; Admin = $Admin
-        Files = $Count; SizeMB = $mb; Status = $Status; Note = $Note; Created = (Get-Date -Format 'yyyy-MM-dd HH:mm')
+        Files = $Count; SizeMB = $mb; Bytes = [long]$Bytes; Status = $Status; Note = $Note; Created = (Get-Date -Format 'yyyy-MM-dd HH:mm')
     }
     $color = if ($Status -eq 'ok') { 'Green' } elseif ($Status -like 'skipped*') { 'DarkGray' } else { 'Yellow' }
     Write-Host ("  {0,-34} {1,-10} {2,8} MB  {3}" -f $Name, $Status, $mb, $Note) -ForegroundColor $color
@@ -112,11 +131,14 @@ function Invoke-Tar([string]$Zip, [string[]]$TarArgs) {
 # Zips a folder so it extracts as <leaf>\... under its parent.
 function Backup-Folder([string]$Name, [string]$Source, [bool]$Admin, [string[]]$Exclude = @()) {
     if (-not (Test-Wanted $Name)) { return }
+    if (Test-LeftOut $Name 'folder' $Source $Admin) { return }
     $src = [Environment]::ExpandEnvironmentVariables($Source)
     if (-not (Test-Path -LiteralPath $src -PathType Container)) { Save-Entry $Name 'folder' $null $Source $Admin 0 'skipped' 'not found'; return }
-    $count = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -ErrorAction SilentlyContinue).Count
+    $found = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -ErrorAction SilentlyContinue)
+    $count = $found.Count
     if ($count -eq 0) { Save-Entry $Name 'folder' $null $Source $Admin 0 'skipped' 'empty'; return }
     $file = "$Name.zip"
+    if ($ListOnly) { Save-Entry $Name 'folder' $file $Source $Admin $count 'listed' '' ([long]($found | Measure-Object Length -Sum).Sum); return }
     $zip  = Join-Path $Destination $file
     $tarArgs = @('-a', '-c', '-f', $zip)
     foreach ($x in $Exclude) { $tarArgs += @('--exclude', $x) }
@@ -129,7 +151,13 @@ function Backup-Folder([string]$Name, [string]$Source, [bool]$Admin, [string[]]$
 # Zips a list of files, stored relative to $Root.
 function Backup-FileList([string]$Name, [string]$Kind, [string]$Root, [string[]]$RelPaths, [string]$RestoreTo, [string]$Note) {
     if (-not (Test-Wanted $Name)) { return }
+    if (Test-LeftOut $Name $Kind $RestoreTo $false) { return }
     if (-not $RelPaths.Count) { Save-Entry $Name $Kind $null $RestoreTo $false 0 'skipped' 'nothing to archive'; return }
+    if ($ListOnly) {
+        $bytes = [long](@($RelPaths | ForEach-Object { Get-Item -LiteralPath (Join-Path $Root $_) -Force -ErrorAction SilentlyContinue }) | Measure-Object Length -Sum).Sum
+        Save-Entry $Name $Kind "$Name.zip" $RestoreTo $false $RelPaths.Count 'listed' $Note $bytes
+        return
+    }
     $list = Join-Path $Work "$Name.txt"
     [IO.File]::WriteAllText($list, (($RelPaths | ForEach-Object { $_.Replace('\', '/') }) -join "`n") + "`n", $Utf8)
     $file = "$Name.zip"
@@ -254,7 +282,11 @@ if (Test-Path -LiteralPath $DevRoot) {
         })
         Backup-FileList 'dev-local-files' 'files' $devFull $local ($devFull + '\') 'gitignored .env/.dev.vars/settings.local.json etc. (contains secrets)'
 
-        if (Test-Wanted 'dev-uncommitted') {
+        if ($ListOnly -and (Test-Wanted 'dev-uncommitted')) {
+            $dirty = @($repos | Where-Object { $UseOnlyRepos -notcontains $_.Path -and @(git -C (Join-Path $devFull $_.Path) status --porcelain 2>$null).Count })
+            if ($dirty.Count) { Save-Entry 'dev-uncommitted' 'patches' 'dev-uncommitted.zip' ($devFull + '\') $false $dirty.Count 'listed' "uncommitted changes in $($dirty.Count) repo(s)" 0 }
+            else { Save-Entry 'dev-uncommitted' 'patches' $null ($devFull + '\') $false 0 'skipped' 'no uncommitted changes' }
+        } elseif ((Test-Wanted 'dev-uncommitted') -and -not (Test-LeftOut 'dev-uncommitted' 'patches' ($devFull + '\') $false)) {
             $patchDir = Join-Path $Work 'patches'
             New-Item -ItemType Directory -Path $patchDir -Force | Out-Null
             $n = 0
@@ -290,17 +322,23 @@ if (Test-Path -LiteralPath $DevRoot) {
 # ---------------------------------------------------------------------------
 # 4. Docker named volumes
 # ---------------------------------------------------------------------------
-if (Test-Wanted 'docker-volumes') {
+if ((Test-Wanted 'docker-volumes') -and -not (Test-LeftOut 'docker-volumes' 'docker' '' $false)) {
     Write-Host 'Docker volumes:' -ForegroundColor Cyan
     $dockerUp = $false
     if (Get-Command docker -ErrorAction SilentlyContinue) { docker info --format '{{.ServerVersion}}' 2>$null | Out-Null; $dockerUp = ($LASTEXITCODE -eq 0) }
     if (-not $dockerUp) {
         Save-Entry 'docker-volumes' 'docker' $null '' $false 0 'NOT RUN' 'Docker is not running: start Docker Desktop, then rerun with -Only docker-volumes'
+    } elseif ($ListOnly) {
+        # Named, without sizes: Docker gives a volume's size only by reading all of it.
+        $vols = @(docker volume ls --format '{{.Name}}' 2>$null | Where-Object { $_ -and $_ -notmatch '^[0-9a-f]{64}$' })
+        Save-Entry 'docker-volumes' 'docker' 'docker-volumes' '' $false $vols.Count 'listed' "$($vols.Count) named volume(s)" 0
+        $entries['docker-volumes'] | Add-Member -NotePropertyName Volumes -NotePropertyValue $vols
     } else {
         $volDir = Join-Path $Destination 'docker-volumes'
         New-Item -ItemType Directory -Path $volDir -Force | Out-Null
         # Anonymous volumes have 64-hex names and belong to throwaway containers.
-        $vols = @(docker volume ls --format '{{.Name}}' 2>$null | Where-Object { $_ -and $_ -notmatch '^[0-9a-f]{64}$' })
+        $vols = @(docker volume ls --format '{{.Name}}' 2>$null | Where-Object { $_ -and $_ -notmatch '^[0-9a-f]{64}$' } |
+            Where-Object { -not (Test-PlanLeavesOut $Plan 'docker-volumes' 'docker-volumes' $_) })
         $done = 0; $fail = @()
         foreach ($v in $vols) {
             docker run --rm -v "${v}:/data:ro" -v "${volDir}:/backup" alpine tar czf "/backup/$v.tgz" -C /data . 2>$null | Out-Null

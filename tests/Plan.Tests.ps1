@@ -1,0 +1,259 @@
+# Pester 6 tests for the plan: the groups a restore's steps belong to (catalog\groups.json), the
+# items the page lists for Customize (lib\Plan.ps1), and turning a group off. CI runs them in
+# Windows PowerShell 5.1 and PowerShell 7.
+
+BeforeAll {
+    $root = Split-Path -Parent $PSScriptRoot
+    . (Join-Path $root 'lib\Common.ps1')
+    . (Join-Path $root 'lib\Plan.ps1')
+    $Restore = Join-Path $root 'Restore.ps1'
+
+    # A PC's exports, as a Back up or a scan leaves them: a data folder with an app and Windows
+    # Terminal's settings, and extras holding Notepad++'s app data and, with -Games, Steam's.
+    function New-FixturePc([switch]$Games, [switch]$Repos) {
+        $pc = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $data = Join-Path $pc 'data'
+        New-Item -ItemType Directory -Path (Join-Path $data 'settings\terminal'), (Join-Path $pc 'extras'), (Join-Path $pc 'dev') | Out-Null
+        [IO.File]::WriteAllText((Join-Path $data 'winget-packages.json'), '{ "Sources": [ { "SourceDetails": { "Name": "winget" }, "Packages": [ { "PackageIdentifier": "Mozilla.Firefox" } ] } ] }', $Utf8)
+        [IO.File]::WriteAllText((Join-Path $data 'settings\terminal\settings.json'), '{ "theme": "dark" }', $Utf8)
+        if ($Repos) {
+            New-Item -ItemType Directory -Path (Join-Path $data 'settings\dev') | Out-Null
+            [IO.File]::WriteAllText((Join-Path $data 'settings\dev\repos.json'), '[ { "Path": "site", "Url": "https://example.invalid/site.git", "Branch": "main" } ]', $Utf8)
+        }
+        $items = @([ordered]@{ Name = 'app-notepadplusplus'; Kind = 'folder'; File = 'app-notepadplusplus.zip'; RestoreTo = '%APPDATA%\Notepad++'; Admin = $false; Files = 3; SizeMB = 2; Bytes = 2MB; Status = 'ok' })
+        if ($Games) { $items += [ordered]@{ Name = 'app-steam-userdata'; Kind = 'folder'; File = 'app-steam-userdata.zip'; RestoreTo = '%ProgramFiles(x86)%\Steam\userdata'; Admin = $true; Files = 900; SizeMB = 61440; Bytes = 60GB; Status = 'ok' } }
+        [IO.File]::WriteAllText((Join-Path $pc 'extras\manifest.json'), (ConvertTo-Json -Depth 4 -InputObject ([ordered]@{ Computer = 'FIXTURE-PC'; Updated = '2026-11-28 09:00'; Items = $items })), $Utf8)
+        [pscustomobject]@{ Root = $pc; Data = $data; Dev = (Join-Path $pc 'dev') }
+    }
+    function Get-FixtureCatalog($Pc) { Get-PlanCatalog -DataDir $Pc.Data -MigrationRoot $Pc.Root -DevRoot $Pc.Dev }
+    function Find-PlanItem($Catalog, [string]$Step, [string]$Key) { @($Catalog.steps | Where-Object name -EQ $Step)[0].groups | ForEach-Object { $_.items } | Where-Object key -EQ $Key }
+    function Find-Group($Groups, [string]$Id) { @($Groups | Where-Object id -EQ $Id)[0] }
+}
+
+Describe 'The groups' {
+    It 'puts every step of the Windows restore in exactly one group, and names no other' {
+        $steps = @((& $Restore -List -AsJson) | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object name)
+        $grouped = @(Get-Groups | ForEach-Object { @($_.windows) } | Where-Object { $_ })
+        @($grouped | Sort-Object) | Should -Be @($steps | Sort-Object)
+        @($grouped | Select-Object -Unique).Count | Should -Be $grouped.Count -Because 'a step is in one group only'
+    }
+
+    It 'gives each step its group in the Windows restore''s list' {
+        $listed = @((& $Restore -List -AsJson) | ConvertFrom-Json | ForEach-Object { $_ })
+        ($listed | Where-Object name -EQ 'winget').group | Should -Be 'apps'
+        ($listed | Where-Object name -EQ 'repos').group | Should -Be 'developer-tools'
+        ($listed | Where-Object name -EQ 'prefs').group | Should -Be 'settings'
+    }
+
+    It 'has the five groups of the glossary, in its order' {
+        @(Get-Groups | ForEach-Object id) | Should -Be @('apps', 'your-files', 'settings', 'games', 'developer-tools')
+    }
+
+    It 'puts game app data in Games, whichever step restores it' {
+        $items = @((Read-JsonFile (Join-Path $ToolRoot 'catalog\app-data.json')).items)
+        ($items | Where-Object name -EQ 'app-steam-userdata').group | Should -Be 'games'
+        ($items | Where-Object name -EQ 'app-notepadplusplus').group | Should -BeNullOrEmpty -Because 'an item without a group is in its step''s'
+        @($items | Where-Object { $_.group } | ForEach-Object group | Select-Object -Unique) | Should -Be @('games')
+    }
+}
+
+Describe 'The items Customize lists' {
+    It 'gives each item its size, where the export says it' {
+        $pc = New-FixturePc
+        $catalog = Get-FixtureCatalog $pc
+        (Find-PlanItem $catalog 'terminal' 'terminal/settings.json').size | Should -Be (Get-Item -LiteralPath (Join-Path $pc.Data 'settings\terminal\settings.json')).Length
+        (Find-PlanItem $catalog 'app-data' 'app-notepadplusplus').size | Should -Be 2MB
+    }
+
+    It 'gives an item of another group than its step''s that group' {
+        $catalog = Get-FixtureCatalog (New-FixturePc -Games)
+        (Find-PlanItem $catalog 'app-data' 'app-steam-userdata').group | Should -Be 'games'
+        (Find-PlanItem $catalog 'app-data' 'app-notepadplusplus').group | Should -BeNullOrEmpty
+        @($catalog.steps | Where-Object name -EQ 'app-data')[0].group | Should -Be 'settings'
+    }
+
+    It 'finds the group of an app-data item named from a pattern, and of no name that only starts like one' {
+        $Config = @{}
+        Get-AppDataGroup 'app-wow-retail-wtf' | Should -Be 'games'
+        Get-AppDataGroup 'app-steam-userdata-old' | Should -Be ''
+        Get-AppDataGroup 'app-notepadplusplus' | Should -Be ''
+    }
+
+    It 'finds only the groups this PC has: no Developer tools without repos or dev tools, no Games without games' {
+        $catalog = Get-FixtureCatalog (New-FixturePc)
+        @($catalog.groups | Where-Object found | ForEach-Object id) | Should -Be @('apps', 'settings')
+    }
+
+    It 'finds Games and Developer tools once the PC has them' {
+        $catalog = Get-FixtureCatalog (New-FixturePc -Games -Repos)
+        @($catalog.groups | Where-Object found | ForEach-Object id) | Should -Be @('apps', 'settings', 'games', 'developer-tools')
+    }
+
+    It 'adds up the size of each group''s items' {
+        $catalog = Get-FixtureCatalog (New-FixturePc -Games)
+        (Find-Group $catalog.groups 'games').size | Should -Be 60GB
+        (Find-Group $catalog.groups 'settings').size | Should -Be (2MB + (Find-PlanItem $catalog 'terminal' 'terminal/settings.json').size)
+    }
+}
+
+Describe 'Turning a group off' {
+    BeforeAll {
+        $pc = New-FixturePc -Games -Repos
+        $catalog = Get-FixtureCatalog $pc
+        $empty = [ordered]@{ Note = 'kept'; SkipSteps = @(); Skip = [ordered]@{} }
+        $devWindows = @((Get-Groups | Where-Object id -EQ 'developer-tools').windows)
+        $devLinux = @((Get-Groups | Where-Object id -EQ 'developer-tools').linux)
+    }
+
+    It 'turns off the steps it owns, in the plan''s keys for each restore' {
+        $plan = Set-PlanGroup -Plan $empty -Catalog $catalog -Group 'developer-tools' -Off
+        @($plan.SkipSteps | Sort-Object) | Should -Be @($devWindows | Sort-Object)
+        @($plan.LinuxSkipSteps | Sort-Object) | Should -Be @($devLinux | Sort-Object)
+        $plan.Note | Should -Be 'kept'
+        (Find-Group (Get-PlanGroups $catalog $plan) 'developer-tools').state | Should -Be 'off'
+        (Find-Group (Get-PlanGroups $catalog $plan) 'apps').state | Should -Be 'on'
+    }
+
+    It 'unticks its items in another group''s step, and leaves that step on' {
+        $plan = Set-PlanGroup -Plan $empty -Catalog $catalog -Group 'games' -Off
+        @($plan.Skip.extras) | Should -Be @('app-steam-userdata')
+        @($plan.SkipSteps).Count | Should -Be 0
+    }
+
+    It 'unticks its own items in a step that holds another group''s, instead of turning the step off' {
+        $plan = Set-PlanGroup -Plan $empty -Catalog $catalog -Group 'settings' -Off
+        @($plan.SkipSteps) | Should -Contain 'terminal'
+        @($plan.SkipSteps) | Should -Contain 'drivers' -Because 'a step with nothing listed is the group''s too'
+        @($plan.SkipSteps) | Should -Not -Contain 'app-data' -Because 'Steam''s app data is in Games, which stays on'
+        @($plan.Skip.extras) | Should -Be @('app-notepadplusplus')
+        (Find-Group (Get-PlanGroups $catalog $plan) 'games').state | Should -Be 'on'
+    }
+
+    It 'puts the plan back as it was when the group is turned on again' {
+        $off = Set-PlanGroup -Plan $empty -Catalog $catalog -Group 'settings' -Off
+        $off = Set-PlanGroup -Plan $off -Catalog $catalog -Group 'games' -Off
+        $on = Set-PlanGroup -Plan $off -Catalog $catalog -Group 'settings'
+        @($on.SkipSteps).Count | Should -Be 0
+        @($on.Skip.extras) | Should -Be @('app-steam-userdata')
+        (Find-Group (Get-PlanGroups $catalog $on) 'settings').state | Should -Be 'on'
+    }
+
+    It 'turns the Linux restore''s steps back on with the group' {
+        $off = Set-PlanGroup -Plan $empty -Catalog $catalog -Group 'developer-tools' -Off
+        $on = Set-PlanGroup -Plan $off -Catalog $catalog -Group 'developer-tools'
+        @($on.SkipSteps).Count | Should -Be 0
+        @($on.LinuxSkipSteps).Count | Should -Be 0
+    }
+
+    It 'says a group is partly on when its steps are off but its items in another group''s step are not' {
+        $own = @((Get-Groups | Where-Object id -EQ 'settings').windows | Where-Object { $_ -ne 'app-data' })
+        $plan = [ordered]@{ SkipSteps = $own; Skip = [ordered]@{} }
+        (Find-Group (Get-PlanGroups $catalog $plan) 'settings').state | Should -Be 'some'
+    }
+
+    It 'says a group is off when the step its items are in is turned off' {
+        $plan = [ordered]@{ SkipSteps = @('app-data'); Skip = [ordered]@{} }
+        (Find-Group (Get-PlanGroups $catalog $plan) 'games').state | Should -Be 'off'
+    }
+
+    It 'says a group is partly on when only some of its items are unticked' {
+        $plan = [ordered]@{ SkipSteps = @(); Skip = [ordered]@{ winget = @('Mozilla.Firefox') } }
+        (Find-Group (Get-PlanGroups $catalog $plan) 'apps').state | Should -Be 'some'
+    }
+
+    It 'writes a plan the Windows restore honours' {
+        $plan = Set-PlanGroup -Plan $empty -Catalog $catalog -Group 'settings' -Off
+        $file = Join-Path $TestDrive 'settings-off.json'
+        [IO.File]::WriteAllText($file, (ConvertTo-Json -Depth 5 -InputObject $plan), $Utf8)
+        $out = & $Restore -DryRun -Steps app-data -DataDir $pc.Data -MigrationRoot $pc.Root -DevRoot $pc.Dev -Plan $file *>&1 | Out-String
+        $out | Should -Match '1 item\(s\) skipped by plan'
+    }
+}
+
+Describe 'A Back up leaves out what the plan turns off' {
+    BeforeAll {
+        # Two app-data folders of the user's own (appData.custom), and a dev root with a folder
+        # that isn't in git. -Only keeps the catalog's real app data out of the test.
+        function Invoke-Extras($Plan) {
+            $pc = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            $data = Join-Path $pc 'data'
+            foreach ($d in 'kept', 'dropped', 'dev\notes') { New-Item -ItemType Directory -Path (Join-Path $pc $d) -Force | Out-Null; Set-Content -LiteralPath (Join-Path $pc "$d\a.txt") -Value 'x' -Encoding ASCII }
+            New-Item -ItemType Directory -Path $data | Out-Null
+            $config = [ordered]@{ devRoot = (Join-Path $pc 'dev'); excludedTypeRoots = @(); appData = [ordered]@{ custom = @(
+                [ordered]@{ name = 'app-fixture-kept'; app = 'Fixture'; paths = @(Join-Path $pc 'kept') },
+                [ordered]@{ name = 'app-fixture-dropped'; app = 'Fixture'; paths = @(Join-Path $pc 'dropped') }) } }
+            [IO.File]::WriteAllText((Join-Path $data 'config.json'), (ConvertTo-Json -Depth 5 -InputObject $config), $Utf8)
+            [IO.File]::WriteAllText((Join-Path $data 'restore-plan.json'), (ConvertTo-Json -Depth 5 -InputObject $Plan), $Utf8)
+            $out = Join-Path $pc 'extras'
+            & (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination $out -Only 'app-fixture-*', 'dev-folder-*' *>&1 | Out-Null
+            $items = @((Read-JsonFile (Join-Path $out 'manifest.json')).Items)
+            $status = @{}
+            foreach ($i in $items) { $status[$i.Name] = $i.Status }
+            [pscustomobject]@{ Status = $status; Items = $items; Folder = $out }
+        }
+    }
+
+    It 'archives an item the plan unticks no more' {
+        $r = Invoke-Extras @{ SkipSteps = @(); Skip = @{ extras = @('app-fixture-dropped') } }
+        $r.Status['app-fixture-kept'] | Should -Be 'ok'
+        $r.Status['app-fixture-dropped'] | Should -Be 'skipped'
+        Test-Path -LiteralPath (Join-Path $r.Folder 'app-fixture-dropped.zip') | Should -BeFalse
+        ($r.Items | Where-Object Name -EQ 'app-fixture-dropped').Note | Should -Be 'left out by the plan'
+    }
+
+    It 'archives none of a step the plan turns off' {
+        $r = Invoke-Extras @{ SkipSteps = @('app-data'); Skip = @{} }
+        $r.Status['app-fixture-kept'] | Should -Be 'skipped'
+        $r.Status['app-fixture-dropped'] | Should -Be 'skipped'
+        $r.Status['dev-folder-notes'] | Should -Be 'ok'
+    }
+
+    It 'still archives a step the Linux restore puts back, until the plan turns it off there too' {
+        (Invoke-Extras @{ SkipSteps = @('dev-extras'); Skip = @{} }).Status['dev-folder-notes'] | Should -Be 'ok'
+        (Invoke-Extras @{ SkipSteps = @('dev-extras'); LinuxSkipSteps = @('dev-extras'); Skip = @{} }).Status['dev-folder-notes'] | Should -Be 'skipped'
+    }
+}
+
+Describe 'A scan lists what a Back up would hold' {
+    It 'lists each extras item with the size of what it would archive, and archives nothing' {
+        $pc = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $data = Join-Path $pc 'data'
+        New-Item -ItemType Directory -Path (Join-Path $pc 'app'), $data, (Join-Path $pc 'dev') | Out-Null
+        [IO.File]::WriteAllBytes((Join-Path $pc 'app\big.bin'), (New-Object byte[] 3000))
+        [IO.File]::WriteAllBytes((Join-Path $pc 'app\small.bin'), (New-Object byte[] 500))
+        $config = [ordered]@{ devRoot = (Join-Path $pc 'dev'); excludedTypeRoots = @(); appData = [ordered]@{ custom = @([ordered]@{ name = 'app-fixture'; app = 'Fixture'; paths = @(Join-Path $pc 'app') }) } }
+        [IO.File]::WriteAllText((Join-Path $data 'config.json'), (ConvertTo-Json -Depth 5 -InputObject $config), $Utf8)
+        # A scan lists what the plan turns off too, so Customize can tick it again.
+        [IO.File]::WriteAllText((Join-Path $data 'restore-plan.json'), '{ "SkipSteps": [ "app-data" ], "Skip": {} }', $Utf8)
+        $out = Join-Path $pc 'extras'
+        & (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination $out -Only 'app-fixture' -ListOnly *>&1 | Out-Null
+        $item = @((Read-JsonFile (Join-Path $out 'manifest.json')).Items | Where-Object Name -EQ 'app-fixture')[0]
+        $item.Status | Should -Be 'listed'
+        $item.Bytes | Should -Be 3500
+        $item.Files | Should -Be 2
+        @(Get-ChildItem -LiteralPath $out -Filter *.zip).Count | Should -Be 0
+        $catalog = Get-PlanCatalog -DataDir $data -MigrationRoot $pc -DevRoot (Join-Path $pc 'dev')
+        (Find-PlanItem $catalog 'app-data' 'app-fixture').size | Should -Be 3500
+    }
+
+    It 'is what Preview restore previews: the dry run restores its items as though they were archived' {
+        $pc = New-FixturePc
+        $manifest = Join-Path $pc.Root 'extras\manifest.json'
+        [IO.File]::WriteAllText($manifest, ([IO.File]::ReadAllText($manifest) -replace '"ok"', '"listed"'), $Utf8)
+        $out = & $Restore -DryRun -Steps app-data -DataDir $pc.Data -MigrationRoot $pc.Root -DevRoot $pc.Dev -IgnorePlan *>&1 | Out-String
+        $out | Should -Match 'extract app-notepadplusplus\.zip'
+    }
+
+    It 'is never restored for real: a scan''s items have no archive to restore' {
+        $pc = New-FixturePc
+        $into = Join-Path $pc.Root 'restored'
+        New-Item -ItemType Directory -Path $into | Out-Null
+        $manifest = Join-Path $pc.Root 'extras\manifest.json'
+        $m = Read-JsonFile $manifest
+        foreach ($i in @($m.Items)) { $i.Status = 'listed'; $i.RestoreTo = Join-Path $into 'App' }
+        [IO.File]::WriteAllText($manifest, (ConvertTo-Json -Depth 4 -InputObject $m), $Utf8)
+        $out = & $Restore -Steps app-data -DataDir $pc.Data -MigrationRoot $pc.Root -DevRoot $pc.Dev -IgnorePlan *>&1 | Out-String
+        $out | Should -Match 'no app items'
+        $out | Should -Not -Match 'extract app-notepadplusplus'
+    }
+}

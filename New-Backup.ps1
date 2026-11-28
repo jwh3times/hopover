@@ -53,6 +53,7 @@ $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyI
 . (Join-Path $scriptDir 'lib\Common.ps1')
 . (Join-Path $scriptDir 'lib\Backup.ps1')
 . (Join-Path $scriptDir 'lib\Jobs.ps1')
+. (Join-Path $scriptDir 'lib\Plan.ps1')
 
 # Progress events for the page, when it asked for them. Every message is a code the page's string
 # table words, with the details that fill it in.
@@ -69,6 +70,12 @@ $Steps = @(Split-List $Steps | ForEach-Object { $_.ToLower() })
 if ($Steps -contains 'all') { $Steps = $known }
 $unknown = @($Steps | Where-Object { $known -notcontains $_ })
 if ($unknown.Count) { throw "Unknown step(s): $($unknown -join ', '). Choose from: $($known -join ', ')." }
+# Drivers the plan turns off aren't saved, since no restore would put them back; Backup-Extras.ps1
+# leaves out what the plan turns off in the same way.
+if ($Steps -contains 'drivers' -and (Test-PlanLeavesOut (Read-PlanFile $DataDir) 'drivers')) {
+    Write-Host 'The plan (restore-plan.json) turns the drivers off, so this Backup leaves them out.' -ForegroundColor Cyan
+    $Steps = @($Steps | Where-Object { $_ -ne 'drivers' })
+}
 
 if (-not $Destination) { $Destination = Expand-ConfigPath $Config.migrationRoot }
 if (-not $Destination) { throw "Say where to save the Backup: -Destination <folder> (or set migrationRoot in $($Config['_file']))." }

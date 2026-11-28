@@ -3,6 +3,7 @@
 python -m unittest discover -s linux/tests
 """
 
+import io
 import json
 import os
 import sys
@@ -57,6 +58,25 @@ class KindOfTests(unittest.TestCase):
     def test_first_known_method_key(self):
         self.assertEqual(restore_linux.kind_of({"distro": "git", "flatpak": "x"}), "distro")
         self.assertIsNone(restore_linux.kind_of({"note": "manual"}))
+
+
+class GroupsTests(unittest.TestCase):
+    """catalog/groups.json, the groups the page, Restore.ps1 and this restore share."""
+
+    def test_puts_every_step_in_exactly_one_group_and_names_no_other(self):
+        grouped = [s for g in restore_linux.load_groups() for s in g["linux"]]
+        self.assertEqual(sorted(grouped), sorted(name for name, _ in restore_linux.STEPS))
+        self.assertEqual(len(set(grouped)), len(grouped))
+
+    def test_lists_each_step_with_its_group(self):
+        with (
+            mock.patch.object(sys, "argv", ["restore_linux.py", "--list"]),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            self.assertEqual(restore_linux.main(), 0)
+        lines = {line.split()[0]: line.split()[1] for line in out.getvalue().splitlines()}
+        self.assertEqual(lines["packages"], "apps")
+        self.assertEqual(lines["repos"], "developer-tools")
 
 
 class LoadOptionsTests(unittest.TestCase):

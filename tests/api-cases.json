@@ -1,10 +1,10 @@
 {
   "$comment": [
     "The page API's request and expected-response cases (seam 2 of spec #12). Every Hopover server runs them: tests/Api.Tests.ps1 for Hopover.ps1, and the Linux server's own runner once it exists. A change to the API changes this file, and every server, together.",
-    "Each case starts a fresh server for a user with nothing on record, whose Back up runs a stand-in for the real one: 'backup' says which. 'finishes' makes a pretend Backup and ends; 'waits' leaves a staging copy and a part-written Backup, then waits to be stopped; 'real' runs the server's real Back up. 'options' are written to the user's options file before the server starts.",
+    "Each case starts a fresh server for a user with nothing on record, whose Back up runs a stand-in for the real one: 'backup' says which. A scan (POST /api/scan) always runs a stand-in for Measure-Backup.ps1 that finds one app (Mozilla.Firefox), Windows Terminal's settings, Notepad++'s app data (2 MB) and Steam's (60 GB, a game), and no repos or dev tools. 'finishes' makes a pretend Backup and ends; 'waits' leaves a staging copy and a part-written Backup, then waits to be stopped; 'real' runs the server's real Back up. 'options' are written to the user's options file before the server starts.",
     "The elevated helper, which runs the steps that need administrator rights, is always a stand-in started without the administrator prompt. It acts as though another administrator approved the prompt, with Options of their own, and reports what it was given as the event { type: 'message', code: 'helper-given', details: { steps, devRoot } }, devRoot being the Option it read. For each step it runs, it sends step-started and step-finished and leaves a file in that step's folder of the Backup. With 'helper': 'declines' it stands for a declined prompt instead, and with 'helper': 'fails' for a helper that failed before its first step; either way it does nothing.",
-    "A step sends 'request' (token: false leaves out this run's token), repeats it while 'until' doesn't match (for up to 30 seconds), then checks 'expect', and stores values from the response in 'save' (a dotted path into its JSON). 'files' names paths that must exist ('present') or not ('absent') after the step.",
-    "Matching: an object matches when each of its keys does; an array matches when its items match items of the response's array in the same order, others allowed between them, and [] matches only an empty array; a string may hold * wildcards; null matches null or a missing key. '{name}' is replaced by a saved value, or by 'destination' (an empty folder) or 'missing' (a folder that isn't there)."
+    "A step sends 'request' (token: false leaves out this run's token), repeats it while 'until' doesn't match (for up to 30 seconds), then checks 'expect' (its status, its headers, 'json', and 'text', the body as a string that may hold * wildcards), and stores values from the response in 'save' (a dotted path into its JSON). 'files' names paths that must exist ('present') or not ('absent') after the step.",
+    "Matching: an object matches when each of its keys does; an array matches when its items match items of the response's array in the same order, others allowed between them, and [] matches only an empty array; a string may hold * wildcards; null matches null or a missing key. '{name}' is replaced by a saved value, or by 'destination' (an empty folder), 'missing' (a folder that isn't there) or 'data' (the user's data folder, where the plan is written)."
   ],
   "cases": [
     {
@@ -277,6 +277,54 @@
             }
           }
         }
+      ]
+    },
+    {
+      "name": "has nothing for Customize before this PC was scanned",
+      "steps": [
+        { "request": { "method": "GET", "path": "/api/data" }, "expect": { "status": 404, "json": { "error": "scan-needed" } } },
+        { "request": { "method": "POST", "path": "/api/plan/group", "body": { "group": "games", "off": true } }, "expect": { "status": 404, "json": { "error": "scan-needed" } } }
+      ]
+    },
+    {
+      "name": "scans this PC, then shows only the groups it found, each item with its size",
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/scan" }, "expect": { "status": 200, "json": { "job": { "kind": "scan", "status": "running" } } }, "save": { "scan": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{scan}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" }, "events": [ { "type": "job-started", "code": "scan-started" }, { "type": "job-finished", "ok": true, "code": "scan-made" } ] } } },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "activeJob": null, "lastJob": null, "scan": { "kind": "scan", "status": "finished" } } } },
+        { "request": { "method": "GET", "path": "/api/data" }, "expect": { "status": 200, "json": { "groups": [ { "id": "apps", "found": true, "state": "on" }, { "id": "your-files", "found": false }, { "id": "settings", "found": true, "state": "on" }, { "id": "games", "found": true, "state": "on", "size": 64424509440 }, { "id": "developer-tools", "found": false } ], "steps": [ { "name": "winget", "group": "apps", "groups": [ { "items": [ { "key": "Mozilla.Firefox" } ] } ] }, { "name": "app-data", "group": "settings", "groups": [ { "items": [ { "key": "app-notepadplusplus", "size": 2097152 }, { "key": "app-steam-userdata", "group": "games", "size": 64424509440 } ] } ] } ] } } }
+      ]
+    },
+    {
+      "name": "turns a group off in the plan's own keys, and on again",
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/scan" }, "expect": { "status": 200, "json": { "job": { "kind": "scan", "status": "running" } } }, "save": { "scan": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{scan}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" }, "events": [ { "type": "job-started", "code": "scan-started" }, { "type": "job-finished", "ok": true, "code": "scan-made" } ] } } },
+        { "request": { "method": "POST", "path": "/api/plan/group", "body": { "group": "games", "off": true } }, "expect": { "status": 200, "json": { "groups": [ { "id": "settings", "state": "on" }, { "id": "games", "state": "off" } ], "planText": "*\"Skip\"*\"extras\"*\"app-steam-userdata\"*" } }, "files": { "present": [ "{data}\\restore-plan.json" ] } },
+        { "request": { "method": "POST", "path": "/api/plan/group", "body": { "group": "apps", "off": true } }, "expect": { "status": 200, "json": { "groups": [ { "id": "apps", "state": "off" }, { "id": "games", "state": "off" } ], "planText": "*\"SkipSteps\"*\"choco\"*\"winget\"*\"LinuxSkipSteps\"*\"packages\"*" } } },
+        { "request": { "method": "GET", "path": "/api/data" }, "expect": { "status": 200, "json": { "planText": "*\"app-steam-userdata\"*", "groups": [ { "id": "apps", "state": "off" }, { "id": "games", "state": "off" } ] } } },
+        { "request": { "method": "POST", "path": "/api/plan/group", "body": { "group": "games", "off": false } }, "expect": { "status": 200, "json": { "groups": [ { "id": "apps", "state": "off" }, { "id": "games", "state": "on" } ] } } },
+        { "request": { "method": "POST", "path": "/api/plan/group", "body": { "group": "nothing-like-it", "off": true } }, "expect": { "status": 400, "json": { "error": "group-unknown" } } }
+      ]
+    },
+    {
+      "name": "saves a plan Customize wrote, item by item, and refuses one without its keys",
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/scan" }, "expect": { "status": 200, "json": { "job": { "kind": "scan", "status": "running" } } }, "save": { "scan": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{scan}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" }, "events": [ { "type": "job-started", "code": "scan-started" }, { "type": "job-finished", "ok": true, "code": "scan-made" } ] } } },
+        { "request": { "method": "POST", "path": "/api/plan", "body": { "SkipSteps": [], "Skip": { "extras": [ "app-notepadplusplus" ] } } }, "expect": { "status": 200, "json": { "ok": true, "groups": [ { "id": "settings", "state": "some" }, { "id": "games", "state": "on" } ] } }, "files": { "present": [ "{data}\\restore-plan.json" ] } },
+        { "request": { "method": "POST", "path": "/api/plan", "body": { "Skip": {} } }, "expect": { "status": 400, "json": { "error": "plan-invalid" } } },
+        { "request": { "method": "POST", "path": "/api/plan", "body": { "SkipSteps": [] } }, "expect": { "status": 400, "json": { "error": "plan-invalid" } } }
+      ]
+    },
+    {
+      "name": "previews the restore with the plan, changing nothing",
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/scan" }, "expect": { "status": 200, "json": { "job": { "kind": "scan", "status": "running" } } }, "save": { "scan": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{scan}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" }, "events": [ { "type": "job-started", "code": "scan-started" }, { "type": "job-finished", "ok": true, "code": "scan-made" } ] } } },
+        { "request": { "method": "POST", "path": "/api/plan/group", "body": { "group": "apps", "off": true } }, "expect": { "status": 200 } },
+        { "request": { "method": "POST", "path": "/api/plan/group", "body": { "group": "settings", "off": true } }, "expect": { "status": 200 } },
+        { "request": { "method": "POST", "path": "/api/dryrun" }, "expect": { "status": 200, "text": "*== app-data*1 item(s) skipped by plan*" } }
       ]
     }
   ]

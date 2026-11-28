@@ -148,6 +148,20 @@ function Read-JsonFile([string]$Path) {
 # PS 5.1 returns a top-level JSON array as one object; this always yields the elements.
 function Read-JsonList([string]$Path) { $p = Read-JsonFile $Path; if ($null -eq $p) { return @() }; return @($p | ForEach-Object { $_ }) }
 
+# The groups of a Backup (catalog\groups.json), in the order the page shows them: each with its id
+# and the restore steps it owns on Windows and on Linux.
+$script:GroupsCache = $null
+function Get-Groups {
+    if ($null -eq $script:GroupsCache) { $script:GroupsCache = @((Read-JsonFile (Join-Path $ToolRoot 'catalog\groups.json')).groups) }
+    return $script:GroupsCache
+}
+
+# The group that owns a step of the Windows restore, or $null for a step no group names.
+function Get-StepGroup([string]$Step) {
+    foreach ($g in Get-Groups) { if (@($g.windows) -contains $Step) { return [string]$g.id } }
+    return $null
+}
+
 # Folders never searched for repos: build output and package caches.
 $RepoSkipDirs = @('node_modules', '.git', 'bin', 'obj', '.venv', 'venv', 'target', 'dist', 'build', '.next', '.turbo', '.cache')
 
