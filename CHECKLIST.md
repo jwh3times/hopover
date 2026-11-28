@@ -6,7 +6,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 
 | Script | Run | What it does |
 | --- | --- | --- |
-| `Hopover.cmd` | both | Double-click it: Hopover's page in your browser. **Back up** there shows the groups it found on this PC to turn off, and **Customize…** every item, then runs `New-Backup.ps1` in the background; **Check I'm ready** and **Restore** come later. |
+| `Hopover.cmd` | both | Double-click it: Hopover's page in your browser. **Back up** there shows the groups it found on this PC to turn off, and **Customize…** every item, then runs `New-Backup.ps1` in the background. **Restore** there restores a Backup it finds on this PC (or one you choose) with `Restore-Backup.ps1`, and keeps the to-do list it leaves; **Check I'm ready** comes later. |
 | `New-Backup.ps1` | old PC | Runs the four capture scripts below and packs everything into one encrypted file, `<name>.hopover.7z`, leaving out what the plan turns off. On the new Windows PC, `Restore.ps1 -Backup <file>` restores from it; the steps below still work without one. |
 | `Catalog-InstalledApps.ps1` | old PC | Lists installed, Store and portable apps and runs `winget export`. |
 | `Export-Settings.ps1` | old PC | Writes `settings\`: PATH, env vars (secrets withheld), Windows preferences, drive layout, hardware, dev config and package lists, VS Code, Terminal, Claude Code, Codex, startup apps, and `settings\dev\repos.md` (work not in git). |
@@ -17,6 +17,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 | `Show-RestorePlan.ps1` | both | A page in your browser to look through the exports and untick anything you don't want restored. Saves `restore-plan.json`. |
 | `Test-WipeReady.ps1` | old PC | The Ready check for a Backup: exits 0 only when a copy survives the wipe and opens with its password, it was made in the last day, your files are backed up somewhere, and every repo is pushed. |
 | `Restore.ps1` | new Windows | Does the scriptable setup. Run it once elevated and once normally; every step is safe to rerun. |
+| `Restore-Backup.ps1` | new Windows | Restores a Backup in one go, with one administrator prompt: runs `Restore.ps1` elevated, then normally, then elevated again for app data under Program Files. Hopover's **Restore** runs it for you. |
 | `linux/restore-linux.sh` | Linux | Installs Linux equivalents of your apps and restores dev config, repos and extras. |
 
 ## Days before
@@ -53,6 +54,8 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 
 ## On a new Windows PC
 
+With a Backup, Hopover's page does steps 2 to 4 in one go, after step 1: get Hopover (the release zip, or `git clone` it), double-click `Hopover.cmd`, click **Restore**, pick the Backup (or **Choose file…**), type its password, and choose Yes when Windows asks for administrator rights. Its start page then keeps the to-do list for step 5; tick each item as you go. Carry on from step 6, and click **I'm done** once the restore is finished, which deletes the unpacked copy. The steps below are the same by hand.
+
 1. Run Windows Update. Plug the migration drive back in.
 2. Get the tool and your data:
    ```powershell
@@ -62,7 +65,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
    gh repo clone <you>/hopover-private C:\dev\hopover\data
    ```
    Optional: `.\Show-RestorePlan.ps1` to check or change the plan. **Preview restore** shows what will happen.
-   With a Backup, give every `.\Restore.ps1` below `-Backup "<path>\<name>.hopover.7z"`: each run asks for its password (if it has one), and they all share one unpacked copy, which you delete once the restore is finished (the run tells you where it is).
+   With a Backup, give every `.\Restore.ps1` below `-Backup "<path>\<name>.hopover.7z"`: each run asks for its password (if it has one), and they all share one unpacked copy, which you delete once the restore is finished (the run tells you where it is, and **I'm done** on Hopover's page deletes it for you).
 3. **Elevated** PowerShell in the tool folder: `.\Restore.ps1`. This runs drivers, drive letters, machine preferences and Windows features, Chocolatey, machine env vars and hosts. Reboot if it asks.
 4. **Normal** PowerShell: `.\Restore.ps1`. This runs winget apps, preferences, env vars and PATH, git config, cloning repos, dev extras, dev packages, VS Code, Terminal, Claude Code, Codex, app data and Docker volumes.
 5. Work through the "Still to do by hand" list it prints: secrets from your password manager, `npm login`, sign-ins, skills, and the apps winget can't install.
