@@ -430,6 +430,7 @@ Hopover is free software under the [GNU Affero General Public License v3.0](LICE
 | `lib\Plan.ps1` | The restore plan: every item a restore would put back, with its size and group, the groups found and turning them off, what a Back up leaves out, and the plan's part of the page API that both page servers share |
 | `lib\version.txt` | A placeholder that `git archive` fills with the tag, so a release zip records its version in each Backup's `hopover.json` (a clone asks `git describe` instead) |
 | `ui\index.html` | The page `Hopover.ps1` and `Show-RestorePlan.ps1` serve |
+| `ui\favicon.svg`, `ui\icons\` | The Hopover mark, which the page carries inline as its favicon, and the PNG set and `favicon.ico` rendered from it |
 | `catalog\` | App-data locations, the groups of a Backup, and the Linux translation tables |
 | `linux\` | `restore-linux.sh`, `restore_linux.py`, `backup.py` (the Backup module on Linux: find, test and unpack), and `tests\` |
 | `config.example.json` | Every option with its default; the starting point for `data\config.json` |
