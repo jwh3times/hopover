@@ -27,6 +27,7 @@ import time
 import unittest
 import unittest.mock
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import zipfile
@@ -511,6 +512,27 @@ class ServerOwnTests(ServerTest):
         server = self.start_server(profile)
         r = self.api(server, "POST", "/api/pick-file", {"start": str(profile.backups)})
         self.assertEqual((r.json["backup"], r.json["picker"]), (None, False))
+
+    def test_shows_the_desktop_s_dialog_on_a_wayland_only_desktop(self):
+        profile = self.new_profile()
+        self.with_stand_in_zenity(profile).write_text("choose", encoding="utf-8")
+        profile.env["WAYLAND_DISPLAY"] = "wayland-0"
+        server = self.start_server(profile)
+        r = self.api(server, "POST", "/api/pick-file", {"start": str(profile.backups)})
+        chosen = str(profile.backups / "old" / "renamed.7z")
+        self.assertEqual(
+            (r.json["backup"] and r.json["backup"]["path"], r.json["picker"]), (chosen, True)
+        )
+
+    def test_leaves_hidden_folders_and_files_out_of_the_folder_browser(self):
+        profile = self.new_profile()
+        (profile.backups / ".cache").mkdir()
+        shutil.copy(profile.backups / "Fixture PC.hopover.7z", profile.backups / ".secret.7z")
+        server = self.start_server(profile)
+        r = self.api(server, "GET", "/api/browse?path=" + urllib.parse.quote(str(profile.backups)))
+        self.assertEqual(r.status, 200, r.text)
+        self.assertEqual([f["name"] for f in r.json["folders"]], ["old"])
+        self.assertEqual([b["name"] for b in r.json["backups"]], ["Fixture PC"])
 
     def test_chooses_a_file_in_the_desktop_s_dialog_and_browses_when_the_dialog_fails(self):
         profile = self.new_profile()
