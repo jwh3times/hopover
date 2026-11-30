@@ -21,15 +21,18 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   one file: the same with `FullName="*"`. The single quotes keep bash from expanding `$r`. The name
   sits in a PowerShell double-quoted string, so a `"` or `$` in it is written as `*`
   (`FullName` takes wildcards): a raw `"` breaks the command into a parse error that reads as red,
-  and a raw `$` expands to nothing and selects no test. Windows PowerShell 5.1 runs the same
-  command with `powershell` in place of `pwsh`.
+  and a raw `$` expands to nothing and selects no test. A data-driven `It` (one with `-ForEach`
+  data) is named by the `It` line as written, Pester's own `<…>` placeholders typed as they are,
+  not filled in: `FullName="The icon set.has <name> at <size> px"`. A case's expanded name
+  (`The icon set.has favicon-16.png at 16 px`) selects no test. The template runs every case
+  together, so read which case went red. The cases in `tests/api-cases.json` are such a template,
+  the only `It` in its `Describe`, so `FullName="The page API (api-cases.json).*"` runs them.
+  Windows PowerShell 5.1 runs the same command with `powershell` in place of `pwsh`.
   Count: `--count "Pester ran ([0-9]+) tests"`, the line the command prints, since Pester's own
   summary puts the passed and failed counts in separate numbers. Worktree: none.
   `tests/Backup.Tests.ps1`, `tests/Restore.Tests.ps1`, `tests/Ready.Tests.ps1` and `tests/Api.Tests.ps1` download the
   pinned `7zr.exe` (`lib/7zip.json`) from GitHub on every run, so they need the network: offline,
-  every test in them goes red in `BeforeAll`, which proves nothing about the guard. The cases in
-  `tests/api-cases.json` are one `It` template run per case, so `FullName` can't pick one case out:
-  run them together with `FullName="The page API (api-cases.json).*"` and read which case went red.
+  every test in them goes red in `BeforeAll`, which proves nothing about the guard.
 - Repo root: `scripts/*.test.mjs`, node's runner. One file: `node --test <file>`; one test:
   `node --test --test-name-pattern="<name>" <file>`. Worktree: none (the scripts need no
   dependencies).
