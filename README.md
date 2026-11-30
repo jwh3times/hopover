@@ -59,7 +59,7 @@ To keep the data somewhere else, pass `-DataDir <folder>` to any script, or set 
 
 ### On the old PC (before wiping)
 
-The simplest way to make a Backup: double-click **`Hopover.cmd`**, click **Back up**, turn off any group of what it found that you don't want back, give it a name, a password and a place to save it (a USB drive, say), and leave Hopover's window open until it says the Backup is made. See [Hopover.cmd](#hopovercmd-and-hopoverps1-both). Before you wipe, **Check I'm ready** on that page tests the Backup where you saved it, with its password typed again, and says go or no-go.
+The simplest way to make a Backup: double-click **`Hopover.cmd`**, click **Back up**, turn off any group of what it found that you don't want back, give it a name, a password and a place to save it (a USB drive, say), and leave Hopover's window open until it says the Backup is made. See [Hopover.cmd](#hopovercmd-and-hopoverps1-both). Before you wipe, **Check I'm ready** on that page tests the Backup where you saved it, with its password typed again, and says go or no-go. The same from the command line:
 
 ```powershell
 .\Catalog-InstalledApps.ps1         # apps -> data\Installed-Apps-Catalog.md, data\winget-packages.json
@@ -72,7 +72,7 @@ cd data; git add -A; git commit -m "Refresh exports"; git push; cd ..
 .\Test-WipeReady.ps1 -Backup "E:\<name>.hopover.7z"   # must print READY
 ```
 
-Don't wipe until `Test-WipeReady.ps1` prints **READY** for your Backup and you've worked through its "confirm yourself" list.
+Don't wipe until **Check I'm ready** says **Ready to wipe** (or `Test-WipeReady.ps1` prints **READY**) for your Backup and you've worked through its "confirm yourself" list.
 
 ### On a new Windows PC
 
@@ -145,7 +145,7 @@ Hopover's options live in `%LOCALAPPDATA%\Hopover\options.json` (on Linux, `~/.c
 | `devRoot`, `repoDepth` | Export-Settings, Backup-Extras, Restore, Test-WipeReady | Folder holding your git checkouts, and how deep to look for repos in it |
 | `useOnlyRepos` | Export-Settings, Backup-Extras, Test-WipeReady | Repos you only use and never push; their local changes aren't reported or archived |
 | `migrationRoot` | New-Backup, Hopover, Backup-Extras, Save-Drivers, Restore | Folder on a drive that won't be wiped; gets `extras\` and `drivers\`, and is where `New-Backup.ps1` saves a Backup unless told `-Destination` (and the folder the page suggests) |
-| `wipedDrives` | Test-WipeReady | Drive letters the reinstall will erase; the Windows drive always counts, listed or not |
+| `wipedDrives` | Test-WipeReady, Hopover | Drive letters the reinstall will erase; the Windows drive always counts, listed or not. **Check I'm ready** on Hopover's page sets it in `options.json` with its drive switches |
 | `excludedTypeRoots`, `maxFileMB` | Backup-Extras | Folders to search for `.exe`/`.msi`/`.dll`/`.iso` and similar files that cloud backups usually skip; per-file size limit |
 | `portableRoots` | Catalog-InstalledApps | Where to look for portable apps |
 | `appData.include` / `exclude` / `custom` | Backup-Extras | Optional app-data items to add, items to drop, and your own folders (see [catalog/app-data.json](catalog/app-data.json)) |

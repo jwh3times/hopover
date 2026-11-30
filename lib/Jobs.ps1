@@ -7,6 +7,8 @@
 #                                                   or a Ready check's copies
 #                                    events.jsonl   the events, in order (an event's index is its line)
 #                                    staging\       the job's working copy, removed when it ends
+#                                    scan\          a scan's findings (only the latest scan's is kept)
+#                                    ready.json     what a Ready check found, which the page judges
 #
 # An event is { type, time, step?, code?, details?, percent?, ok? }. Types: job-started,
 # step-started, step-finished, item, percent, message, job-finished. Codes name a message in the

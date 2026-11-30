@@ -12,7 +12,7 @@
   "_migrationRoot": "A folder on a drive that won't be wiped (an external drive is best). Backup-Extras.ps1 writes extras\\ here, Save-Drivers.ps1 writes drivers\\, and New-Backup.ps1 saves a Backup here unless given -Destination.",
 
   "wipedDrives": [],
-  "_wipedDrives": "Drive letters the reinstall will erase. The Windows drive always counts as wiped, listed or not. Test-WipeReady.ps1 fails when every copy of the Backup is on one of them.",
+  "_wipedDrives": "Drive letters the reinstall will erase. The Windows drive always counts as wiped, listed or not. Test-WipeReady.ps1 fails when every copy of the Backup is on one of them. Check I'm ready on Hopover's page sets it in options.json with its drive switches.",
 
   "excludedTypeRoots": ["%USERPROFILE%\\Downloads"],
   "_excludedTypeRoots": "Folders on drives being wiped to search for files that cloud backups usually skip (.exe, .msi, .dll, .iso...). Leave out game libraries; they redownload.",
