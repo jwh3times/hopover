@@ -19,10 +19,18 @@
 
     A forgotten password can't be recovered. -NoEncryption makes an unprotected Backup instead.
 
+    An encrypted Backup includes your passwords and keys: the values of secret environment
+    variables, the tokens the settings export redacts from settings files (.npmrc and the like),
+    gitignored .env files and your .ssh folder, so the restore puts them back. They sit in a part of
+    their own (secrets\, and the extras dev-local-files and app-ssh). An unprotected Backup never
+    holds them, and -NoPasswordsAndKeys leaves them out of an encrypted one. Sign-in sessions,
+    credential stores and browser cookies are never in a Backup.
+
     Options:
         -Destination    folder to save the Backup in (default: the migrationRoot option)
         -Name           the Backup's name (default: "<PC name> <yyyy-mm-dd>"); .hopover.7z is added
-        -NoEncryption   make a Backup anyone can open
+        -NoEncryption   make a Backup anyone can open, without passwords and keys
+        -NoPasswordsAndKeys  leave passwords and keys out of an encrypted Backup
         -Steps a,b      capture only these: catalog, settings, extras, drivers (default: all)
         -SplitMB n      write the Backup in pieces of n MB (.001, .002, ...)
         -StagingDir     where to build it first (default: %TEMP%); a folder is made inside and removed after
@@ -39,6 +47,7 @@ param(
     [string]$Destination,
     [string]$Name,
     [switch]$NoEncryption,
+    [switch]$NoPasswordsAndKeys,
     [string[]]$Steps = @('all'),
     [int]$SplitMB = 0,
     [string]$StagingDir,
@@ -121,10 +130,18 @@ try {
         if (Test-Path -LiteralPath $src -PathType Leaf) { Copy-Item -LiteralPath $src -Destination $stagingData }
     }
 
+    # Passwords and keys go only into an encrypted Backup that includes them: the settings export
+    # saves them in the staging tree's secrets\ part, beside data\, and the extras add app-ssh.
+    # Otherwise they aren't captured at all, and New-Backup leaves out anything that slipped in.
+    $withSecrets = -not ($NoEncryption -or $NoPasswordsAndKeys)
+    $settingsArgs = @{ DataDir = $stagingData }
+    $extrasArgs = @{ DataDir = $stagingData; Destination = (Join-Path $staging 'extras') }
+    if ($withSecrets) { $settingsArgs.SecretsDir = Join-Path $staging 'secrets'; $extrasArgs.Include = $SecretAppData }
+    else { $extrasArgs.NoPasswordsAndKeys = $true }
     $runs = [ordered]@{
         catalog  = { & (Join-Path $scriptDir 'Catalog-InstalledApps.ps1') -DataDir $stagingData }
-        settings = { & (Join-Path $scriptDir 'Export-Settings.ps1') -DataDir $stagingData }
-        extras   = { & (Join-Path $scriptDir 'Backup-Extras.ps1') -DataDir $stagingData -Destination (Join-Path $staging 'extras') }
+        settings = { & (Join-Path $scriptDir 'Export-Settings.ps1') @settingsArgs }
+        extras   = { & (Join-Path $scriptDir 'Backup-Extras.ps1') @extrasArgs }
         drivers  = { & (Join-Path $scriptDir 'Save-Drivers.ps1') -DataDir $stagingData -Destination (Join-Path $staging 'drivers') }
     }
     # Each capture step, and packing, is an equal share of the progress.
@@ -195,7 +212,7 @@ try {
     # In the steps' own order, whichever ran first.
     $captured = @($known | Where-Object { $captured -contains $_ })
     $made = New-Backup -Source $staging -Destination $Destination -Name $Name -Password $password -NoEncryption:$NoEncryption `
-        -SplitBytes ([long]$SplitMB * 1MB) -Captured $captured -SevenZip $sevenZip
+        -NoPasswordsAndKeys:$NoPasswordsAndKeys -SplitBytes ([long]$SplitMB * 1MB) -Captured $captured -SevenZip $sevenZip
     Send-Event -Type 'step-finished' -Step 'pack' -Ok $true
 } finally {
     # The staging folder is an unencrypted copy of everything: it must not stay behind unnoticed.
@@ -210,9 +227,11 @@ $size = (@($made.Files) | ForEach-Object { (Get-Item -LiteralPath $_).Length } |
 Write-Host ''
 Write-Host "Backup made: $($made.Path) ($([math]::Round($size / 1MB, 1)) MB$(if (@($made.Files).Count -gt 1) { " in $(@($made.Files).Count) pieces" }))" -ForegroundColor Green
 if ($made.Encrypted) { Write-Host 'It is encrypted. Without its password nobody can open it, including you.' }
-if (@($made.LeftOut).Count) {
+if ($NoEncryption -and @($made.LeftOut).Count) {
     Write-Host "  [!] Left out because the Backup isn't encrypted (they hold passwords and keys): $(@($made.LeftOut) -join ', ')." -ForegroundColor Yellow
     Send-Event -Type 'message' -Code 'left-out-secrets' -Details @{ items = @($made.LeftOut) }
+} elseif ($NoPasswordsAndKeys -and -not $NoEncryption) {
+    Write-Host '  Passwords and keys were left out, as asked: set them up by hand on the new PC.' -ForegroundColor Cyan
 }
 foreach ($p in $problems) { Write-Host "  [!] $p" -ForegroundColor Yellow }
 if ($Steps.Count -lt $known.Count) {

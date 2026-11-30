@@ -2,6 +2,12 @@
 # PowerShell whose per-user folders (LOCALAPPDATA, USERPROFILE, TEMP) are inside the test drive.
 # Like Backup.Tests.ps1, they download the pinned 7zr.exe, so every run needs the network.
 
+BeforeDiscovery {
+    # -Skip is read while Pester discovers the tests, before any BeforeAll runs.
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\Common.ps1')
+    $ElevatedAtDiscovery = Test-IsAdmin
+}
+
 BeforeAll {
     $root = Split-Path -Parent $PSScriptRoot
     . (Join-Path $root 'lib\Common.ps1')
@@ -49,12 +55,12 @@ BeforeAll {
     }
 
     # Restore.ps1 -Backup in a child PowerShell, the password piped in, in that profile.
-    function Invoke-Restore($Where, [string]$Phrase = 'correct horse battery', [string[]]$Arguments = @('-DryRun', '-Steps', 'app-data')) {
+    function Invoke-Restore($Where, [string]$Phrase = 'correct horse battery', [string[]]$Arguments = @('-DryRun', '-Steps', 'app-data'), [string]$File = $BackupFile) {
         $saved = @{ LOCALAPPDATA = $env:LOCALAPPDATA; USERPROFILE = $env:USERPROFILE; TEMP = $env:TEMP; TMP = $env:TMP }
         $env:LOCALAPPDATA = $Where.AppData; $env:USERPROFILE = $Where.Home; $env:TEMP = $Where.Temp; $env:TMP = $Where.Temp
         $ErrorActionPreference = 'Continue'   # the child's own errors are output to read, not to throw
         try {
-            $out = $Phrase | & $Shell -NoProfile -ExecutionPolicy Bypass -File $Restore -Backup $BackupFile @Arguments 2>&1 | Out-String
+            $out = $Phrase | & $Shell -NoProfile -ExecutionPolicy Bypass -File $Restore -Backup $File @Arguments 2>&1 | Out-String
             return [pscustomobject]@{ Output = $out; ExitCode = $LASTEXITCODE }
         } finally {
             foreach ($k in $saved.Keys) { Set-Item -Path "env:$k" -Value $saved[$k] }
@@ -89,6 +95,73 @@ Describe 'Restore.ps1 -Backup -DryRun' {
         $steps.Count | Should -BeGreaterThan 10
         $summary = $all.Output.Substring($all.Output.IndexOf('Summary'))
         foreach ($s in $steps) { $summary | Should -Match "(?m)(^\s+$([regex]::Escape($s))\s|for:.*\b$([regex]::Escape($s))\b)" -Because "step $s" }
+    }
+}
+
+Describe 'Restore.ps1 -Backup holding passwords and keys' {
+    # A Backup made as New-Backup.ps1 makes an encrypted one that includes passwords and keys: the
+    # exports redacted under data\, and their originals and the secret environment variables'
+    # values in secrets\. The environment step of this prompt's pass is dry-run (one sets Machine
+    # variables); the npm one, a step of the normal pass, runs for real into the test profile.
+    BeforeAll {
+        $s = Join-Path $TestDrive 'secret-staging'
+        New-Item -ItemType Directory -Path (Join-Path $s 'data\settings\dev'), (Join-Path $s 'data\settings\windows'), (Join-Path $s 'secrets\settings\dev'), (Join-Path $s 'extras') | Out-Null
+        Set-Content -LiteralPath (Join-Path $s 'hopover.json') -Encoding ASCII -Value (
+            '{ "formatVersion": 1, "hopoverVersion": "v0.14.0", "created": "2026-11-30T09:00:00.0000000Z", "sourceOs": "windows", ' +
+            '"computerName": "FIXTURE-PC", "encrypted": true, "includesPasswordsAndKeys": true, "captured": ["settings"], "groups": ["settings"], "apps": [] }')
+        Set-Content -LiteralPath (Join-Path $s 'extras\manifest.json') -Value '{ "Items": [] }' -Encoding ASCII
+        $Token = 'npm_PlantedNpmToken0123456789abcdefghij'
+        $Value = 'PlantedEnvTokenValue0123456789abcdef'
+        Set-Content -LiteralPath (Join-Path $s 'data\settings\dev\npmrc') -Value '//registry.npmjs.org/:_authToken=<redacted>' -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $s 'secrets\settings\dev\npmrc') -Value "//registry.npmjs.org/:_authToken=$Token" -Encoding ASCII
+        $VarName = "HOPOVER_TEST_TOKEN_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+        foreach ($scope in 'user', 'machine') {
+            Set-Content -LiteralPath (Join-Path $s "data\settings\windows\env-$scope.json") -Encoding ASCII -Value "{ ""Variables"": {}, ""SecretNames"": [""$VarName"", ""HOPOVER_TEST_NOT_KEPT""] }"
+            Set-Content -LiteralPath (Join-Path $s "secrets\env-$scope.json") -Encoding ASCII -Value "{ ""Variables"": { ""$VarName"": ""$Value"" } }"
+        }
+        $SecretBackup = Join-Path $TestDrive 'Secret PC.hopover.7z'
+        Push-Location $s
+        try { & $SevenZip a -t7z '-pcorrect horse battery' -mhe=on $SecretBackup * | Out-Null } finally { Pop-Location }
+        # The same Backup made without passwords and keys: no secrets\ part.
+        Remove-Item -LiteralPath (Join-Path $s 'secrets') -Recurse -Force
+        $RedactedBackup = Join-Path $TestDrive 'Redacted PC.hopover.7z'
+        Push-Location $s
+        try { & $SevenZip a -t7z '-pcorrect horse battery' -mhe=on $RedactedBackup * | Out-Null } finally { Pop-Location }
+        $EnvStep = if ($Elevated) { 'env-machine' } else { 'env-user' }
+    }
+
+    It 'sets the secret environment variables the Backup holds, naming them only, and leaves only the others to do' {
+        $p = New-Profile
+        $todo = Join-Path $p.Home 'todo.json'
+        $run = Invoke-Restore $p -File $SecretBackup -Arguments @('-DryRun', '-Steps', $EnvStep, '-TodoFile', $todo)
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        $run.Output | Should -Match "would: set (User|Machine) env $VarName \(secret\)"
+        $run.Output | Should -Not -Match $Value
+        $items = @(Read-JsonList $todo | Where-Object code -EQ 'todo-secrets')
+        $items.Count | Should -Be 1
+        @($items[0].details.names) | Should -Be @('HOPOVER_TEST_NOT_KEPT')
+    }
+
+    It 'puts .npmrc back whole, with its token, instead of asking for npm login' -Skip:$ElevatedAtDiscovery {
+        # git-config is a step of the normal pass, which an elevated prompt (GitHub's runners) defers.
+        $p = New-Profile
+        $todo = Join-Path $p.Home 'todo.json'
+        $run = Invoke-Restore $p -File $SecretBackup -Arguments @('-Steps', 'git-config', '-TodoFile', $todo)
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        (Get-Content -LiteralPath (Join-Path $p.Home '.npmrc') -Raw) | Should -Match ([regex]::Escape($Token))
+        @(Read-JsonList $todo | Where-Object code -EQ 'todo-npm-login').Count | Should -Be 0
+    }
+
+    It 'asks for npm login, and sets no secret, when the Backup holds only the redacted copies' -Skip:$ElevatedAtDiscovery {
+        $p = New-Profile
+        $todo = Join-Path $p.Home 'todo.json'
+        $run = Invoke-Restore $p -File $RedactedBackup -Arguments @('-Steps', 'git-config', '-TodoFile', $todo)
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        Join-Path $p.Home '.npmrc' | Should -Not -Exist
+        @(Read-JsonList $todo | Where-Object code -EQ 'todo-npm-login').Count | Should -Be 1
+        $envRun = Invoke-Restore $p -File $RedactedBackup -Arguments @('-DryRun', '-Steps', $EnvStep, '-TodoFile', $todo)
+        $envRun.Output | Should -Not -Match "would: set (User|Machine) env $VarName"
+        @(@(Read-JsonList $todo | Where-Object code -EQ 'todo-secrets')[0].details.names) | Should -Be @($VarName, 'HOPOVER_TEST_NOT_KEPT')
     }
 }
 

@@ -32,6 +32,7 @@ $ErrorActionPreference = 'Stop'
 $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 . (Join-Path $scriptDir 'lib\Common.ps1')
 . (Join-Path $scriptDir 'lib\Jobs.ps1')
+. (Join-Path $scriptDir 'lib\Backup.ps1')
 
 function Send-Event { if ($EventLog) { Add-JobEvent -Path $EventLog @args } }
 trap {
@@ -57,7 +58,9 @@ foreach ($k in @($Config.Keys)) { if (-not $k.StartsWith('_')) { $opts[$k] = $Co
 $runs = [ordered]@{
     catalog  = { & (Join-Path $scriptDir 'Catalog-InstalledApps.ps1') -DataDir $scanData }
     settings = { & (Join-Path $scriptDir 'Export-Settings.ps1') -DataDir $scanData }
-    extras   = { & (Join-Path $scriptDir 'Backup-Extras.ps1') -DataDir $scanData -Destination (Join-Path $Destination 'extras') -ListOnly }
+    # A Back up from the page is encrypted and includes passwords and keys unless unticked, so the
+    # scan lists their items too (it archives nothing).
+    extras   = { & (Join-Path $scriptDir 'Backup-Extras.ps1') -DataDir $scanData -Destination (Join-Path $Destination 'extras') -ListOnly -Include $SecretAppData }
 }
 $todo = @($known | Where-Object { $Steps -contains $_ })
 $done = 0

@@ -126,7 +126,18 @@ function Get-EnvGroups([string]$Scope) {
         $st = if ($current -contains $e.TrimEnd('\').ToLower()) { 'same' } else { 'new' }
         New-PlanItem -Key $e -Label $e -Detail '' -Status $st
     }
-    $secrets = @(@($data.SecretNames) | Where-Object { $_ })
+    # The secret ones the Backup holds with its passwords and keys are items too, their values
+    # never shown; the rest are left for you to set.
+    $held = if ($Secrets) { Read-JsonFile (Join-Path $Secrets "env-$lower.json") } else { $null }
+    $heldNames = @($held.Variables.PSObject.Properties | ForEach-Object Name)
+    if ($heldNames.Count) {
+        $vars = @(@($vars) + @(foreach ($n in $heldNames) {
+            $cur = [Environment]::GetEnvironmentVariable($n, $Scope)
+            $st = if ($null -eq $cur) { 'new' } elseif ($cur -ceq [string]$held.Variables.$n) { 'same' } else { 'differs' }
+            New-PlanItem -Key $n -Label $n -Detail '(secret, kept in this Backup)' -Status $st
+        }) | Where-Object { $null -ne $_ })
+    }
+    $secrets = @(@($data.SecretNames) | Where-Object { $_ -and $heldNames -notcontains $_ })
     $note = if ($secrets.Count) { "Not exported (set these by hand from your password manager): $($secrets -join ', ')." } else { '' }
     New-StepInfo -Groups @(
         (New-Group "env-$lower" 'Variables' $vars)
@@ -324,6 +335,7 @@ function Get-PlanCatalog {
     if ($null -eq $Config) { $Config = Get-Options $DataDir }
     if (-not $MigrationRoot) { $MigrationRoot = '(migrationRoot not set in the Options)' }
     $S        = Join-Path $DataDir 'settings'
+    $Secrets  = Get-SecretsDir $DataDir
     $Extras   = Join-Path $MigrationRoot 'extras'
     $UserHome = $env:USERPROFILE
     $script:FeatureCache = $null

@@ -461,6 +461,16 @@ Describe 'Hopover.ps1 jobs' {
         $received.commandLine | Should -Match ([regex]::Escape('-Name "Test PC"'))
     }
 
+    It 'includes passwords and keys in a Back up unless the page unticks them' {
+        $server = Start-Server (New-Profile)
+        $with = Start-Backup $server 'With keys'
+        [void](Wait-HopoverJob $server $with { param($r) $r.job.status -eq 'finished' })
+        $without = Start-Backup $server 'Without keys' -Extra @{ passwordsAndKeys = $false }
+        [void](Wait-HopoverJob $server $without { param($r) $r.job.status -eq 'finished' })
+        (Read-JsonFile (Join-Path $server.Where.AppData "Hopover\jobs\$with\received.json")).passwordsAndKeys | Should -BeTrue
+        (Read-JsonFile (Join-Path $server.Where.AppData "Hopover\jobs\$without\received.json")).passwordsAndKeys | Should -BeFalse
+    }
+
     It 'removes the job''s staging copy when the job is stopped' {
         $server = Start-Server (New-Profile) 'waits'
         $id = Start-Backup $server 'Waiting PC'
