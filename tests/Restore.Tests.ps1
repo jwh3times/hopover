@@ -184,6 +184,48 @@ Describe 'Restore.ps1 -Pass, the three passes of a Restore from the page' {
     }
 }
 
+Describe 'Restore.ps1 when a step needs Windows to restart' {
+    BeforeAll {
+        # The steps a run printed a heading for, in order.
+        function Get-RunSteps([string]$Output) { @([regex]::Matches($Output, '(?m)^== ([a-z-]+): ') | ForEach-Object { $_.Groups[1].Value }) }
+    }
+
+    It 'stops after the step that asks for the restart, and says where it stopped' {
+        # prefs and app-data run from either prompt, prefs first.
+        $p = New-Profile
+        $restart = Join-Path $p.Home 'restart.json'
+        $events = Join-Path $p.Home 'events.jsonl'
+        $run = Invoke-Restore $p -Arguments @('-DryRun', '-RestartAfter', 'prefs', '-RestartFile', $restart, '-EventLog', $events)
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        $steps = Get-RunSteps $run.Output
+        $steps | Should -Contain 'prefs'
+        $steps | Should -Not -Contain 'app-data' -Because 'the steps after a restart wait for it'
+        (Read-JsonFile $restart).step | Should -Be 'prefs'
+        $said = @(Get-Content -LiteralPath $events | ConvertFrom-Json | Where-Object { $_.code -eq 'restore-restart-needed' })
+        $said.Count | Should -Be 1
+        $said[0].details.step | Should -Be 'prefs'
+    }
+
+    It 'carries on after that step with -After, running none before it' {
+        $run = Invoke-Restore (New-Profile) -Arguments @('-DryRun', '-After', 'prefs')
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        $steps = Get-RunSteps $run.Output
+        $steps | Should -Contain 'app-data'
+        $order = @((& $Shell -NoProfile -ExecutionPolicy Bypass -File $Restore -List -AsJson | Out-String | ConvertFrom-Json) | ForEach-Object { $_.name })
+        foreach ($s in $steps) { $order.IndexOf($s) | Should -BeGreaterThan $order.IndexOf('prefs') -Because "$s comes after prefs" }
+    }
+
+    It 'names the step each to-do item came from, and the ones finishing it reruns' {
+        $p = New-Profile
+        $todo = Join-Path $p.Home 'todo.json'
+        $run = Invoke-Restore $p -Arguments @('-DryRun', '-Pass', 'user', '-Steps', 'app-data', '-TodoFile', $todo)
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        $items = @(Read-JsonList $todo)
+        $items[0].step | Should -Be 'app-data'
+        $items[0].finish | Should -BeTrue -Because 'its app is opened once, then the step runs again'
+    }
+}
+
 Describe 'Invoke-AdminSteps.ps1 holding a Restore''s two passes' {
     BeforeAll {
         . (Join-Path $root 'lib\Jobs.ps1')

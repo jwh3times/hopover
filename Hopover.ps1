@@ -24,7 +24,12 @@
     with Choose file...), and restores the one you pick with its password, as a job of its own
     (Restore-Backup.ps1): one administrator prompt, the administrator steps, your steps, then the
     app data that needs administrator rights. What's left for you to do is a to-do list the page
-    shows every time Hopover opens, until each item is ticked (lib\Todo.ps1).
+    shows every time Hopover opens, until each item is ticked (lib\Todo.ps1). An item that waits
+    on an app being opened once has "I've opened it, finish it", which runs just its step again.
+
+    When a step of a Restore needs Windows to restart, the Restore stops after it and waits: the
+    page says so, with Restart now. A RunOnce entry starts Hopover again as you sign in (with
+    -Resume), and it carries on from the next step by itself.
 
     The page is served on http://localhost only, and every request has to carry a token that
     changes each run, so other sites in the browser can't use it. Hopover makes no network request
@@ -33,6 +38,8 @@
     Options:
         -Port n          first port to try (default 8765; the next ten are tried after it)
         -NoBrowser       don't open the page
+        -Resume          carry on a Restore that waited for Windows to restart (the RunOnce entry
+                         a Restore adds starts Hopover this way as you sign in)
         -BackupScript    for tests: the script a Back up runs instead of New-Backup.ps1
                          (same parameters, the password on standard input)
         -AdminHelper     for tests: the script a job runs instead of the administrator helper,
@@ -43,6 +50,10 @@
                          of this PC's drives and your folders
         -ProbeFile       for tests: the Ready check reads this system probe fixture (JSON, the
                          shape lib\Probe.ps1 documents) instead of this PC
+        -RestartAfter    for tests: a Restore acts as though this step needed Windows to restart
+        -RunOnceKey      for tests: the registry key for the RunOnce entry, in place of
+                         HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce
+        -RestartScript   for tests: the script Restart now runs instead of restarting Windows
 
     The page and a job run as you, so what they write belongs to you. A job's steps that need
     administrator rights run in one helper, and Windows asks for the rights once, as the job starts.
@@ -58,7 +69,11 @@ param(
     [string]$AdminHelper,
     [string]$ScanScript,
     [string]$SearchFolder,
-    [string]$ProbeFile
+    [string]$ProbeFile,
+    [switch]$Resume,
+    [string]$RestartAfter,
+    [string]$RunOnceKey,
+    [string]$RestartScript
 )
 
 $ErrorActionPreference = 'Stop'
@@ -74,6 +89,7 @@ $scriptDir = $scriptDir.TrimEnd('\')
 if (-not $BackupScript) { $BackupScript = Join-Path $scriptDir 'New-Backup.ps1' }
 $RestoreScript = Join-Path $scriptDir 'Restore-Backup.ps1'
 $ReadyScript = Join-Path $scriptDir 'Test-WipeReady.ps1'
+if (-not $RunOnceKey) { $RunOnceKey = $DefaultRunOnceKey }
 if (-not $ScanScript) { $ScanScript = Join-Path $scriptDir 'Measure-Backup.ps1' }
 $PagePath   = Join-Path $scriptDir 'ui\index.html'
 $HopoverDir = Get-HopoverHome
@@ -249,40 +265,123 @@ function Get-FoundBackups {
     @(Find-BackupInPlaces $places | ForEach-Object { ConvertTo-BackupEntry $_ })
 }
 
+# A Restore job of the Backup at $Path: its record, its job-started event ($Code, with $Details),
+# and Restore-Backup.ps1 started with $Arguments and the password, if any, on its standard input.
+# Returns its folder.
+function Start-RestoreProcess([string]$Path, [string]$Code, $Details, [string[]]$Arguments, [securestring]$Password) {
+    $id = New-JobId
+    $dir = Join-Path (Get-JobsRoot) $id
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $job = [ordered]@{ id = $id; kind = 'restore'; started = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); name = (Get-BackupName $Path); backup = $Path }
+    [IO.File]::WriteAllText((Join-Path $dir 'job.json'), (ConvertTo-Json -InputObject $job), $Utf8)
+    $events = Get-JobEventsPath $dir
+    Add-JobEvent -Path $events -Type 'job-started' -Code $Code -Details $Details
+    $all = @('-Backup', $Path, '-EventLog', $events, '-RunOnceKey', $RunOnceKey) + @($Arguments)
+    if ($AdminHelper) { $all += @('-AdminHelper', $AdminHelper) }
+    if ($RestartAfter) { $all += @('-RestartAfter', $RestartAfter) }
+    try {
+        $script:Running[$id] = Start-JobProcess $RestoreScript $all $Password
+    } catch {
+        [void](Close-EndedJob $dir 'restore-failed' @{ reason = $_.Exception.Message })
+        throw
+    }
+    return $dir
+}
+
 # A Restore from the page: Restore-Backup.ps1, the password on its standard input. It checks the
 # password itself, so a big Backup's check doesn't hold up the page.
 function Start-RestoreJob($Ctx, $Body) {
     if (Get-ActiveJob) { Send-Error $Ctx 409 'job-running'; return }
+    if (Get-RestartWaiting) { Send-Error $Ctx 409 'restart-waiting'; return }
     $path = [Environment]::ExpandEnvironmentVariables(([string]$Body.path).Trim().Trim('"'))
     if (-not $path) { Send-Error $Ctx 400 'backup-path-missing'; return }
     if ($path -notmatch '^([A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)') { Send-Error $Ctx 400 'backup-path-not-whole' @{ path = $path }; return }
     try { $path = [IO.Path]::GetFullPath($path) } catch { Send-Error $Ctx 400 'backup-missing' @{ path = $path }; return }
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Send-Error $Ctx 400 'backup-missing' @{ path = $path }; return }
-    $name = Get-BackupName $path
 
-    $id = New-JobId
-    $dir = Join-Path (Get-JobsRoot) $id
-    New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    $job = [ordered]@{ id = $id; kind = 'restore'; started = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); name = $name; backup = $path }
-    [IO.File]::WriteAllText((Join-Path $dir 'job.json'), (ConvertTo-Json -InputObject $job), $Utf8)
-    $events = Get-JobEventsPath $dir
-    Add-JobEvent -Path $events -Type 'job-started' -Code 'restore-started' -Details @{ name = $name; path = $path }
-
-    $arguments = @('-Backup', $path, '-EventLog', $events)
-    if ($AdminHelper) { $arguments += @('-AdminHelper', $AdminHelper) }
+    $arguments = @()
     # For tests, as for a Back up: only these steps in the pass that runs as you.
     if ($Body.PSObject.Properties.Name -contains 'steps') {
         $list = (@($Body.steps) | ForEach-Object { [string]$_ }) -join ','
         $arguments += @('-Steps', "$list,")
     }
     $secure = (New-Object System.Net.NetworkCredential('', [string]$Body.password)).SecurePassword
-    try {
-        $script:Running[$id] = Start-JobProcess $RestoreScript $arguments $secure
-    } catch {
-        [void](Close-EndedJob $dir 'restore-failed' @{ reason = $_.Exception.Message })
-        throw
-    }
+    $dir = Start-RestoreProcess $path 'restore-started' @{ name = (Get-BackupName $path); path = $path } $arguments $secure
     Write-Host "Restore started: $path" -ForegroundColor Cyan
+    Send-Json $Ctx @{ job = (Sync-Job $dir) }
+}
+
+# The Restore waiting for Windows to restart, if any: its folder and what it recorded
+# (restart.json: the Backup, its copy, where it stopped, the to-do items so far).
+function Get-RestartWaitingJob {
+    foreach ($dir in Get-JobDirs) {
+        if ((Read-Job $dir).kind -ne 'restore' -or (Sync-Job $dir).status -ne 'restart') { continue }
+        $record = $null
+        try { $record = Read-JsonFile (Join-Path $dir 'restart.json') } catch { }
+        if ($record) { return [pscustomobject]@{ Dir = $dir; Record = $record } }
+    }
+    return $null
+}
+
+# What the page says about it: { job, name, step, why, runOnce }, or $null.
+function Get-RestartWaiting {
+    $w = Get-RestartWaitingJob
+    if (-not $w) { return $null }
+    [ordered]@{ job = (Read-Job $w.Dir).id; name = [string]$w.Record.name; step = [string]$w.Record.step; why = [string]$w.Record.why; runOnce = (Test-HopoverRunOnce $RunOnceKey) }
+}
+
+# Carries on the Restore that waited for a restart: a Restore of its own, from the unpacked copy
+# and the step after the one that asked, keeping its to-do items. The one that waited then says
+# where it carried on. Returns the new job's folder, or $null when nothing waited.
+function Start-ResumedJob {
+    $w = Get-RestartWaitingJob
+    if (-not $w) { return $null }
+    $r = $w.Record
+    $arguments = @('-FromCopy', '-After', [string]$r.after, '-Carried', (Join-Path $w.Dir 'restart.json'))
+    $steps = @($r.steps | Where-Object { $_ -and $_ -ne 'all' })
+    if ($steps.Count) { $arguments += @('-Steps', "$($steps -join ','),") }
+    $dir = Start-RestoreProcess ([string]$r.backup) 'restore-resumed' @{ name = [string]$r.name; after = [string]$r.step } $arguments $null
+    Remove-HopoverRunOnce $RunOnceKey
+    Add-JobEvent -Path (Get-JobEventsPath $w.Dir) -Type 'job-finished' -Ok $true -Code 'restore-carried-on' -Details @{ job = (Read-Job $dir).id }
+    Write-Host "Carrying on the Restore of $($r.name) after the restart." -ForegroundColor Cyan
+    return $dir
+}
+
+# Carry on now, confirmed: for when no RunOnce entry will (Windows ran it, but Hopover didn't get
+# going), or you've restarted another way.
+function Resume-HopoverRestore($Ctx, $Body) {
+    if (-not (Get-RestartWaiting)) { Send-Error $Ctx 409 'restart-not-needed'; return }
+    if (-not ($Body -and $Body.confirm -eq $true)) { Send-Error $Ctx 400 'confirm-needed'; return }
+    if (Get-ActiveJob) { Send-Error $Ctx 409 'job-running'; return }
+    $dir = Start-ResumedJob
+    Send-Json $Ctx @{ job = (Sync-Job $dir) }
+}
+
+# Restart now, confirmed, while a Restore waits for it.
+function Restart-HopoverPC($Ctx, $Body) {
+    if (-not (Get-RestartWaiting)) { Send-Error $Ctx 409 'restart-not-needed'; return }
+    if (-not ($Body -and $Body.confirm -eq $true)) { Send-Error $Ctx 400 'confirm-needed'; return }
+    Write-Host 'Restarting Windows: Hopover carries on after you sign in.' -ForegroundColor Cyan
+    if ($RestartScript) { & $RestartScript }
+    # A few seconds, so the page hears back before Windows closes it.
+    else { & (Join-Path $env:SystemRoot 'System32\shutdown.exe') /r /t 10 /c 'Hopover carries on after you sign in.' }
+    Send-Json $Ctx @{ restarting = $true }
+}
+
+# "I've opened it, finish it": runs the step that left a to-do item again, from the unpacked copy.
+function Start-FinishJob($Ctx, $Body) {
+    $todo = Read-Todo
+    $item = @($todo.items | Where-Object { $_ -and [string]$_.id -eq [string]$Body.id -and -not $_.done }) | Select-Object -First 1
+    if (-not $item) { Send-Error $Ctx 404 'todo-not-found'; return }
+    if (-not $item.finish -or -not $item.step) { Send-Error $Ctx 400 'todo-not-finishable'; return }
+    if (Get-ActiveJob) { Send-Error $Ctx 409 'job-running'; return }
+    if (Get-RestartWaiting) { Send-Error $Ctx 409 'restart-waiting'; return }
+    if (-not ($todo.copy -and (Test-UnpackedCopy ([string]$todo.copy)))) { Send-Error $Ctx 409 'copy-gone'; return }
+    $path = [string]$todo.backup.path
+    $arguments = @('-FromCopy', '-Only', [string]$item.step)
+    if ($item.elevated) { $arguments += '-Elevated' }
+    $dir = Start-RestoreProcess $path 'restore-finishing' @{ name = (Get-BackupName $path); step = [string]$item.step } $arguments $null
+    Write-Host "Finishing $($item.step) for $(Get-BackupName $path)" -ForegroundColor Cyan
     Send-Json $Ctx @{ job = (Sync-Job $dir) }
 }
 
@@ -391,7 +490,8 @@ function Set-HopoverConfirmed($Ctx, $Body) {
 # running from it.
 function Set-HopoverTodo($Ctx, $Body) {
     $active = Get-ActiveJob
-    $restoring = [bool]($active -and $active.kind -eq 'restore')
+    # A Restore waiting for a restart carries on from the copy too.
+    $restoring = [bool]($active -and $active.kind -eq 'restore') -or [bool](Get-RestartWaiting)
     if (-not (Set-TodoItem ([string]$Body.id) ($Body.done -eq $true) -KeepCopy:$restoring)) { Send-Error $Ctx 404 'todo-not-found'; return }
     Send-Json $Ctx @{ todo = (Get-TodoState) }
 }
@@ -401,6 +501,7 @@ function Set-HopoverTodo($Ctx, $Body) {
 function Complete-HopoverRestore($Ctx) {
     $active = Get-ActiveJob
     if ($active -and $active.kind -eq 'restore') { Send-Error $Ctx 409 'job-running'; return }
+    if (Get-RestartWaiting) { Send-Error $Ctx 409 'restart-waiting'; return }
     $problem = Remove-RestoreCopy
     if ($problem) { Send-Error $Ctx 500 'copy-not-removed' @{ reason = $problem }; return }
     Send-Json $Ctx @{ todo = (Get-TodoState) }
@@ -415,6 +516,13 @@ function Stop-HopoverJob($Ctx, [string]$Dir, $Body) {
         Stop-JobProcess $mine
         $script:Running.Remove($job.id)
         if (Close-EndedJob $Dir 'job-stopped') { Write-Host "Stopped the $($job.kind): $($job.name)" -ForegroundColor Yellow }
+    }
+    # A Restore waiting for a restart, its process ended or just ending.
+    if ((Sync-Job $Dir).status -eq 'restart') {
+        # A Restore waiting for a restart: nothing carries it on after sign-in now.
+        Remove-HopoverRunOnce $RunOnceKey
+        Add-JobEvent -Path (Get-JobEventsPath $Dir) -Type 'job-finished' -Ok $false -Code 'job-stopped'
+        Write-Host "Stopped the $($job.kind) waiting for a restart: $($job.name)" -ForegroundColor Yellow
     }
     Send-Json $Ctx @{ job = (Sync-Job $Dir) }
 }
@@ -525,6 +633,7 @@ function Invoke-Request($Ctx) {
                 lastJob              = Get-LastJob
                 scan                 = $(foreach ($d in @(Get-LastScanDir)) { Sync-Job $d })
                 todo                 = Get-TodoState
+                restart              = Get-RestartWaiting
             })
         }
         'POST /api/backup' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-BackupJob $Ctx $body } }
@@ -536,6 +645,9 @@ function Invoke-Request($Ctx) {
         'POST /api/restore' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-RestoreJob $Ctx $body } }
         'POST /api/restore/finish' { Complete-HopoverRestore $Ctx }
         'POST /api/todo' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Set-HopoverTodo $Ctx $body } }
+        'POST /api/todo/finish' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-FinishJob $Ctx $body } }
+        'POST /api/restart' { Restart-HopoverPC $Ctx $body }
+        'POST /api/restart/carry-on' { Resume-HopoverRestore $Ctx $body }
         'GET /api/ready' { Send-ReadyView $Ctx (Get-ReadyRecord) }
         'POST /api/ready' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-ReadyJob $Ctx $body } }
         'POST /api/ready/drive' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Set-HopoverWipedDrive $Ctx $body } }
@@ -549,6 +661,12 @@ function Invoke-Request($Ctx) {
 # ---------------------------------------------------------------------------
 New-Item -ItemType Directory -Path $HopoverDir -Force | Out-Null
 Close-InterruptedJobs
+# Started by the RunOnce entry as you sign in: carry on the Restore that waited for the restart.
+# If it can't start, Hopover still opens, and its page offers Carry on now.
+if ($Resume) {
+    try { [void](Start-ResumedJob) }
+    catch { Write-Host "Couldn't carry on the Restore after the restart: $($_.Exception.Message)" -ForegroundColor Red }
+}
 
 $server = Start-LocalListener $Port
 $url = "http://localhost:$($server.Port)/"

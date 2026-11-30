@@ -23,7 +23,10 @@
         -MigrationRoot   for a Restore: the Backup's unpacked copy
         -Signals         a folder: wait for go-<step> in it before each step, and write
                          done-<step> (its exit code) after it; a Restore's step leaves what's left
-                         for you to do in todo-<step>.json there
+                         for you to do in todo-<step>.json there, and restart-<step>.json when one
+                         of its steps needs Windows to restart
+        -After           for a Restore: carry admin-first on after this step, as after a restart
+        -RestartAfter    for tests: act as though this step of a Restore needed a restart
         -OptionsFile     the user's options file, read instead of this account's own
         -EventLog        the job's event log (lib\Jobs.ps1)
         -LogFile         where to keep what the steps print
@@ -42,7 +45,9 @@ param(
     [string]$OptionsFile,
     [string]$EventLog,
     [string]$LogFile,
-    [int]$JobPid
+    [int]$JobPid,
+    [string]$After,
+    [string]$RestartAfter
 )
 
 $ErrorActionPreference = 'Stop'
@@ -64,8 +69,11 @@ Use-UserOptions $OptionsFile
 
 # Each step: its script and that script's parameters.
 function Get-RestorePass([string]$Pass, [string]$Step) {
-    $a = @('-Pass', $Pass, '-DataDir', $DataDir, '-MigrationRoot', $MigrationRoot, '-TodoFile', (Join-Path $Signals "todo-$Step.json"))
+    $a = @('-Pass', $Pass, '-DataDir', $DataDir, '-MigrationRoot', $MigrationRoot, '-TodoFile', (Join-Path $Signals "todo-$Step.json"),
+        '-RestartFile', (Join-Path $Signals "restart-$Step.json"))
     if ($EventLog) { $a += @('-EventLog', $EventLog) }
+    if ($After -and $Pass -eq 'first') { $a += @('-After', $After) }
+    if ($RestartAfter) { $a += @('-RestartAfter', $RestartAfter) }
     @{ Script = 'Restore.ps1'; Arguments = $a }
 }
 $runs = @{

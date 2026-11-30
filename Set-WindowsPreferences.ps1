@@ -235,14 +235,16 @@ elseif ($data.PowerPlan) {
 }
 
 $features = @(@($data.OptionalFeatures) | Where-Object { $_ })
+$restartNeeded = $false
 $planned += @($features | Where-Object { $Skip -contains "feature:$_" }).Count
 $features = @($features | Where-Object { $Skip -notcontains "feature:$_" })
 if ($IsAdmin) {
     $enabled = @(Get-CimInstance Win32_OptionalFeature -ErrorAction SilentlyContinue | Where-Object { $_.InstallState -eq 1 } | ForEach-Object Name)
     foreach ($f in @($features | Where-Object { $_ -notin $enabled })) {
         try {
-            Enable-WindowsOptionalFeature -Online -FeatureName $f -All -NoRestart -ErrorAction Stop | Out-Null
-            Write-Host "  enabled feature $f"
+            $result = Enable-WindowsOptionalFeature -Online -FeatureName $f -All -NoRestart -ErrorAction Stop
+            if ($result.RestartNeeded) { $restartNeeded = $true }
+            Write-Host "  enabled feature $f$(if ($result.RestartNeeded) { ' (Windows needs to restart to finish it)' })"
             $applied++
         } catch { $failed.Add("Feature ${f}: $($_.Exception.Message)") }
     }
@@ -262,3 +264,8 @@ if ($failed.Count) {
 }
 Write-Host "Computer name on the old PC was $($data.ComputerName); rename in Settings > System > About if you want it back."
 if (-not $RestartExplorer) { Write-Host 'Sign out and back in (or pass -RestartExplorer) for taskbar and Explorer changes.' }
+# A feature that finishes enabling after a restart: Restore.ps1's prefs step reads this.
+if ($restartNeeded) {
+    Write-Host 'Restart Windows to finish enabling the features above.' -ForegroundColor Yellow
+    [pscustomobject]@{ RestartNeeded = $true }
+}

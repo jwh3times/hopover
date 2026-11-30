@@ -1506,7 +1506,7 @@ def step_dev_packages(ctx):
         ctx.todo(
             "todo-dev-tools",
             {"tools": waiting},
-            f"Dev packages: install {', '.join(waiting)}, then rerun with --steps dev-packages",
+            f"Dev packages: install {', '.join(waiting)}, then restore again",
         )
     parts = done + ([f"waiting on {', '.join(waiting)}"] if waiting else [])
     return "; ".join(parts) if parts else "nothing to install"
@@ -1708,7 +1708,7 @@ def step_repos(ctx):
     ctx.todo(
         "todo-repos-local-files",
         {"file": str(ctx.settings / "dev" / "repos.md")},
-        "Repos: put back gitignored local files with --steps dev-extras (listed in settings/dev/repos.md).",
+        "Repos: put back gitignored local files by restoring again (listed in settings/dev/repos.md).",
     )
     return f"cloned {cloned}, already there {there}" + (f"; {'; '.join(notes)}" if notes else "")
 
@@ -1818,7 +1818,7 @@ def step_docker_volumes(ctx):
     if not tgz:
         return "skipped: no volume archives"
     if not ctx.tool("docker") or ctx.run.query(["docker", "info"]).code != 0:
-        return "skipped: Docker isn't running (start it, or log out and in after joining the docker group), then rerun --steps docker-volumes"
+        return "skipped: Docker isn't running (start it, or log out and in after joining the docker group), then restore again"
     have = set(ctx.run.query(["docker", "volume", "ls", "--format", "{{.Name}}"]).out.split())
     n = 0
     for t in tgz:
@@ -2022,7 +2022,7 @@ def step_claude(ctx):
         ctx.todo(
             "todo-linux-claude-mcp",
             {},
-            "Claude Code: install it (the packages step does), then rerun --steps claude to add your MCP servers.",
+            "Claude Code: install it (the packages step does), then restore again to add your MCP servers.",
         )
     ctx.todo(
         "todo-claude",

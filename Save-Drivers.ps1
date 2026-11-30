@@ -8,7 +8,7 @@
         powershell -ExecutionPolicy Bypass -File .\Save-Drivers.ps1                          # to <migrationRoot>\drivers
         powershell -ExecutionPolicy Bypass -File .\Save-Drivers.ps1 -Destination E:\drivers   # a USB stick
 
-    On the new PC (elevated), plug in the drive and run Restore.ps1 -Steps drivers, or:
+    On the new PC, plug in the drive and restore (Restore on Hopover's page, or Restore.ps1 elevated), or:
         pnputil /add-driver "<migrationRoot>\drivers\*.inf" /subdirs /install
 #>
 

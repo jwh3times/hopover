@@ -70,9 +70,7 @@ With a Backup, Hopover's page does steps 2 to 4 in one go, after step 1: get Hop
 3. **Elevated** PowerShell in the tool folder: `.\Restore.ps1`. This runs drivers, drive letters, machine preferences and Windows features, Chocolatey, machine env vars and hosts. Reboot if it asks.
 4. **Normal** PowerShell: `.\Restore.ps1`. This runs winget apps, preferences, env vars and PATH, git config, cloning repos, dev extras, dev packages, VS Code, Terminal, Claude Code, Codex, app data and Docker volumes.
 5. Work through the "Still to do by hand" list it prints: secrets from your password manager, `npm login`, sign-ins, skills, and the apps winget can't install.
-6. Launch apps whose data needs their folder to exist (Windows Terminal, Stream Deck, SimHub, games, Docker Desktop), then rerun:
-   - normal: `.\Restore.ps1 -Steps terminal,app-data,docker-volumes,dev-packages,vscode`
-   - elevated: `.\Restore.ps1 -Steps app-data` (app data under Program Files)
+6. Launch apps whose data needs their folder to exist (Windows Terminal, Stream Deck, SimHub, games, Docker Desktop). On Hopover's page, each one's to-do item then has **I've opened it, finish it**, which runs just that step again. From the command line, run steps 3 and 4 again instead: every step is safe to run again, and what's already there is left alone.
 7. Sign in to your dev services (`az login`, `gh auth login`, cloud CLIs, Claude Code, Codex, Docker Hub).
 8. Compare startup apps against `settings\windows\startup-apps.md`.
 

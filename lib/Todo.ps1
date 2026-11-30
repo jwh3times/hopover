@@ -5,9 +5,12 @@
 # again, and deleted on "I'm done" or when the last item is ticked.
 #
 #   { "backup": { "name", "path" }, "restored": "<UTC time>", "copy": "<folder>" | null, "copyBytes": n,
-#     "items": [ { "id", "code", "details", "done" } ] }
+#     "items": [ { "id", "code", "details", "done", "step", "elevated", "finish" } ] }
 #
-# An item's code names a message in the page's string table, and its details fill it in.
+# An item's code names a message in the page's string table, and its details fill it in. step is
+# the restore step that left it, elevated whether that step ran with administrator rights, and
+# finish whether running the step again, once you've opened or installed what it waits on,
+# finishes it ("I've opened it, finish it" on the page). A list from before these fields has none.
 # Restore.ps1 -TodoFile writes the items of one pass; Restore-Backup.ps1 gathers the passes here.
 # Needs lib\Common.ps1 and lib\Backup.ps1.
 
@@ -24,6 +27,13 @@ function Get-TodoId([string]$Code, $Details) {
     }
     $sha = [Security.Cryptography.SHA256]::Create()
     try { return ([BitConverter]::ToString($sha.ComputeHash($Utf8.GetBytes($parts -join [char]30))) -replace '-', '').Substring(0, 12).ToLowerInvariant() } finally { $sha.Dispose() }
+}
+
+# An item as the list keeps it. One from before the step fields has a null step.
+function ConvertTo-TodoItem([string]$Id, $Item, [bool]$Done) {
+    $details = if ($null -ne $Item.details) { $Item.details } else { @{} }
+    [ordered]@{ id = $Id; code = [string]$Item.code; details = $details; done = $Done
+        step = $(if ($Item.step) { [string]$Item.step } else { $null }); elevated = [bool]$Item.elevated; finish = [bool]$Item.finish }
 }
 
 function Read-Todo {
@@ -54,7 +64,10 @@ function Get-FolderBytes([string]$Path) {
 # its copy as soon as it's unpacked, so a Restore that ends early still leaves it for I'm done.
 # The list names one copy: an earlier Restore's copy of another Backup is deleted here, since
 # nothing would ever delete it otherwise (that Backup unpacks again if it's restored again).
-function Save-RestoreTodo([string]$Backup, [string]$Copy, $Items) {
+# With -Step, only that step ran again, in one pass (with administrator rights when -Elevated):
+# the other items stay as they were, and those that step left in that pass and leaves no more are
+# ticked. app-data runs in two passes, and leaves an item in each.
+function Save-RestoreTodo([string]$Backup, [string]$Copy, $Items, [string]$Step, [switch]$Elevated) {
     $before = @{}
     $old = Read-Todo
     if ($old) { foreach ($i in @($old.items)) { if ($i.id) { $before[[string]$i.id] = [bool]$i.done } } }
@@ -62,16 +75,24 @@ function Save-RestoreTodo([string]$Backup, [string]$Copy, $Items) {
         Remove-Item -LiteralPath ([string]$old.copy) -Recurse -Force -ErrorAction SilentlyContinue
     }
     $list = New-Object System.Collections.Generic.List[object]
-    if ($null -eq $Items -and $old) {
-        foreach ($i in @($old.items)) { if ($i.id) { $list.Add([ordered]@{ id = [string]$i.id; code = [string]$i.code; details = $i.details; done = [bool]$i.done }) } }
-    }
     $ids = @{}
+    $new = @{}
+    foreach ($i in @($Items | Where-Object { $_ -and $_.code })) { $new[(Get-TodoId $i.code $i.details)] = $true }
+    if (($null -eq $Items -or $Step) -and $old) {
+        foreach ($i in @($old.items | Where-Object { $_.id })) {
+            $id = [string]$i.id
+            $done = [bool]$i.done
+            # The step ran again and left this no more: done.
+            if ($Step -and [string]$i.step -eq $Step -and [bool]$i.elevated -eq [bool]$Elevated -and -not $new.ContainsKey($id)) { $done = $true }
+            $ids[$id] = $true
+            $list.Add((ConvertTo-TodoItem $id $i $done))
+        }
+    }
     foreach ($i in @($Items | Where-Object { $_ -and $_.code })) {
         $id = Get-TodoId $i.code $i.details
         if ($ids.ContainsKey($id)) { continue }
         $ids[$id] = $true
-        $details = if ($null -ne $i.details) { $i.details } else { @{} }
-        $list.Add([ordered]@{ id = $id; code = [string]$i.code; details = $details; done = [bool]$before[$id] })
+        $list.Add((ConvertTo-TodoItem $id $i ([bool]$before[$id])))
     }
     $todo = [ordered]@{
         backup    = [ordered]@{ name = (Get-BackupName $Backup); path = $Backup }
@@ -134,7 +155,8 @@ function Get-TodoState {
     if (-not $todo) { return $null }
     $copy = $null
     if ($todo.copy -and (Test-UnpackedCopy ([string]$todo.copy))) { $copy = [ordered]@{ path = [string]$todo.copy; bytes = [long]$todo.copyBytes } }
-    $items = @($todo.items | ForEach-Object { [ordered]@{ id = [string]$_.id; code = [string]$_.code; details = $_.details; done = [bool]$_.done } })
+    $items = @($todo.items | ForEach-Object { [ordered]@{ id = [string]$_.id; code = [string]$_.code; details = $_.details; done = [bool]$_.done
+        step = $(if ($_.step) { [string]$_.step } else { $null }); finish = [bool]$_.finish } })
     if (-not $copy -and -not @($items | Where-Object { -not $_.done }).Count) { return $null }
     [ordered]@{ backup = $todo.backup; restored = $todo.restored; copy = $copy; items = $items }
 }

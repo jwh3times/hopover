@@ -92,13 +92,34 @@ function Read-Job([string]$Dir) {
 }
 function Get-JobEventsPath([string]$Dir) { Join-Path $Dir 'events.jsonl' }
 
-# A job's status from its events: running until a job-finished event says how it ended.
+# A job's status from its events: running until a job-finished event says how it ended. A
+# Restore that stopped for Windows to restart is waiting for it (restart) until it's carried on
+# (its last event then says so) or stopped.
 function Get-JobStatusFromEvents($Events) {
     $end = @($Events | Where-Object { $_.type -eq 'job-finished' }) | Select-Object -Last 1
     if (-not $end) { return 'running' }
     if ($end.ok) { return 'finished' }
     if ($end.code -eq 'job-stopped') { return 'stopped' }
+    if ($end.code -eq 'restore-restart-needed') { return 'restart' }
     return 'failed'
+}
+
+# ---------------------------------------------------------------------------
+# Carrying on after a restart: a RunOnce entry starts Hopover once, as the user signs in again,
+# with -Resume, so a Restore that waited for the restart carries on by itself. Windows removes the
+# entry as it runs it; Hopover removes it when the Restore is stopped, or carried on another way.
+# ---------------------------------------------------------------------------
+$DefaultRunOnceKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+function Get-RunOnceCommand { """$(Join-Path $ToolRoot 'Hopover.cmd')"" -Resume" }
+function Set-HopoverRunOnce([string]$Key = $DefaultRunOnceKey) {
+    if (-not (Test-Path -LiteralPath $Key)) { New-Item -Path $Key -Force | Out-Null }
+    New-ItemProperty -LiteralPath $Key -Name 'Hopover' -Value (Get-RunOnceCommand) -PropertyType String -Force | Out-Null
+}
+function Remove-HopoverRunOnce([string]$Key = $DefaultRunOnceKey) {
+    if (Test-Path -LiteralPath $Key) { Remove-ItemProperty -LiteralPath $Key -Name 'Hopover' -ErrorAction SilentlyContinue }
+}
+function Test-HopoverRunOnce([string]$Key = $DefaultRunOnceKey) {
+    [bool](Get-ItemProperty -LiteralPath $Key -Name 'Hopover' -ErrorAction SilentlyContinue)
 }
 
 function New-JobId { "$(Get-Date -Format 'yyyyMMdd-HHmmss')-$([guid]::NewGuid().ToString('N').Substring(0, 6))" }
@@ -273,8 +294,9 @@ function Invoke-AdminHelper {
 
 # Starts the elevated helper as Invoke-AdminHelper does, without waiting for it: Windows asks for
 # the rights now. With -Signals (a folder) and -MigrationRoot (a Restore's unpacked copy) it holds
-# each step until Invoke-HeldAdminStep says it's due. Ran is false when the prompt was declined, or
-# the helper couldn't start (Reason says why).
+# each step until Invoke-HeldAdminStep says it's due; -After carries a Restore's first pass on
+# after that step, and -RestartAfter (for tests) acts as though that step needed a restart. Ran is
+# false when the prompt was declined, or the helper couldn't start (Reason says why).
 function Start-AdminHelper {
     [CmdletBinding(PositionalBinding = $false)]
     param(
@@ -284,7 +306,9 @@ function Start-AdminHelper {
         [string]$MigrationRoot,
         [string]$Signals,
         [string]$EventLog,
-        [string]$AdminHelper
+        [string]$AdminHelper,
+        [string]$After,
+        [string]$RestartAfter
     )
     $helperScript = if ($AdminHelper) { $AdminHelper } else { Join-Path $ToolRoot 'Invoke-AdminSteps.ps1' }
     $log = if ($EventLog) { Join-Path (Split-Path -Parent $EventLog) 'admin-steps.log' } else { Join-Path $env:TEMP "hopover-admin-steps-$(Get-Date -Format 'yyyyMMdd-HHmmss').log" }
@@ -292,6 +316,8 @@ function Start-AdminHelper {
         '-OptionsFile', (Get-OptionsPath), '-JobPid', $PID, '-LogFile', $log)
     if ($EventLog) { $arguments += @('-EventLog', $EventLog) }
     if ($MigrationRoot) { $arguments += @('-MigrationRoot', $MigrationRoot) }
+    if ($After) { $arguments += @('-After', $After) }
+    if ($RestartAfter) { $arguments += @('-RestartAfter', $RestartAfter) }
     if ($Signals) {
         New-Item -ItemType Directory -Path $Signals -Force | Out-Null
         $arguments += @('-Signals', $Signals)

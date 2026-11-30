@@ -8,6 +8,7 @@
     "A step sends 'request' (token: false leaves out this run's token), repeats it while 'until' doesn't match (for up to 30 seconds), then checks 'expect' (its status, its headers, 'json', and 'text', the body as a string that may hold * wildcards), and stores values from the response in 'save' (a dotted path into its JSON, where a number picks an array's item). 'files' names paths that must exist ('present') or not ('absent') after the step. A step that is { 'restart': true } stops the server, as closing its window does, and starts it again for the same user.",
     "Matching: an object matches when each of its keys does; an array matches when its items match items of the response's array in the same order, others allowed between them, and [] matches only an empty array; a string may hold * wildcards; null matches null or a missing key. '{name}' is replaced by a saved value, or by 'destination' (an empty folder), 'missing' (a folder that isn't there), 'data' (the user's data folder, where the plan is written), 'backups' (the folder Restore looks in), 'restore' (the folder Backups are unpacked in: <LOCALAPPDATA>\\Hopover\\restore, or ~/.local/share/hopover/restore), 'appdata' (the user's LOCALAPPDATA, on Windows), 'userstep' (above) or 'os' (windows or linux).",
     "The Ready check (Check I'm ready) is Windows-only until the Linux server has it. A case's 'probe' is the system probe fixture it reads instead of the PC (the shape lib/Probe.ps1 documents), with its '{name}'s replaced as a step's are; '{here}' is the drive letter of the user's folders, the fixture Backup's among them, and '{windows}' and '{usb}' are two letters that aren't it. The fixture Backup was made as the tests started, so the check finds it recent, and holds the settings group only, not Your files.",
+    "A Restore that needs Windows to restart is Windows-only. A case's 'restartAfter' makes the restore act as though that step asked for a restart. The server never writes the real RunOnce key: each user has a scratch registry key of their own, and restarting Windows runs a stand-in that leaves 'restarted.txt' in the user's Hopover folder. A { 'restart': true, 'resume': true } step starts the server as the RunOnce entry would after sign-in (Hopover.cmd -Resume). A step's 'make' names folders to create before its request, standing for an app opened once.",
     "Paths: a '/' in a request's body, an expected JSON value or a file a case for every server names stands for the OS's own separator, so the Windows runner turns each into '\\'. A Windows-only case may write '\\' itself."
   ],
   "cases": [
@@ -648,6 +649,66 @@
             }
           }
         }
+      ]
+    },
+    {
+      "name": "waits for Windows to restart when a step asks for it, and carries on by itself after sign-in from the step after it",
+      "os": [ "windows" ],
+      "restartAfter": "{userstep}",
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}\\Fixture PC.hopover.7z", "password": "correct horse battery", "steps": [ "{userstep}" ] } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
+        {
+          "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" },
+          "until": { "job": { "status": "restart" } },
+          "expect": { "status": 200, "json": { "job": { "status": "restart" }, "events": [ { "type": "job-started", "code": "restore-started" }, { "type": "step-finished", "step": "{userstep}", "ok": true }, { "type": "message", "code": "restore-restart-needed", "details": { "step": "{userstep}" } }, { "type": "job-finished", "ok": false, "code": "restore-restart-needed", "details": { "name": "Fixture PC", "step": "{userstep}" } } ] } }
+        },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "activeJob": null, "restart": { "job": "{job}", "name": "Fixture PC", "step": "{userstep}", "runOnce": true } } } },
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}\\Fixture PC.hopover.7z", "password": "correct horse battery", "steps": [ "{userstep}" ] } }, "expect": { "status": 409, "json": { "error": "restart-waiting" } } },
+        { "restart": true, "resume": true },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "restart": null, "lastJob": { "kind": "restore" } } }, "save": { "resumed": "lastJob.id" } },
+        {
+          "request": { "method": "GET", "path": "/api/jobs/{resumed}/events?since=0" },
+          "until": { "job": { "status": "finished" } },
+          "expect": { "status": 200, "json": { "job": { "status": "finished" }, "events": [ { "type": "job-started", "code": "restore-resumed", "details": { "name": "Fixture PC", "after": "{userstep}" } }, { "type": "job-finished", "ok": true, "code": "restore-made", "details": { "name": "Fixture PC", "todo": 1 } } ] } }
+        },
+        { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "expect": { "status": 200, "json": { "job": { "status": "finished" }, "events": [ { "type": "job-finished", "code": "restore-restart-needed" }, { "type": "job-finished", "ok": true, "code": "restore-carried-on", "details": { "job": "{resumed}" } } ] } } },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "restart": null, "todo": { "items": [ { "code": "todo-app-data-waiting", "step": "{userstep}", "finish": true, "done": false } ] } } } }
+      ]
+    },
+    {
+      "name": "stops waiting for a restart when the Stop is confirmed, removing what would carry it on, and restarts Windows only when that is confirmed",
+      "os": [ "windows" ],
+      "restartAfter": "{userstep}",
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/restart", "body": { "confirm": true } }, "expect": { "status": 409, "json": { "error": "restart-not-needed" } } },
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}\\Fixture PC.hopover.7z", "password": "correct horse battery", "steps": [ "{userstep}" ] } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "until": { "job": { "status": "restart" } }, "expect": { "status": 200, "json": { "job": { "status": "restart" } } } },
+        { "request": { "method": "POST", "path": "/api/restart", "body": {} }, "expect": { "status": 400, "json": { "error": "confirm-needed" } }, "files": { "absent": [ "{appdata}\\Hopover\\restarted.txt" ] } },
+        { "request": { "method": "POST", "path": "/api/restart", "body": { "confirm": true } }, "expect": { "status": 200, "json": { "restarting": true } }, "files": { "present": [ "{appdata}\\Hopover\\restarted.txt" ] } },
+        { "request": { "method": "POST", "path": "/api/restore/finish" }, "expect": { "status": 409, "json": { "error": "restart-waiting" } }, "files": { "present": [ "{restore}\\Fixture PC\\.hopover-unpacked.json" ] } },
+        { "request": { "method": "POST", "path": "/api/jobs/{job}/stop", "body": { "confirm": true } }, "expect": { "status": 200, "json": { "job": { "id": "{job}", "status": "stopped" } } } },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "restart": null } } },
+        { "restart": true, "resume": true },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "activeJob": null, "restart": null, "lastJob": { "id": "{job}", "status": "stopped" } } } }
+      ]
+    },
+    {
+      "name": "finishes a to-do item by running only its step again, once what it waited on is there, and ticks it",
+      "os": [ "windows" ],
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}\\Fixture PC.hopover.7z", "password": "correct horse battery", "steps": [ "{userstep}" ] } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" } } } },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "todo": { "items": [ { "code": "todo-app-data-waiting", "step": "{userstep}", "finish": true, "done": false } ] } } }, "save": { "item": "todo.items.0.id" } },
+        { "request": { "method": "POST", "path": "/api/todo/finish", "body": { "id": "nothing-like-it" } }, "expect": { "status": 404, "json": { "error": "todo-not-found" } } },
+        { "make": [ "{appdata}\\NotInstalled" ], "request": { "method": "POST", "path": "/api/todo/finish", "body": { "id": "{item}" } }, "expect": { "status": 200, "json": { "job": { "kind": "restore", "status": "running", "name": "Fixture PC" } } }, "save": { "finish": "job.id" } },
+        {
+          "request": { "method": "GET", "path": "/api/jobs/{finish}/events?since=0" },
+          "until": { "job": { "status": "finished" } },
+          "expect": { "status": 200, "json": { "job": { "status": "finished" }, "events": [ { "type": "job-started", "code": "restore-finishing", "details": { "step": "{userstep}" } }, { "type": "step-finished", "step": "{userstep}", "ok": true }, { "type": "job-finished", "ok": true, "code": "restore-finished-step", "details": { "step": "{userstep}", "done": true } } ] } },
+          "files": { "present": [ "{appdata}\\NotInstalled\\FixtureApp\\settings.txt" ] }
+        },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "todo": null } }, "files": { "absent": [ "{restore}\\Fixture PC" ] } },
+        { "request": { "method": "POST", "path": "/api/todo/finish", "body": { "id": "{item}" } }, "expect": { "status": 404, "json": { "error": "todo-not-found" } } }
       ]
     },
     {

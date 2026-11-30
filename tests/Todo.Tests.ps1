@@ -20,7 +20,11 @@ BeforeAll {
         if (-not $NoMarker) { [IO.File]::WriteAllText((Join-Path $dir '.hopover-unpacked.json'), '{ "backup": "x", "complete": true }') }
         $dir
     }
-    function New-TodoItem([string]$Code, [string]$Text, $Details = @{}) { [pscustomobject]@{ code = $Code; details = $Details; text = $Text } }
+    function New-TodoItem([string]$Code, [string]$Text, $Details = @{}, [string]$Step, [switch]$Finish, [switch]$Elevated) {
+        $i = [ordered]@{ code = $Code; details = $Details; text = $Text }
+        if ($Step) { $i.step = $Step; $i.finish = [bool]$Finish; $i.elevated = [bool]$Elevated }
+        [pscustomobject]$i
+    }
 }
 AfterAll {
     $env:LOCALAPPDATA = $savedAppData
@@ -98,6 +102,41 @@ Describe 'The to-do list' {
     It 'says when there is no such item' {
         [void](Save-RestoreTodo 'E:\Laptop.hopover.7z' (New-Copy 'Laptop') @((New-TodoItem 'todo-claude' 'Claude')))
         Set-TodoItem 'nothing-like-it' $true | Should -BeFalse
+    }
+}
+
+Describe 'The to-do list when a step runs again ("I''ve opened it, finish it")' {
+    BeforeEach {
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $copy = New-Copy 'Laptop'
+        $waiting = New-TodoItem 'todo-app-data-waiting' 'Steam' @{ items = @('app-steam') } -Step 'app-data' -Finish
+        $claude = New-TodoItem 'todo-claude' 'Claude' -Step 'claude'
+        [void](Save-RestoreTodo 'E:\Laptop.hopover.7z' $copy @($waiting, $claude))
+    }
+
+    It 'says which step each item came from, and which ones running that step again finishes' {
+        $items = @((Get-TodoState).items)
+        @($items | ForEach-Object { "$($_.code)|$($_.step)|$($_.finish)" }) | Should -Be @('todo-app-data-waiting|app-data|True', 'todo-claude|claude|False')
+    }
+
+    It 'ticks what the step left before and leaves no more, and keeps the other steps'' items as they were' {
+        [void](Save-RestoreTodo 'E:\Laptop.hopover.7z' $copy @() -Step 'app-data')
+        @((Get-TodoState).items | ForEach-Object { "$($_.code)=$($_.done)" }) | Should -Be @('todo-app-data-waiting=True', 'todo-claude=False')
+    }
+
+    It 'ticks only what the pass it ran again left, with administrator rights or without' {
+        $elevated = New-TodoItem 'todo-app-data-waiting' 'Program Files' @{ items = @('app-pf'); elevated = $true } -Step 'app-data' -Finish -Elevated
+        [void](Save-RestoreTodo 'E:\Laptop.hopover.7z' $copy @($waiting, $claude, $elevated))
+        [void](Save-RestoreTodo 'E:\Laptop.hopover.7z' $copy @() -Step 'app-data')
+        @((Get-TodoState).items | ForEach-Object { "$(@($_.details.items) -join ',')=$($_.done)" }) | Should -Be @('app-steam=True', '=False', 'app-pf=False')
+        [void](Save-RestoreTodo 'E:\Laptop.hopover.7z' $copy @() -Step 'app-data' -Elevated)
+        @((Get-TodoState).items | ForEach-Object { "$(@($_.details.items) -join ',')=$($_.done)" }) | Should -Be @('app-steam=True', '=False', 'app-pf=True')
+    }
+
+    It 'keeps unticked what the step still leaves, and adds what it leaves anew' {
+        $other = New-TodoItem 'todo-app-data-waiting' 'SimHub' @{ items = @('app-simhub') } -Step 'app-data' -Finish
+        [void](Save-RestoreTodo 'E:\Laptop.hopover.7z' $copy @($waiting, $other) -Step 'app-data')
+        @((Get-TodoState).items | ForEach-Object { "$(@($_.details.items) -join ',')=$($_.done)" }) | Should -Be @('app-steam=False', '=False', 'app-simhub=False')
     }
 }
 
