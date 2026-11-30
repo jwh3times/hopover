@@ -14,6 +14,15 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.10.2] - 2026-11-29
+
+### Changed
+
+- For contributors, `docs/agents/test-proof.md` says how to run a data-driven Pester test on its
+  own: an `It` with `-ForEach` data is selected by the `It` line as written, with its `<…>`
+  placeholders, such as `The icon set.has <name> at <size> px`. A case's filled-in name selects no
+  test, so a run meant to go red runs nothing.
+
 ## [0.10.1] - 2026-11-28
 
 ### Added
