@@ -405,6 +405,7 @@ function Invoke-Request($Ctx) {
             $suggested = Expand-ConfigPath $options.migrationRoot
             Send-Json $Ctx ([ordered]@{
                 computer             = $env:COMPUTERNAME
+                os                   = 'windows'
                 version              = Get-HopoverVersion
                 suggestedName        = "$env:COMPUTERNAME $(Get-Date -Format 'yyyy-MM-dd')"
                 suggestedDestination = $(if ($suggested -and (Test-Path -LiteralPath $suggested -PathType Container)) { $suggested } else { '' })

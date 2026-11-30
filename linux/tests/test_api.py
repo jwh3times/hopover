@@ -1,0 +1,575 @@
+"""Tests for linux/hopover_server.py, Hopover's page server on Linux (seam 2 of spec #12).
+
+The shared cases in tests/api-cases.json (those for every server, and those for Linux) run against
+a real server, one per case, for a user with nothing on record: their own HOME and XDG folders
+inside a temporary folder, and a folder of Backups it looks in instead of the drives. The rules a
+case follows are in that file's $comment; tests/Api.Tests.ps1 runs the same cases against
+Hopover.ps1. The tests after them are this server's own.
+
+python -m unittest discover -s linux/tests
+
+The server is Linux's, and its Restore runs restore_linux.py, so these run on Linux only, with a
+7-Zip (7z, 7zz or 7za) on PATH. Without one they are skipped, except in CI, where they fail: CI's
+Linux runner installs the 7zip package.
+"""
+
+import fnmatch
+import json
+import os
+import random
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import unittest.mock
+import urllib.error
+import urllib.request
+import uuid
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[2]
+LINUX = ROOT / "linux"
+sys.path.insert(0, str(LINUX))
+
+import backup  # noqa: E402
+
+CASES = json.loads((ROOT / "tests" / "api-cases.json").read_text(encoding="utf-8"))["cases"]
+LINUX_CASES = [c for c in CASES if not c.get("os") or "linux" in c["os"]]
+SERVER = LINUX / "hopover_server.py"
+STUB_RESTORE = Path(__file__).resolve().parent / "fixtures" / "stub_restore_linux.py"
+PASSWORD = "correct horse battery"
+SEVEN_ZIP = backup.find_seven_zip()
+
+
+def needs_linux_and_seven_zip():
+    if not sys.platform.startswith("linux"):
+        raise unittest.SkipTest("the Linux page server's tests run on Linux")
+    if not SEVEN_ZIP:
+        if os.environ.get("CI"):
+            raise RuntimeError("No 7-Zip on this runner: CI installs the 7zip package.")
+        raise unittest.SkipTest("no 7-Zip on PATH: install the 7zip package")
+
+
+def make_fixture_backup(folder):
+    """The Backup the Restore cases restore, as tests/Api.Tests.ps1 makes it on Windows: a
+    version-1 Backup (password PASSWORD) holding the exports under data/ and two app-data items,
+    app-fixture and app-waiting. 7-Zip gets the password on its command line, fine in a test."""
+    stage = Path(folder) / "fixture-staging"
+    (stage / "data" / "settings" / "dev").mkdir(parents=True)
+    (stage / "extras").mkdir()
+    (stage / "hopover.json").write_text(
+        '{ "formatVersion": 1, "hopoverVersion": "v0.9.0", "created": "2026-11-27T09:00:00.0000000Z", '
+        '"sourceOs": "windows", "computerName": "FIXTURE-PC", "encrypted": true, '
+        '"includesPasswordsAndKeys": false, "captured": ["settings", "extras"], '
+        '"groups": ["settings"], "apps": [] }',
+        encoding="utf-8",
+    )
+    (stage / "data" / "settings" / "dev" / "gitconfig").write_text(
+        "[user]\n\tname = Fixture User\n", encoding="utf-8"
+    )
+    items = []
+    for name, to in (
+        ("app-fixture", "%LOCALAPPDATA%\\FixtureApp"),
+        ("app-waiting", "%LOCALAPPDATA%\\NotInstalled\\Data"),
+    ):
+        with zipfile.ZipFile(stage / "extras" / f"{name}.zip", "w") as z:
+            z.writestr("FixtureApp/settings.txt", "fixture settings\n")
+        items.append(
+            {
+                "Name": name,
+                "File": f"{name}.zip",
+                "Status": "ok",
+                "Kind": "folder",
+                "Admin": False,
+                "RestoreTo": to,
+            }
+        )
+    (stage / "extras" / "manifest.json").write_text(json.dumps({"Items": items}), encoding="utf-8")
+    archive = Path(folder) / ("Fixture PC" + backup.SUFFIX)
+    cmd = [SEVEN_ZIP, "a", "-t7z", "-sccUTF-8", "-bd", "-y", f"-p{PASSWORD}", "-mhe=on"]
+    r = subprocess.run(
+        [*cmd, str(archive), "*"],
+        cwd=stage,
+        env=dict(os.environ, LC_ALL="C.UTF-8"),
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(r.stdout.decode("utf-8", "replace"))
+    return archive
+
+
+def matches(expected, actual):
+    """Does `actual` hold `expected`? The rules are in api-cases.json's $comment."""
+    if expected is None:
+        return actual is None
+    if isinstance(expected, dict):
+        return isinstance(actual, dict) and all(
+            matches(v, actual.get(k)) for k, v in expected.items()
+        )
+    if isinstance(expected, list):
+        items = actual if isinstance(actual, list) else ([] if actual is None else [actual])
+        if not expected:
+            return not items
+        i = 0
+        for e in expected:
+            while i < len(items) and not matches(e, items[i]):
+                i += 1
+            if i >= len(items):
+                return False
+            i += 1
+        return True
+    if isinstance(expected, str):
+        if actual is None or isinstance(actual, (dict, list)):
+            return False
+        return fnmatch.fnmatchcase(str(actual), expected)
+    if isinstance(expected, bool):
+        return isinstance(actual, bool) and actual == expected
+    return actual is not None and not isinstance(actual, bool) and actual == expected
+
+
+def expand(step, values):
+    """A step with every {name} filled in, as JSON text so each string is escaped once."""
+    text = json.dumps(step)
+    for k, v in values.items():
+        text = text.replace("{" + k + "}", json.dumps(str(v))[1:-1])
+    return json.loads(text)
+
+
+def json_path(value, path):
+    """A dotted path into JSON; a number picks an array's item."""
+    for part in path.split("."):
+        value = value[int(part)] if part.isdigit() else value[part]
+    return value
+
+
+class ServerTest(unittest.TestCase):
+    """A user with nothing on record, and the server run for them."""
+
+    @classmethod
+    def setUpClass(cls):
+        needs_linux_and_seven_zip()
+        cls.tmp = Path(tempfile.mkdtemp(prefix="hopover-api-"))
+        cls.fixture = make_fixture_backup(cls.tmp)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.servers = []
+        self.addCleanup(lambda: [self.stop_server(s) for s in self.servers])
+
+    def new_profile(self):
+        d = self.tmp / uuid.uuid4().hex
+        p = SimpleNamespace(
+            dir=d,
+            home=d / "home",
+            config=d / "config",
+            share=d / "share",
+            state=d / "state",
+            data=d / "data",
+            out=d / "out",
+            backups=d / "backups",
+        )
+        for f in (p.home, p.config, p.share, p.state, p.data, p.out, p.backups / "old"):
+            f.mkdir(parents=True)
+        shutil.copy(self.fixture, p.backups / "Fixture PC.hopover.7z")
+        shutil.copy(self.fixture, p.backups / "old" / "renamed.7z")
+        p.env = dict(
+            os.environ,
+            HOME=str(p.home),
+            XDG_CONFIG_HOME=str(p.config),
+            XDG_DATA_HOME=str(p.share),
+            XDG_STATE_HOME=str(p.state),
+            HOPOVER_DATA=str(p.data),
+            LC_ALL="C.UTF-8",
+        )
+        p.env.pop("HOPOVER_OPTIONS", None)
+        return p
+
+    def start_server(self, profile, waits=False):
+        """hopover_server.py for that user; returns once it is serving. With `waits` its Restore
+        runs a stand-in for restore_linux.py that starts a step and works on it until stopped."""
+        port = random.randint(20000, 45000)
+        cmd = [sys.executable, str(SERVER), "--no-browser", "--port", str(port)]
+        cmd += ["--search-folder", str(profile.backups)]
+        if waits:
+            cmd += ["--restore-script", str(STUB_RESTORE)]
+        log = open(profile.dir / f"server-{len(self.servers)}.log", "wb")  # noqa: SIM115
+        proc = subprocess.Popen(
+            cmd, env=profile.env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT
+        )
+        log.close()
+        info = profile.state / "hopover" / "server.json"
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            try:
+                s = json.loads(info.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                s = None
+            if s and s.get("pid") == proc.pid:
+                server = SimpleNamespace(
+                    proc=proc, base=s["url"].rstrip("/"), token=s["token"], profile=profile
+                )
+                self.servers.append(server)
+                return server
+            if proc.poll() is not None:
+                self.fail(f"hopover_server.py exited with {proc.returncode} before serving.")
+            time.sleep(0.1)
+        proc.kill()
+        self.fail("hopover_server.py did not start serving within 30 seconds.")
+
+    def stop_server(self, server):
+        """Ends the server as closing its terminal does: a hangup."""
+        if server.proc.poll() is None:
+            server.proc.send_signal(signal.SIGHUP)
+            try:
+                server.proc.wait(20)
+            except subprocess.TimeoutExpired:
+                server.proc.kill()
+                server.proc.wait()
+
+    def api(self, server, method, path, body=None, token=True):
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        req = urllib.request.Request(server.base + path, data=data, method=method)
+        if token:
+            req.add_header("X-Token", server.token)
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                status, headers, raw = r.status, dict(r.headers), r.read()
+        except urllib.error.HTTPError as e:
+            with e:
+                status, headers, raw = e.code, dict(e.headers), e.read()
+        text = raw.decode("utf-8")
+        kind = (headers.get("Content-Type") or "").split(";")[0].strip()
+        return SimpleNamespace(
+            status=status,
+            headers=headers,
+            text=text,
+            json=json.loads(text) if kind == "application/json" else None,
+        )
+
+    def wait_job(self, server, job, until):
+        deadline = time.monotonic() + 60
+        while True:
+            r = self.api(server, "GET", f"/api/jobs/{job}/events?since=0").json
+            if until(r) or time.monotonic() > deadline:
+                return r
+            time.sleep(0.25)
+
+
+class ApiCases(ServerTest):
+    """The shared cases, one test each (added below the class)."""
+
+    def run_case(self, case):
+        profile = self.new_profile()
+        if case.get("options"):
+            path = profile.config / "hopover" / "options.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(case["options"]), encoding="utf-8")
+        waits = case.get("helper") == "waits"
+        server = self.start_server(profile, waits)
+        values = {
+            "destination": profile.out,
+            "missing": profile.dir / "nowhere",
+            "data": profile.data,
+            "backups": profile.backups,
+            # No 'appdata': it is Windows' LOCALAPPDATA, so a case for Linux never names it.
+            "restore": profile.share / "hopover" / "restore",
+            "userstep": "dev-extras",
+            "os": "linux",
+        }
+        for n, raw in enumerate(case["steps"], 1):
+            if raw.get("restart"):
+                self.stop_server(server)
+                server = self.start_server(profile, waits)
+                continue
+            step = expand(raw, values)
+            r = step["request"]
+            request = (server, r["method"], r["path"], r.get("body"), r.get("token", True))
+            res = self.api(*request)
+            if "until" in step:
+                deadline = time.monotonic() + 30
+                while not matches(step["until"], res.json) and time.monotonic() < deadline:
+                    time.sleep(0.25)
+                    res = self.api(*request)
+            where = f"step {n} ({r['method']} {r['path']}), which answered {res.status} {res.text}"
+            expect = step["expect"]
+            self.assertEqual(res.status, expect["status"], where)
+            for name, pattern in (expect.get("headers") or {}).items():
+                self.assertTrue(fnmatch.fnmatchcase(res.headers.get(name) or "", pattern), where)
+            if "json" in expect:
+                self.assertTrue(matches(expect["json"], res.json), where)
+            if "text" in expect:
+                self.assertTrue(fnmatch.fnmatchcase(res.text, expect["text"]), where)
+            for name, path in (step.get("save") or {}).items():
+                values[name] = json_path(res.json, path)
+            files = step.get("files") or {}
+            for f in files.get("present") or []:
+                self.assertTrue(Path(f).exists(), f"{f} should exist after {where}")
+            for f in files.get("absent") or []:
+                self.assertFalse(Path(f).exists(), f"{f} should not exist after {where}")
+
+
+def _case_test(case):
+    def test(self):
+        self.run_case(case)
+
+    test.__doc__ = case["name"]
+    return test
+
+
+for _case in LINUX_CASES:
+    _slug = re.sub(r"[^a-z0-9]+", "_", _case["name"].lower()).strip("_")
+    setattr(ApiCases, f"test_{_slug}", _case_test(_case))
+
+
+class ServerOwnTests(ServerTest):
+    """What this server does that the shared cases don't show."""
+
+    def children_of(self, pid):
+        """The command lines of every process descended from `pid`, as text."""
+        kids = {}
+        for stat in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                text = stat.read_text()
+                ppid = int(text[text.rindex(")") + 2 :].split()[1])
+                cmdline = (stat.parent / "cmdline").read_bytes().replace(b"\0", b" ").decode()
+            except (OSError, ValueError):
+                continue
+            kids.setdefault(ppid, []).append((int(stat.parent.name), cmdline))
+        found, todo = [], [pid]
+        while todo:
+            for child, cmdline in kids.get(todo.pop(), []):
+                found.append((child, cmdline))
+                todo.append(child)
+        return found
+
+    @staticmethod
+    def still_running(pid):
+        """Is the process there and not a zombie? An orphan's zombie stays listed until whoever
+        adopted it reaps it, which in a container may be no one."""
+        try:
+            text = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            return False
+        return text[text.rindex(")") + 2 :].split()[0] != "Z"
+
+    def start_waiting_restore(self, server):
+        body = {"path": str(server.profile.backups / "Fixture PC.hopover.7z"), "password": PASSWORD}
+        r = self.api(server, "POST", "/api/restore", body)
+        self.assertEqual(r.status, 200, r.text)
+        job = r.json["job"]["id"]
+        self.wait_job(
+            server,
+            job,
+            lambda r: any(
+                e["type"] == "step-started" and e.get("step") == "packages" for e in r["events"]
+            ),
+        )
+        return job
+
+    def test_keeps_its_token_out_of_the_page_which_another_user_could_fetch(self):
+        server = self.start_server(self.new_profile())
+        page = self.api(server, "GET", "/", token=False)
+        self.assertEqual(page.status, 200)
+        self.assertIn("<html", page.text.lower())
+        self.assertNotIn(server.token, page.text)
+
+    def test_keeps_the_server_record_and_the_job_folders_to_this_user(self):
+        profile = self.new_profile()
+        self.start_server(profile)
+        home = profile.state / "hopover"
+        self.assertEqual((home / "server.json").stat().st_mode & 0o077, 0)
+        self.assertEqual(home.stat().st_mode & 0o077, 0)
+
+    def test_gives_a_restore_its_password_on_standard_input_never_on_its_command_line(self):
+        server = self.start_server(self.new_profile(), waits=True)
+        job = self.start_waiting_restore(server)
+        lines = [c for _, c in self.children_of(server.proc.pid)]
+        self.assertTrue(any("restore_job.py" in c for c in lines), lines)
+        self.assertFalse(any("horse" in c for c in lines), lines)
+        self.api(server, "POST", f"/api/jobs/{job}/stop", {"confirm": True})
+
+    def test_ends_a_job_when_the_server_closes_and_says_so_when_it_starts_again(self):
+        profile = self.new_profile()
+        server = self.start_server(profile, waits=True)
+        job = self.start_waiting_restore(server)
+        kids = self.children_of(server.proc.pid)
+        self.assertTrue(kids)
+        self.stop_server(server)
+        deadline = time.monotonic() + 20
+        alive = kids
+        while alive and time.monotonic() < deadline:
+            alive = [(p, c) for p, c in kids if self.still_running(p)]
+            time.sleep(0.2)
+        self.assertEqual(alive, [], "closing the server ends its job's processes")
+
+        server = self.start_server(profile)
+        state = self.api(server, "GET", "/api/state").json
+        self.assertIsNone(state["activeJob"])
+        self.assertEqual(state["lastJob"]["id"], job)
+        self.assertEqual(state["lastJob"]["status"], "failed")
+        events = self.api(server, "GET", f"/api/jobs/{job}/events?since=0").json["events"]
+        ends = [e for e in events if e["type"] == "job-finished"]
+        self.assertEqual([e["code"] for e in ends], ["job-interrupted"])
+
+    def test_ends_a_job_when_the_server_is_killed_and_says_so_when_it_starts_again(self):
+        # Killed outright, the server can't stop its jobs or say they ended: its jobs end with it
+        # anyway, and the next start records it.
+        profile = self.new_profile()
+        server = self.start_server(profile, waits=True)
+        job = self.start_waiting_restore(server)
+        kids = self.children_of(server.proc.pid)
+        self.assertTrue(kids)
+        server.proc.kill()
+        server.proc.wait()
+        deadline = time.monotonic() + 20
+        alive = kids
+        while alive and time.monotonic() < deadline:
+            alive = [(p, c) for p, c in kids if self.still_running(p)]
+            time.sleep(0.2)
+        self.assertEqual(alive, [], "a killed server's job ends with it")
+
+        server = self.start_server(profile)
+        self.assertEqual(self.api(server, "GET", "/api/state").json["lastJob"]["status"], "failed")
+        events = self.api(server, "GET", f"/api/jobs/{job}/events?since=0").json["events"]
+        ends = [e["code"] for e in events if e["type"] == "job-finished"]
+        self.assertEqual(ends, ["job-interrupted"])
+
+    def test_never_deletes_a_copy_outside_its_restore_folder_on_i_m_done(self):
+        # A to-do list naming a folder Hopover didn't unpack where it unpacks, marker or not.
+        profile = self.new_profile()
+        elsewhere = profile.home / "Fixture PC"
+        elsewhere.mkdir()
+        (elsewhere / backup.MARKER).write_text("{}", encoding="utf-8")
+        (elsewhere / "keep.txt").write_text("mine", encoding="utf-8")
+        home = profile.state / "hopover"
+        home.mkdir(parents=True)
+        listed = {
+            "backup": {
+                "name": "Fixture PC",
+                "path": str(profile.backups / "Fixture PC.hopover.7z"),
+            },
+            "restored": "2026-11-27T09:00:00Z",
+            "copy": str(elsewhere),
+            "copyBytes": 4,
+            "items": [],
+        }
+        (home / "todo.json").write_text(json.dumps(listed), encoding="utf-8")
+        server = self.start_server(profile)
+        r = self.api(server, "POST", "/api/restore/finish")
+        self.assertEqual(r.status, 500, r.text)
+        self.assertEqual(r.json["error"], "copy-not-removed")
+        self.assertTrue((elsewhere / "keep.txt").exists())
+
+    def test_says_so_on_the_page_when_restore_linux_py_ends_with_an_error(self):
+        profile = self.new_profile()
+        profile.env["HOPOVER_STUB_RESTORE"] = "fails"
+        server = self.start_server(profile, waits=True)
+        body = {"path": str(profile.backups / "Fixture PC.hopover.7z"), "password": PASSWORD}
+        job = self.api(server, "POST", "/api/restore", body).json["job"]["id"]
+        done = self.wait_job(server, job, lambda r: r["job"]["status"] != "running")
+        problems = [e for e in done["events"] if e.get("code") == "step-problem"]
+        self.assertEqual([p["details"] for p in problems], [{"exitCode": 3, "kind": "restore"}])
+        self.assertEqual(done["job"]["status"], "finished", "the copy is kept to try again")
+
+    def test_opens_the_hopover_already_running_instead_of_starting_a_second_one(self):
+        profile = self.new_profile()
+        server = self.start_server(profile)
+        record = (profile.state / "hopover" / "server.json").read_text(encoding="utf-8")
+        r = subprocess.run(
+            [sys.executable, str(SERVER), "--no-browser", "--port", "1"],
+            env=profile.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"already running: {server.base}/", r.stdout)
+        self.assertEqual(
+            (profile.state / "hopover" / "server.json").read_text(encoding="utf-8"), record
+        )
+
+
+class SearchPlacesTests(unittest.TestCase):
+    """Where Restore finds Backups without the user browsing: the drives' top folders and their
+    Hopover folders, the Downloads folder, and beside Hopover. Any OS: it reads only folders."""
+
+    def test_finds_backups_on_the_drives_in_downloads_and_beside_hopover_and_nowhere_deeper(self):
+        import hopover_server
+
+        root = Path(tempfile.mkdtemp(prefix="hopover-places-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        home = root / "home" / "me"
+        files = {
+            "media/me/USB/Top.hopover.7z": True,
+            "media/me/USB/Hopover/InHopover.hopover.7z": True,
+            "media/me/USB/photos/Elsewhere.hopover.7z": False,
+            "media/OldStick/Old.hopover.7z": True,
+            "run/media/me/Disk/Hopover/Fedora.hopover.7z": True,
+            "mnt/data/Mounted.hopover.7z": True,
+            "mnt/data/a/b/Deep.hopover.7z": False,
+            "home/me/Téléchargements/Downloaded.hopover.7z": True,
+            "home/me/Downloads/NotTheDownloads.hopover.7z": False,
+            "opt/tools/Beside.hopover.7z": True,
+        }
+        for rel in files:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_bytes(b"x")
+        (home / ".config").mkdir(parents=True)
+        (home / ".config" / "user-dirs.dirs").write_text(
+            '# written by xdg-user-dirs-update\nXDG_DOWNLOAD_DIR="$HOME/Téléchargements"\n',
+            encoding="utf-8",
+        )
+        env = {"HOME": str(home), "USERPROFILE": str(home), "XDG_CONFIG_HOME": ""}
+        with unittest.mock.patch.dict(os.environ, env):
+            places = hopover_server.search_places(root / "opt" / "tools" / "Hopover", root)
+            found = {b.name for b in hopover_server.find_in_places(places)}
+        expected = {Path(rel).name[: -len(backup.SUFFIX)] for rel, ok in files.items() if ok}
+        self.assertEqual(found, expected)
+
+
+class StringTableTests(unittest.TestCase):
+    """Every message code the Linux server, its Restore and restore_linux.py send is worded in the
+    page's one string table, as tests/Api.Tests.ps1 checks for the Windows scripts."""
+
+    PATTERNS = (
+        r'\bcode="([a-z][a-z-]+)"',
+        r'"code": "([a-z][a-z-]+)"',
+        r'send_error_code\(\s*\d+,\s*"([a-z][a-z-]+)"',
+        r'close_ended_job\(\s*[\w.]+,\s*"([a-z][a-z-]+)"',
+        r'\.todo\(\s*"([a-z][a-z-]+)"',
+    )
+
+    def test_words_every_message_code_the_linux_scripts_send(self):
+        page = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
+        codes = set()
+        for f in ("hopover_server.py", "restore_job.py", "restore_linux.py", "jobs.py"):
+            text = (LINUX / f).read_text(encoding="utf-8")
+            for p in self.PATTERNS:
+                codes.update(re.findall(p, text))
+        self.assertGreater(len(codes), 25)
+        for c in sorted(codes):
+            self.assertIn(f"'{c}':", page, f"the code {c}")
+
+    def test_words_every_way_a_backup_can_fail_to_open_which_a_restore_reports(self):
+        # restore_job.py reports backup.read_manifest's result as backup-<result>.
+        page = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
+        job = (LINUX / "restore_job.py").read_text(encoding="utf-8")
+        self.assertIn('code=f"backup-{checked.result}"', job)
+        for r in ("wrong-password", "password-needed", "missing", "damaged", "newer"):
+            self.assertIn(f"'backup-{r}':", page, f"read_manifest's result {r}")
+
+
+if __name__ == "__main__":
+    unittest.main()

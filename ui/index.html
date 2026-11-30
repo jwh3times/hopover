@@ -700,6 +700,7 @@ const MSG = {
   'step-restore-drive-letters': () => 'Giving the drives their letters back',
   'step-restore-prefs': () => 'Windows settings',
   'step-restore-winget': () => 'Installing your apps',
+  'step-restore-packages': () => 'Installing your apps',
   'step-restore-choco': () => 'Installing Chocolatey packages',
   'step-restore-env-machine': () => 'System environment variables',
   'step-restore-env-user': () => 'Your environment variables',
@@ -733,6 +734,20 @@ const MSG = {
   'todo-codex': () => 'Codex: sign in, and reinstall your skills.',
   'todo-app-data-waiting': d => `Install the apps these belong to (or open them once), then restore again: ${(d.items || []).join(', ')}.`,
   'todo-secrets': d => `Set these ${d.scope === 'machine' ? 'system' : 'user'} environment variables from your password manager: ${(d.names || []).join(', ')}.`,
+  // what a Restore onto Linux leaves (restore_linux.py)
+  'todo-linux-not-preferred': d => `${d.app} was installed as ${d.kind}, not your preferred kind of package: ${d.why}`,
+  'todo-linux-app-note': d => `${d.app}: ${d.note}`,
+  'todo-linux-no-version': d => `${d.app} has no Linux version: ${d.why}${(d.alternatives || []).length ? ` Try instead: ${d.alternatives.join(', ')}.` : ''}`,
+  'todo-linux-install-failed': d => `${d.app} didn't install (${d.why}). Install it by hand.`,
+  'todo-linux-not-in-catalog': d => `Hopover doesn't know how to install these on Linux, so install them by hand: ${(d.apps || []).join(', ')}.`,
+  'todo-linux-after-systemd': d => `${d.app}: once systemd is running, run ${d.command}`,
+  'todo-linux-app-data': d => `Copy what you need from these Windows apps' data into their Linux apps' folders: ${(d.items || []).join(', ')}. They are in ${d.path}, which goes with the unpacked copy.`,
+  'todo-linux-vscode-extensions': d => `These VS Code extensions didn't install (some are Windows-only): ${(d.extensions || []).join(', ')}.`,
+  'todo-linux-review-windows-paths': d => `${d.file} mentions Windows paths or programs: check ${d.path} for anything that only applied on Windows.`,
+  'todo-linux-merge-windows-config': d => `${d.file} refers to Windows paths or programs, so it was saved as ${d.path}: merge what you need by hand.`,
+  'todo-linux-claude-scripts': d => `Claude Code: these Windows scripts weren't copied, so rewrite any hooks that used them: ${(d.files || []).join(', ')}.`,
+  'todo-linux-claude-mcp': () => 'Claude Code: install it, then restore again to add your MCP servers.',
+  'todo-linux-codex-script': d => `Codex: ${d.file} is a Windows script and wasn't copied. Recreate it for Linux if your config uses it.`,
   'todo-admin-skipped': () => 'Restore again, and choose Yes when Windows asks for administrator rights: the steps that need them didn\'t run.'
 };
 const groupText = id => MSG['group-' + id] ? t('group-' + id) : id;

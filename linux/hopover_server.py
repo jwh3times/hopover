@@ -1,0 +1,604 @@
+"""hopover_server.py: Hopover's page on Linux, in your browser: the same page (ui/index.html) and
+the same API as Hopover.ps1 serves on Windows (tests/api-cases.json is the contract both pass).
+hopover.sh starts it; on its own:
+
+    python3 linux/hopover_server.py
+    python3 linux/hopover_server.py --port 8800 --no-browser
+
+Restore lists the Backups it finds on mounted drives (/media, /run/media, /mnt), in ~/Downloads
+and beside Hopover's folder (or one chosen in a file dialog), and restores the one picked with its
+password, as a job in a child process (restore_job.py): closing the browser tab doesn't stop it,
+and opening the page again reconnects to it; a confirmed Stop on the page, or closing this
+terminal, ends it. What's left for you to do is a to-do list the page shows every time Hopover
+opens, until each item is ticked (todo.py).
+
+The page is served on http://127.0.0.1 only, and every API request has to carry a token that
+changes each run, so other sites in the browser can't use it. The server makes no network request
+of its own.
+
+Options:
+    --port n            first port to try (default 8765; the next ten are tried after it)
+    --no-browser        don't open the page
+    --search-folder     for tests: look for Backups in this folder (two folders deep) instead of
+                        the drives and your folders
+    --restore-script    for tests: the script a Restore runs in place of restore_linux.py
+
+Standard library only, Python 3.10+. Run it as your normal user, not with sudo.
+"""
+
+import argparse
+import contextlib
+import ctypes
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import webbrowser
+from datetime import date, datetime, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import backup
+import jobs
+import todo
+
+HERE = Path(__file__).resolve().parent
+TOOL = HERE.parent
+PAGE = TOOL / "ui" / "index.html"
+RESTORE_JOB = HERE / "restore_job.py"
+PAGE_CSP = (
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'"
+)
+JOB_ROUTE = re.compile(r"^/api/jobs/([^/]+)/(events|stop)$")
+
+
+def computer_name():
+    return socket.gethostname().split(".")[0] or "linux"
+
+
+def hopover_version():
+    """The release this is (lib/version.txt, stamped in a release zip), or git's description of
+    a clone, as lib/Backup.ps1's Get-HopoverVersion reads it."""
+    try:
+        v = (TOOL / "lib" / "version.txt").read_text(encoding="utf-8").strip()
+        if v and not v.startswith("$Format:"):
+            return v
+    except OSError:
+        pass
+    if (TOOL / ".git").exists() and shutil.which("git"):
+        r = subprocess.run(
+            ["git", "-C", str(TOOL), "describe", "--tags", "--always"],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+        )
+        if r.returncode == 0:
+            return r.stdout.strip()
+    return ""
+
+
+def mounted_drives(root="/"):
+    """The folders drives are mounted on: /media/<user>/<drive> (Ubuntu, Debian), /media/<drive>,
+    /run/media/<user>/<drive> (Fedora, Arch) and /mnt/<drive>. A /media/<user> folder is listed
+    too, since nothing tells it from a drive mounted there."""
+    r = Path(root)
+    found = []
+    for pattern in ("media/*", "media/*/*", "run/media/*/*", "mnt/*"):
+        found += sorted(p for p in r.glob(pattern) if p.is_dir())
+    return found
+
+
+def download_folder(home):
+    """The user's Downloads folder: XDG_DOWNLOAD_DIR in ~/.config/user-dirs.dirs, which a
+    desktop in another language names in it, else ~/Downloads."""
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    try:
+        text = (config / "user-dirs.dirs").read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    m = re.search(r'^XDG_DOWNLOAD_DIR="([^"]+)"', text, re.MULTILINE)
+    if m and m.group(1).startswith("$HOME/"):
+        return home / m.group(1)[len("$HOME/") :]
+    if m and m.group(1).startswith("/"):
+        return Path(m.group(1))
+    return home / "Downloads"
+
+
+def search_places(started_from, root="/"):
+    """Where Restore looks for Backups without the user browsing, each with how many folders down,
+    as lib/Backup.ps1's Get-BackupSearchPlaces does on Windows: each mounted drive's top folder and
+    its Hopover folder, the Downloads folder, and Hopover's own folder and the one it is in
+    (Hopover is written beside a Backup)."""
+    home = Path(os.path.expanduser("~"))
+    started = Path(started_from)
+    places = []
+    for drive in mounted_drives(root):
+        places += [(drive, 0), (drive / "Hopover", 1)]
+    return places + [(download_folder(home), 2), (started, 1), (started.parent, 0)]
+
+
+def backup_entry(found):
+    """A Backup as the page lists it."""
+    modified = found.modified.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {
+        "name": found.name,
+        "path": found.path,
+        "size": found.size,
+        "split": found.split,
+        "modified": modified,
+    }
+
+
+def find_in_places(places):
+    """Every Backup in those places, each once, newest first."""
+    seen, found = set(), []
+    for folder, depth in places:
+        for b in backup.find_backups([folder], depth):
+            real = os.path.realpath(b.path)
+            if real not in seen:
+                seen.add(real)
+                found.append(b)
+    return sorted(found, key=lambda b: b.modified, reverse=True)
+
+
+def picked_file(start):
+    """A Backup chosen in the desktop's file dialog (zenity, or kdialog on KDE): its entry, or
+    None when it was cancelled or there is no dialog to show."""
+    start = start if start and os.path.isdir(start) else os.path.expanduser("~")
+    if shutil.which("zenity"):
+        cmd = ["zenity", "--file-selection", "--title=Choose the Backup to restore"]
+        cmd += [f"--filename={start.rstrip('/')}/"]
+        cmd += ["--file-filter=Hopover Backups | *.hopover.7z *.hopover.7z.001"]
+        cmd += ["--file-filter=7-Zip files | *.7z *.7z.001", "--file-filter=All files | *"]
+    elif shutil.which("kdialog"):
+        cmd = ["kdialog", "--title", "Choose the Backup to restore", "--getopenfilename", start]
+        cmd += ["Hopover Backups (*.hopover.7z *.hopover.7z.001)"]
+    else:
+        return None
+    r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    path = r.stdout.strip()
+    if r.returncode != 0 or not path or not os.path.isfile(path):
+        return None
+    st = os.stat(path)
+    split = path.endswith(".001")
+    size = (
+        sum(p.stat().st_size for p in backup.pieces(Path(path).parent, Path(path).name[:-4]))
+        if split
+        else st.st_size
+    )
+    modified = datetime.fromtimestamp(st.st_mtime, timezone.utc)
+    return backup_entry(backup.Found(backup.backup_name(path), path, size, split, modified))
+
+
+def _die_with_parent():
+    """In a job's process, before it runs: its own process group (a Stop ends all of it, and the
+    terminal's Ctrl+C doesn't reach it), and an end when the server ends, however that ends."""
+    os.setpgid(0, 0)
+    with contextlib.suppress(OSError, AttributeError):
+        ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+
+
+class Hopover:
+    """The server's state: its token, the jobs it started, and what it serves."""
+
+    def __init__(self, search_folder=None, restore_script=None):
+        self.token = secrets.token_hex(16)
+        self.running = {}  # job id -> the Popen of a job this server started
+        self.search_folder = search_folder
+        self.restore_script = restore_script
+
+    # ---------------------------------------------------------------- jobs
+    def sync_job(self, folder):
+        """A job's summary, once any end it didn't say is recorded: a job of this server whose
+        process exited without a job-finished event, or a job of an earlier run, whose processes
+        ended with it."""
+        job = jobs.read_job(folder)
+        if not job:
+            return None
+        mine = self.running.get(job["id"])
+        if mine is not None and mine.poll() is not None:
+            jobs.close_ended_job(folder, "job-ended", {"exitCode": mine.returncode})
+            jobs.remove_staging(folder)
+            del self.running[job["id"]]
+        elif mine is None:
+            jobs.close_ended_job(folder, "job-interrupted")
+        _, events, _ = jobs.read_job_events(jobs.events_path(folder))
+        summary = {
+            "id": job["id"],
+            "kind": job.get("kind"),
+            "status": jobs.job_status(events),
+            "started": job.get("started"),
+            "name": job.get("name"),
+            "destination": job.get("destination"),
+        }
+        if job.get("kind") == "restore":
+            summary["backup"] = job.get("backup")
+        return summary
+
+    def active_job(self):
+        for folder in jobs.job_dirs():
+            s = self.sync_job(folder)
+            if s and s["status"] == "running":
+                return s
+        return None
+
+    def last_job(self):
+        for folder in jobs.job_dirs():
+            if (jobs.read_job(folder) or {}).get("kind") != "scan":
+                return self.sync_job(folder)
+        return None
+
+    def close_interrupted_jobs(self):
+        for folder in jobs.job_dirs():
+            self.sync_job(folder)
+
+    def stop_all(self):
+        """Ends every job this server started, as closing its terminal does."""
+        for job_id, proc in list(self.running.items()):
+            stop_process(proc)
+            folder = jobs.job_dir(job_id)
+            if folder:
+                jobs.close_ended_job(folder, "job-interrupted")
+            self.running.pop(job_id, None)
+
+    def start_restore(self, req, body):
+        if self.active_job():
+            return req.send_error_code(409, "job-running")
+        path = os.path.expandvars(
+            os.path.expanduser(str(body.get("path") or "").strip().strip('"'))
+        )
+        if not path:
+            return req.send_error_code(400, "backup-path-missing")
+        if not os.path.isabs(path):
+            return req.send_error_code(400, "backup-path-not-whole", {"path": path})
+        path = os.path.normpath(path)
+        if not os.path.isfile(path):
+            return req.send_error_code(400, "backup-missing", {"path": path})
+        name = backup.backup_name(path)
+
+        job_id = jobs.new_job_id()
+        folder = jobs.jobs_root() / job_id
+        job = {
+            "id": job_id,
+            "kind": "restore",
+            "started": jobs.now_utc(),
+            "name": name,
+            "backup": path,
+        }
+        jobs.write_job(folder, job)
+        events = jobs.events_path(folder)
+        jobs.add_job_event(
+            events, "job-started", code="restore-started", details={"name": name, "path": path}
+        )
+        cmd = [sys.executable, str(RESTORE_JOB), "--backup", path, "--event-log", str(events)]
+        if self.restore_script:
+            cmd += ["--restore-script", self.restore_script]
+        # For tests, as on Windows: only these steps of the restore.
+        if "steps" in body:
+            cmd += ["--steps", ",".join(str(s) for s in body.get("steps") or []) + ","]
+        try:
+            # The password on standard input, never on the command line.
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, preexec_fn=_die_with_parent)
+            proc.stdin.write((str(body.get("password") or "") + "\n").encode("utf-8"))
+            proc.stdin.close()
+        except OSError as e:
+            jobs.close_ended_job(folder, "restore-failed", {"reason": str(e)})
+            raise
+        self.running[job_id] = proc
+        print(f"Restore started: {path}", flush=True)
+        req.send_json({"job": self.sync_job(folder)})
+
+    def stop_job(self, req, folder, body):
+        if not (isinstance(body, dict) and body.get("confirm") is True):
+            return req.send_error_code(400, "confirm-needed")
+        job = jobs.read_job(folder)
+        proc = self.running.pop(job["id"], None)
+        if proc is not None:
+            stop_process(proc)
+            if jobs.close_ended_job(folder, "job-stopped"):
+                print(f"Stopped the {job.get('kind')}: {job.get('name')}", flush=True)
+        req.send_json({"job": self.sync_job(folder)})
+
+    def job_events(self, req, folder, query):
+        try:
+            since = int((query.get("since") or ["0"])[0])
+        except ValueError:
+            since = 0
+        summary = self.sync_job(folder)
+        raw, _, nxt = jobs.read_job_events(jobs.events_path(folder), since)
+        text = (
+            '{"job":'
+            + json.dumps(summary, separators=(",", ":"))
+            + ',"events":['
+            + ",".join(raw)
+            + '],"next":'
+            + str(nxt)
+            + "}"
+        )
+        req.send_text(200, "application/json; charset=utf-8", text)
+
+    # ---------------------------------------------------------------- to-do
+    def set_todo(self, req, body):
+        active = self.active_job()
+        restoring = bool(active and active["kind"] == "restore")
+        if not todo.set_todo_item(
+            str(body.get("id") or ""), body.get("done") is True, keep_copy=restoring
+        ):
+            return req.send_error_code(404, "todo-not-found")
+        req.send_json({"todo": todo.todo_state()})
+
+    def finish_restore(self, req):
+        active = self.active_job()
+        if active and active["kind"] == "restore":
+            return req.send_error_code(409, "job-running")
+        problem = todo.remove_restore_copy()
+        if problem:
+            return req.send_error_code(500, "copy-not-removed", {"reason": problem})
+        req.send_json({"todo": todo.todo_state()})
+
+    # ---------------------------------------------------------------- state
+    def state(self):
+        computer = computer_name()
+        return {
+            "computer": computer,
+            "os": "linux",
+            "version": hopover_version(),
+            "suggestedName": f"{computer} {date.today().isoformat()}",
+            "suggestedDestination": "",
+            "activeJob": self.active_job(),
+            "lastJob": self.last_job(),
+            "scan": None,
+            "todo": todo.todo_state(),
+        }
+
+    def found_backups(self):
+        places = [(Path(self.search_folder), 2)] if self.search_folder else search_places(TOOL)
+        return [backup_entry(b) for b in find_in_places(places)]
+
+    # ---------------------------------------------------------------- routing
+    def handle(self, req, method):
+        url = urlsplit(req.path)
+        path = url.path
+        # The page goes out without the token: it takes it from the address this server opened.
+        if path == "/" and method == "GET":
+            html = (
+                PAGE.read_text(encoding="utf-8")
+                .replace("__TOKEN__", "")
+                .replace("__START__", "home")
+            )
+            return req.send_text(
+                200, "text/html; charset=utf-8", html, {"Content-Security-Policy": PAGE_CSP}
+            )
+        if not path.startswith("/api/"):
+            return req.send_text(404, "text/plain", "Not found")
+        if req.headers.get("X-Token") != self.token:
+            return req.send_text(403, "text/plain", "Forbidden")
+
+        body = None
+        if method == "POST":
+            text = req.read_body()
+            if text.strip():
+                try:
+                    body = json.loads(text)
+                except ValueError:
+                    return req.send_error_code(400, "not-json")
+
+        m = JOB_ROUTE.match(path)
+        if m:
+            folder = jobs.job_dir(m.group(1))
+            if not folder:
+                return req.send_error_code(404, "job-not-found")
+            if m.group(2) == "events" and method == "GET":
+                return self.job_events(req, folder, parse_qs(url.query))
+            if m.group(2) == "stop" and method == "POST":
+                return self.stop_job(req, folder, body)
+            return req.send_error_code(405, "wrong-method")
+
+        route = f"{method} {path}"
+        if route == "GET /api/ping":
+            return req.send_json({"ok": True})
+        if route == "GET /api/state":
+            return req.send_json(self.state())
+        if route == "GET /api/backups":
+            return req.send_json({"backups": self.found_backups()})
+        if route == "POST /api/pick-file":
+            start = str(body.get("start") or "") if isinstance(body, dict) else ""
+            return req.send_json({"backup": picked_file(start)})
+        if route in ("POST /api/restore", "POST /api/todo"):
+            if not isinstance(body, dict):
+                return req.send_error_code(400, "not-json")
+            if route == "POST /api/restore":
+                return self.start_restore(req, body)
+            return self.set_todo(req, body)
+        if route == "POST /api/restore/finish":
+            return self.finish_restore(req)
+        return req.send_error_code(404, "not-found")
+
+
+def stop_process(proc):
+    """Ends a job's process group, all of it, and waits for its own process to exit."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGTERM)
+    try:
+        proc.wait(10)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+    # Anything of the group still there (a step that ignored SIGTERM) goes now.
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGKILL)
+
+
+def make_handler(hopover):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "Hopover"
+        sys_version = ""
+
+        def do_GET(self):
+            self.dispatch("GET")
+
+        def do_POST(self):
+            self.dispatch("POST")
+
+        def dispatch(self, method):
+            try:
+                hopover.handle(self, method)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the browser dropped the connection (tab reloaded or closed)
+            except Exception as e:
+                print(f"Request failed: {e}", flush=True)
+                with contextlib.suppress(OSError):
+                    self.send_error_code(500, "server-error", {"reason": str(e)})
+
+        def read_body(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            return self.rfile.read(n).decode("utf-8", "replace") if n > 0 else ""
+
+        def send_text(self, status, kind, text, headers=None):
+            data = text.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def send_json(self, obj, status=200):
+            text = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
+            self.send_text(status, "application/json; charset=utf-8", text)
+
+        def send_error_code(self, status, code, details=None):
+            """An API refusal: a message code for the page's string table, and the details that
+            fill it in."""
+            body = {"error": code}
+            if details is not None:
+                body["details"] = details
+            self.send_json(body, status)
+
+        def log_message(self, *args):
+            pass  # quiet: the terminal shows what Hopover does, not every request
+
+    return Handler
+
+
+def listen(port):
+    """A server on 127.0.0.1, on the first free port from `port` up."""
+    for p in range(port, port + 11):
+        try:
+            return HTTPServer(("127.0.0.1", p), None)
+        except OSError:
+            continue
+    raise SystemExit(f"Couldn't listen on ports {port}-{port + 10}. Pass --port with a free port.")
+
+
+def open_page(url, token):
+    address = f"{url}#token={token}"
+    opener = shutil.which("xdg-open")
+    if opener:
+        subprocess.Popen(
+            [opener, address],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    else:
+        webbrowser.open(address)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Hopover's page on Linux.")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--search-folder")
+    ap.add_argument("--restore-script")
+    args = ap.parse_args(argv)
+    if os.geteuid() == 0 and os.environ.get("SUDO_USER"):
+        print(
+            "Run Hopover as your normal user (not with sudo); it asks for sudo when it needs it.",
+            file=sys.stderr,
+        )
+        return 1
+
+    home = jobs.ensure_home()
+    record = home / "server.json"
+    # One Hopover per user: a lock says one is running, whether or not it answers just now (its
+    # file dialog may be open). A second start opens that one's page, and never touches its jobs.
+    import fcntl  # here, so the rest of this module (its search places) imports on any OS
+
+    lock = open(home / "server.lock", "a")  # noqa: SIM115 - held for the server's life
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        running = None
+        deadline = time.monotonic() + 10
+        while not running and time.monotonic() < deadline:
+            try:
+                running = json.loads(record.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                running = None
+            if not (running and running.get("url") and running.get("token")):
+                running = None
+                time.sleep(0.25)
+        if running:
+            print(f"Hopover is already running: {running['url']}", flush=True)
+            if not args.no_browser:
+                open_page(running["url"], running["token"])
+            return 0
+        print(
+            "Hopover is already running, but its page address can't be read. Close its terminal, then start Hopover again.",
+            file=sys.stderr,
+        )
+        return 1
+
+    hopover = Hopover(args.search_folder, args.restore_script)
+    hopover.close_interrupted_jobs()
+    server = listen(args.port)
+    server.RequestHandlerClass = make_handler(hopover)
+    port = server.server_address[1]
+    url = f"http://127.0.0.1:{port}/"
+    fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(
+            {"port": port, "token": hopover.token, "pid": os.getpid(), "url": url}, f, indent=2
+        )
+
+    def quit_on(signum, frame):
+        raise KeyboardInterrupt
+
+    for s in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(s, quit_on)
+    print(f"Hopover: {url}", flush=True)
+    print(
+        "Leave this terminal open while Hopover works. Closing it stops Hopover, and anything it is doing.",
+        flush=True,
+    )
+    if not args.no_browser:
+        open_page(url, hopover.token)
+    try:
+        server.serve_forever(poll_interval=0.3)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        hopover.stop_all()
+        server.server_close()
+        with contextlib.suppress(OSError):
+            record.unlink()
+        print("Stopped.", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -7,7 +7,9 @@
 
 BeforeDiscovery {
     $file = Join-Path $PSScriptRoot 'api-cases.json'
-    $ApiCases = @((Get-Content -LiteralPath $file -Raw | ConvertFrom-Json).cases | ForEach-Object { @{ Title = $_.name; Case = $_ } })
+    # The cases for this server: those for every server, and those for Windows.
+    $ApiCases = @((Get-Content -LiteralPath $file -Raw | ConvertFrom-Json).cases | Where-Object { -not $_.os -or @($_.os) -contains 'windows' } |
+        ForEach-Object { @{ Title = $_.name; Case = $_ } })
 }
 
 BeforeAll {
@@ -138,11 +140,26 @@ BeforeAll {
         return $null -ne $Actual -and $Actual -eq $Expected
     }
 
-    # A step with every {name} filled in, as JSON text so each string is escaped once.
+    # A step with every {name} filled in, as JSON text so each string is escaped once, and each '/'
+    # in its body, expected JSON and files turned into Windows' '\' (api-cases.json's $comment).
     function Expand-Step($Step, $Vars) {
         $text = ConvertTo-Json -InputObject $Step -Depth 30 -Compress
         foreach ($k in $Vars.Keys) { $text = $text.Replace("{$k}", (ConvertTo-Json -InputObject ([string]$Vars[$k]) -Compress).Trim('"')) }
-        $text | ConvertFrom-Json
+        $step = $text | ConvertFrom-Json
+        if ($step.request -and $step.request.PSObject.Properties.Name -contains 'body') { $step.request.body = ConvertTo-WindowsSeparator $step.request.body }
+        if ($step.expect -and $step.expect.PSObject.Properties.Name -contains 'json') { $step.expect.json = ConvertTo-WindowsSeparator $step.expect.json }
+        if ($step.files) { $step.files = ConvertTo-WindowsSeparator $step.files }
+        $step
+    }
+    function ConvertTo-WindowsSeparator($Value) {
+        if ($Value -is [string]) { return $Value.Replace('/', '\') }
+        if ($Value -is [System.Management.Automation.PSCustomObject]) {
+            foreach ($p in @($Value.PSObject.Properties)) { $p.Value = ConvertTo-WindowsSeparator $p.Value }
+            return $Value
+        }
+        # The comma keeps an array an array, a one-item one included, when it is returned.
+        if ($Value -is [array]) { return , @($Value | ForEach-Object { ConvertTo-WindowsSeparator $_ }) }
+        return $Value
     }
 
     # A dotted path into JSON; a number picks an array's item.
@@ -160,7 +177,8 @@ BeforeAll {
         $stubMode = if ($Case.backup) { $Case.backup } else { 'finishes' }
         $server = Start-Server $where $stubMode -Real:($stubMode -eq 'real') -HelperMode ([string]$Case.helper)
         try {
-            $vars = @{ destination = $where.Out; missing = (Join-Path $where.Dir 'nowhere'); data = $where.Data; backups = $where.Backups; appdata = $where.AppData }
+            $vars = @{ destination = $where.Out; missing = (Join-Path $where.Dir 'nowhere'); data = $where.Data; backups = $where.Backups; appdata = $where.AppData
+                restore = (Join-Path $where.AppData 'Hopover\restore'); userstep = 'app-data'; os = 'windows' }
             $n = 0
             foreach ($raw in @($Case.steps)) {
                 $n++
