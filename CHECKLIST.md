@@ -55,7 +55,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 
 ## On a new Windows PC
 
-With a Backup, Hopover's page does steps 2 to 4 in one go, after step 1: get Hopover (the release zip, or `git clone` it), double-click `Hopover.cmd`, click **Restore**, pick the Backup (or **Choose file…**), type its password, and choose Yes when Windows asks for administrator rights. Its start page then keeps the to-do list for step 5; tick each item as you go. Carry on from step 6, and click **I'm done** once the restore is finished, which deletes the unpacked copy. The steps below are the same by hand.
+With a Backup, Hopover's page does steps 2 to 4 in one go, after step 1: get Hopover (the release zip, or `git clone` it), double-click `Hopover.cmd`, click **Restore**, pick the Backup (or **Choose file…**), type its password, and choose Yes when Windows asks for administrator rights. When a step needs Windows to restart, the page says so, and once you sign in again Hopover opens and carries on by itself. Its start page then keeps the to-do list for step 5; tick each item as you go. Carry on from step 6, and click **I'm done** once the restore is finished, which deletes the unpacked copy. The steps below are the same by hand.
 
 1. Run Windows Update. Plug the migration drive back in.
 2. Get the tool and your data:
@@ -67,8 +67,8 @@ With a Backup, Hopover's page does steps 2 to 4 in one go, after step 1: get Hop
    ```
    Optional: `.\Show-RestorePlan.ps1` to check or change the plan. **Preview restore** shows what will happen.
    With a Backup, give every `.\Restore.ps1` below `-Backup "<path>\<name>.hopover.7z"`: each run asks for its password (if it has one), and they all share one unpacked copy, which you delete once the restore is finished (the run tells you where it is, and **I'm done** on Hopover's page deletes it for you).
-3. **Elevated** PowerShell in the tool folder: `.\Restore.ps1`. This runs drivers, drive letters, machine preferences and Windows features, Chocolatey, machine env vars and hosts. Reboot if it asks.
-4. **Normal** PowerShell: `.\Restore.ps1`. This runs winget apps, preferences, env vars and PATH, git config, cloning repos, dev extras, dev packages, VS Code, Terminal, Claude Code, Codex, app data and Docker volumes.
+3. **Elevated** PowerShell in the tool folder: `.\Restore.ps1`. This runs drivers, drive letters, machine preferences and Windows features, Chocolatey, machine env vars and hosts. When a step needs Windows to restart (a driver, a Windows feature or an installer), the run stops after it and says so: restart, then run it again.
+4. **Normal** PowerShell: `.\Restore.ps1`. This runs winget apps, preferences, env vars and PATH, git config, cloning repos, dev extras, dev packages, VS Code, Terminal, Claude Code, Codex, app data and Docker volumes. An installer that needs a restart stops it the same way.
 5. Work through the "Still to do by hand" list it prints: secrets from your password manager, `npm login`, sign-ins, skills, and the apps winget can't install.
 6. Launch apps whose data needs their folder to exist (Windows Terminal, Stream Deck, SimHub, games, Docker Desktop). On Hopover's page, each one's to-do item then has **I've opened it, finish it**, which runs just that step again. From the command line, run steps 3 and 4 again instead: every step is safe to run again, and what's already there is left alone.
 7. Sign in to your dev services (`az login`, `gh auth login`, cloud CLIs, Claude Code, Codex, Docker Hub).
