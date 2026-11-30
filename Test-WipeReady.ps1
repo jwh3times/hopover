@@ -21,12 +21,19 @@
       - a repo under the dev root has uncommitted changes, unpushed commits, stashes or no remote
     Warns when no installer USB is plugged in, and lists what only you can confirm: a copy in a
     synced folder adds "it finished uploading". Defaults come from the Options.
+
+    Check I'm ready on Hopover's page runs it as a job: -BackupList names the copies, -EventLog
+    takes its progress events (lib\Jobs.ps1), and -ResultFile what it found (lib\Ready.ps1), which
+    the page judges again as you mark drives wiped, without the password.
 #>
 
 [CmdletBinding(PositionalBinding = $false)]
 param(
     # Where the Backup is saved: each copy's .hopover.7z (a split Backup's .001).
     [string[]]$Backup,
+
+    # A file naming the copies, one a line, in place of -Backup: a comma in a name stays in it.
+    [string]$BackupList,
 
     # Data folder (default: $env:HOPOVER_DATA, else .\data); only its config.json is read.
     [string]$DataDir,
@@ -35,17 +42,34 @@ param(
     [int]$MaxAgeHours = 24,
 
     # A cloud backup service always has a little churn on an active drive; this much left is fine (default: the backup.maxRemainingMB Option).
-    [int]$MaxRemainingMB
+    [int]$MaxRemainingMB,
+
+    # Also append progress events to this file, one JSON object per line (lib\Jobs.ps1).
+    [string]$EventLog,
+
+    # Save the probe and the copies tested here as JSON, for the page to judge again.
+    [string]$ResultFile,
+
+    # For tests: read this system probe fixture (JSON, lib\Probe.ps1's shape) instead of this PC.
+    [string]$ProbeFile
 )
 
 $ErrorActionPreference = 'Stop'
 $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 . (Join-Path $scriptDir 'lib\Common.ps1')
 . (Join-Path $scriptDir 'lib\Backup.ps1')
+. (Join-Path $scriptDir 'lib\Jobs.ps1')
 . (Join-Path $scriptDir 'lib\Probe.ps1')
 . (Join-Path $scriptDir 'lib\Ready.ps1')
 
-$Backup = @(Split-List $Backup | ForEach-Object { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($_) })
+function Send-Event { if ($EventLog) { Add-JobEvent -Path $EventLog @args } }
+trap {
+    Send-Event -Type 'job-finished' -Ok $false -Code 'ready-failed' -Details @{ reason = $_.Exception.Message }
+    break
+}
+
+$copies = if ($BackupList) { @([IO.File]::ReadAllLines($BackupList, $Utf8) | ForEach-Object { $_.Trim() } | Where-Object { $_ }) } else { @(Split-List $Backup) }
+$Backup = @($copies | ForEach-Object { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($_) })
 if (-not $Backup.Count) { throw 'Say where the Backup is saved: -Backup <file> (several copies: -Backup <file>,<file>).' }
 $DataDir = Resolve-DataDir $DataDir
 $Options = Get-Options $DataDir
@@ -53,11 +77,29 @@ if ($PSBoundParameters.ContainsKey('MaxRemainingMB')) { $Options['backup']['maxR
 
 $password = Read-BackupPassword "Type the Backup's password again (Enter if it has none)"
 Write-Host 'Checking this PC and testing the Backup; a big Backup takes a while...' -ForegroundColor Cyan
-$probe = Get-SystemProbe $Options
-$check = Test-ReadyCheck -Copies $Backup -Password $password -Options $Options -Probe $probe -MaxAgeHours $MaxAgeHours
+Send-Event -Type 'step-started' -Step 'probe'
+$probe = if ($ProbeFile) { Read-JsonFile $ProbeFile } else { Get-SystemProbe $Options }
+Send-Event -Type 'step-finished' -Step 'probe' -Ok $true
+Send-Event -Type 'percent' -Percent 30
+# For the page every copy is tested, so marking a drive wiped later needs no test.
+$tested = $null
+if ($ResultFile) {
+    Send-Event -Type 'step-started' -Step 'test'
+    $tested = @(Test-ReadyCopies -Copies $Backup -Password $password)
+    Send-Event -Type 'step-finished' -Step 'test' -Ok $true
+    Send-Event -Type 'percent' -Percent 90
+}
+$check = Test-ReadyCheck -Copies $Backup -Password $password -Tested $tested -Options $Options -Probe $probe -MaxAgeHours $MaxAgeHours
 
-# The check's results in words, for the command line. The page will word the same codes in its
-# own table (MSG in ui\index.html) when it shows the Ready check (#23).
+if ($ResultFile) {
+    # Times as UTC text, the same in both PowerShells' JSON.
+    if ($probe.cloudBackup -and $probe.cloudBackup.reportTime -is [datetime]) { $probe.cloudBackup.reportTime = $probe.cloudBackup.reportTime.ToUniversalTime().ToString('o') }
+    $record = [ordered]@{ copies = $Backup; checked = (Get-Date).ToUniversalTime().ToString('o'); maxAgeHours = $MaxAgeHours; probe = $probe; tested = $tested }
+    [IO.File]::WriteAllText($ResultFile, (ConvertTo-Json -InputObject $record -Depth 10), $Utf8)
+}
+
+# The check's results in words, for the command line. The page words the same codes in its own
+# table (MSG in ui\index.html).
 function Get-ServiceName([string]$Service) {
     switch ($Service) { 'onedrive' { 'OneDrive' } 'dropbox' { 'Dropbox' } 'google-drive' { 'Google Drive' } 'backblaze' { 'Backblaze' } default { $Service } }
 }
@@ -121,6 +163,7 @@ Write-Host 'Confirm yourself (no script can check these):' -ForegroundColor Cyan
 foreach ($c in $check.confirm) { Write-Host "  [ ] $(Get-ReadyText $c)" }
 
 Write-Host ''
+Send-Event -Type 'job-finished' -Ok $true -Code 'ready-checked' -Details @{ name = (Get-BackupName $Backup[0]); ready = [bool]$check.ready }
 if (-not $check.ready) {
     Write-Host "NOT READY: $(@($check.results | Where-Object status -eq 'fail').Count) check(s) failed." -ForegroundColor Red
     exit 1

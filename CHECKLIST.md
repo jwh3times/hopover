@@ -6,7 +6,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 
 | Script | Run | What it does |
 | --- | --- | --- |
-| `Hopover.cmd` | both | Double-click it: Hopover's page in your browser. **Back up** there shows the groups it found on this PC to turn off, and **Customize…** every item, then runs `New-Backup.ps1` in the background. **Restore** there restores a Backup it finds on this PC (or one you choose) with `Restore-Backup.ps1`, and keeps the to-do list it leaves; **Check I'm ready** comes later. |
+| `Hopover.cmd` | both | Double-click it: Hopover's page in your browser. **Back up** there shows the groups it found on this PC to turn off, and **Customize…** every item, then runs `New-Backup.ps1` in the background. **Restore** there restores a Backup it finds on this PC (or one you choose) with `Restore-Backup.ps1`, and keeps the to-do list it leaves. **Check I'm ready** there runs `Test-WipeReady.ps1` on the Backup you tick, with a switch for each drive the reinstall wipes and the "confirm yourself" items as tick boxes it remembers. |
 | `New-Backup.ps1` | old PC | Runs the four capture scripts below and packs everything into one encrypted file, `<name>.hopover.7z`, leaving out what the plan turns off. On the new Windows PC, `Restore.ps1 -Backup <file>` restores from it; the steps below still work without one. |
 | `Catalog-InstalledApps.ps1` | old PC | Lists installed, Store and portable apps and runs `winget export`. |
 | `Export-Settings.ps1` | old PC | Writes `settings\`: PATH, env vars (secrets withheld), Windows preferences, drive layout, hardware, dev config and package lists, VS Code, Terminal, Claude Code, Codex, startup apps, and `settings\dev\repos.md` (work not in git). |

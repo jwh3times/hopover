@@ -1,9 +1,10 @@
-# Jobs: a Back up or a Restore (and later a Ready check) runs as a job in a child process, never in
+# Jobs: a Back up, a Restore, a Ready check or a scan runs as a job in a child process, never in
 # the server's request handling. The job appends progress events, one JSON object per line, to its
 # events.jsonl; the server reads that file, so a page opened again reconnects by reading it again.
 #
 #   %LOCALAPPDATA%\Hopover\jobs\<id>\job.json       what was asked: kind, name, started, and a Back
-#                                                   up's destination or a Restore's backup (its path)
+#                                                   up's destination, a Restore's backup (its path)
+#                                                   or a Ready check's copies
 #                                    events.jsonl   the events, in order (an event's index is its line)
 #                                    staging\       the job's working copy, removed when it ends
 #

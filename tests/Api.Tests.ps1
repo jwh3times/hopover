@@ -30,11 +30,12 @@ BeforeAll {
     # The Backup the Restore cases restore: a version-1 Backup packed by hand (password "correct
     # horse battery") holding the exports under data\ and two app-data items of this prompt's pass
     # (GitHub's runners are elevated): app-fixture restores %LOCALAPPDATA%\FixtureApp, and
-    # app-waiting waits for an app that isn't installed, so it goes on the to-do list.
+    # app-waiting waits for an app that isn't installed, so it goes on the to-do list. It was made
+    # just now, so the Ready check's cases find it recent.
     $staging = Join-Path $TestDrive 'fixture-staging'
     New-Item -ItemType Directory -Path (Join-Path $staging 'data\settings\dev'), (Join-Path $staging 'extras'), (Join-Path $TestDrive 'fixture-app\FixtureApp') | Out-Null
     Set-Content -LiteralPath (Join-Path $staging 'hopover.json') -Encoding ASCII -Value (
-        '{ "formatVersion": 1, "hopoverVersion": "v0.9.0", "created": "2026-11-27T09:00:00.0000000Z", "sourceOs": "windows", ' +
+        '{ "formatVersion": 1, "hopoverVersion": "v0.9.0", "created": "' + (Get-Date).ToUniversalTime().ToString('o') + '", "sourceOs": "windows", ' +
         '"computerName": "FIXTURE-PC", "encrypted": true, "includesPasswordsAndKeys": false, "captured": ["settings", "extras"], ' +
         '"groups": ["settings"], "apps": [] }')
     Set-Content -LiteralPath (Join-Path $staging 'data\settings\dev\gitconfig') -Value "[user]`n`tname = Fixture User" -Encoding ASCII
@@ -76,12 +77,14 @@ BeforeAll {
     }
 
     # Hopover.ps1 for that user, with the stand-in Back up unless $Real, and always the stand-in
-    # elevated helper. Returns once it is serving.
-    function Start-Server($Where, [string]$Mode = 'finishes', [switch]$Real, [string]$HelperMode) {
+    # elevated helper; with $ProbeFile, the Ready check reads that probe fixture. Returns once it is
+    # serving.
+    function Start-Server($Where, [string]$Mode = 'finishes', [switch]$Real, [string]$HelperMode, [string]$ProbeFile) {
         $port = Get-Random -Minimum 20000 -Maximum 45000
         $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', """$Hopover""", '-NoBrowser', '-Port', $port, '-AdminHelper', """$StubHelper""", '-ScanScript', """$StubScan""",
             '-SearchFolder', """$($Where.Backups)""")
         if (-not $Real) { $arguments += @('-BackupScript', """$Stub""") }
+        if ($ProbeFile) { $arguments += @('-ProbeFile', """$ProbeFile""") }
         $p = Invoke-AsUser $Where { Start-Process -FilePath $Shell -ArgumentList $arguments -WindowStyle Hidden -PassThru } $Mode $HelperMode
         $file = Join-Path $Where.AppData 'Hopover\server.json'
         $deadline = (Get-Date).AddSeconds(60)
@@ -174,17 +177,27 @@ BeforeAll {
         if ($Case.options) {
             [IO.File]::WriteAllText((Join-Path $where.AppData 'Hopover\options.json'), (ConvertTo-Json -InputObject $Case.options -Depth 10), $Utf8)
         }
+        # The drive this user's folders are on, and two letters that aren't it.
+        $here = $where.Dir.Substring(0, 1).ToUpper()
+        $vars = @{ destination = $where.Out; missing = (Join-Path $where.Dir 'nowhere'); data = $where.Data; backups = $where.Backups; appdata = $where.AppData
+            restore = (Join-Path $where.AppData 'Hopover\restore'); userstep = 'app-data'; os = 'windows'
+            here = $here; windows = @('W', 'V' | Where-Object { $_ -ne $here })[0]; usb = @('U', 'T' | Where-Object { $_ -ne $here })[0] }
+        $probeFile = $null
+        if ($Case.probe) {
+            $probeFile = Join-Path $where.Dir 'probe.json'
+            $text = ConvertTo-Json -InputObject $Case.probe -Depth 10
+            foreach ($k in $vars.Keys) { $text = $text.Replace("{$k}", (ConvertTo-Json -InputObject ([string]$vars[$k]) -Compress).Trim('"')) }
+            [IO.File]::WriteAllText($probeFile, $text, $Utf8)
+        }
         $stubMode = if ($Case.backup) { $Case.backup } else { 'finishes' }
-        $server = Start-Server $where $stubMode -Real:($stubMode -eq 'real') -HelperMode ([string]$Case.helper)
+        $server = Start-Server $where $stubMode -Real:($stubMode -eq 'real') -HelperMode ([string]$Case.helper) -ProbeFile $probeFile
         try {
-            $vars = @{ destination = $where.Out; missing = (Join-Path $where.Dir 'nowhere'); data = $where.Data; backups = $where.Backups; appdata = $where.AppData
-                restore = (Join-Path $where.AppData 'Hopover\restore'); userstep = 'app-data'; os = 'windows' }
             $n = 0
             foreach ($raw in @($Case.steps)) {
                 $n++
                 if ($raw.restart) {
                     Stop-Server $server
-                    $server = Start-Server $where $stubMode -Real:($stubMode -eq 'real') -HelperMode ([string]$Case.helper)
+                    $server = Start-Server $where $stubMode -Real:($stubMode -eq 'real') -HelperMode ([string]$Case.helper) -ProbeFile $probeFile
                     continue
                 }
                 $step = Expand-Step $raw $vars
@@ -252,7 +265,7 @@ Describe 'The page API (api-cases.json)' {
 Describe 'The page''s string table' {
     It 'words every message code the scripts and the server send' {
         $page = Get-Content -LiteralPath (Join-Path $root 'ui\index.html') -Raw
-        $codes = foreach ($f in 'Hopover.ps1', 'New-Backup.ps1', 'Measure-Backup.ps1', 'Restore-Backup.ps1', 'Restore.ps1', 'Invoke-AdminSteps.ps1', 'lib\Jobs.ps1', 'lib\Server.ps1', 'lib\Plan.ps1', 'lib\Todo.ps1') {
+        $codes = foreach ($f in 'Hopover.ps1', 'New-Backup.ps1', 'Measure-Backup.ps1', 'Restore-Backup.ps1', 'Restore.ps1', 'Invoke-AdminSteps.ps1', 'Test-WipeReady.ps1', 'lib\Jobs.ps1', 'lib\Server.ps1', 'lib\Plan.ps1', 'lib\Todo.ps1') {
             $text = Get-Content -LiteralPath (Join-Path $root $f) -Raw
             [regex]::Matches($text, "-Code '([a-z-]+)'|Send-Error \`$\w+ \d+ '([a-z-]+)'|Close-EndedJob \`$\w+ '([a-z-]+)'|Add-Todo '([a-z-]+)'|code = '([a-z-]+)'") |
                 ForEach-Object { @($_.Groups[1].Value, $_.Groups[2].Value, $_.Groups[3].Value, $_.Groups[4].Value, $_.Groups[5].Value) | Where-Object { $_ } }
@@ -260,6 +273,20 @@ Describe 'The page''s string table' {
         $codes = @($codes | Sort-Object -Unique)
         $codes.Count | Should -BeGreaterThan 15
         foreach ($c in $codes) { $page | Should -Match "'$([regex]::Escape($c))':" -Because "the code $c" }
+    }
+
+    It 'words every result of the Ready check, each rule''s name and every item to confirm' {
+        $page = Get-Content -LiteralPath (Join-Path $root 'ui\index.html') -Raw
+        $ready = Get-Content -LiteralPath (Join-Path $root 'lib\Ready.ps1') -Raw
+        $made = [regex]::Matches($ready, "New-ReadyResult '[a-z]+' '([a-z-]+)' '([a-z-]+)'")
+        $made.Count | Should -BeGreaterThan 20
+        $rules = @($made | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $codes = @($made | ForEach-Object { $_.Groups[2].Value }) + @([regex]::Matches($ready, "'(confirm-[a-z-]+)'") | ForEach-Object { $_.Groups[1].Value } | Where-Object { $rules -notcontains $_ })
+        # A copy that doesn't open is copy- and Test-Backup's result.
+        $codes += 'wrong-password', 'password-needed', 'missing', 'damaged' | ForEach-Object { "copy-$_" }
+        foreach ($c in @($codes | Sort-Object -Unique)) { $page | Should -Match "'$([regex]::Escape($c))':" -Because "the code $c" }
+        foreach ($rule in $rules) { $page | Should -Match "'rule-$([regex]::Escape($rule))':" -Because "the rule $rule" }
+        foreach ($step in 'probe', 'test') { $page | Should -Match "'step-ready-${step}':" -Because "Test-WipeReady.ps1's step $step" }
     }
 
     It 'words every way a Backup can fail to open, which a Restore reports as backup- and the result' {
@@ -305,6 +332,39 @@ Describe 'Customize, from the latest scan that finished' {
             $id = (Invoke-Api $server 'POST' '/api/scan' $null).Json.job.id
             Wait-HopoverJob $server $id { param($r) $r.job.status -ne 'running' } | Out-Null
             Get-Apps $server | Should -Be @('Mozilla.Firefox')
+        } finally { Stop-Server $server }
+    }
+}
+
+Describe 'Check I''m ready, from the latest check that finished' {
+    BeforeAll {
+        # A Ready check this user ran before the server started, which saved what it found (all
+        # copies missing, on a PC with one drive): $Finished says whether it said it finished.
+        function New-ReadyJob($Where, [string]$Id, [string]$Copy, [switch]$Finished) {
+            $dir = Join-Path $Where.AppData "Hopover\jobs\$Id"
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            [IO.File]::WriteAllText((Join-Path $dir 'job.json'), (ConvertTo-Json -InputObject ([ordered]@{ id = $Id; kind = 'ready'; started = '2026-01-01T00:00:00Z'; name = 'Old PC'; copies = @($Copy) })), $Utf8)
+            $record = [ordered]@{ copies = @($Copy); checked = '2026-01-01T00:00:00Z'; maxAgeHours = 24
+                probe = [ordered]@{ drives = @([ordered]@{ letter = 'Q'; label = 'Windows'; system = $true; removable = $false }); syncedFolders = @(); cloudBackup = $null; repos = @(); installerMedia = @() }
+                tested = @([ordered]@{ path = $Copy; result = 'missing'; message = ''; created = $null; groups = @(); identity = $null }) }
+            [IO.File]::WriteAllText((Join-Path $dir 'ready.json'), (ConvertTo-Json -InputObject $record -Depth 8), $Utf8)
+            $events = Join-Path $dir 'events.jsonl'
+            Add-JobEvent -Path $events -Type 'job-started' -Code 'ready-started'
+            if ($Finished) { Add-JobEvent -Path $events -Type 'job-finished' -Ok $true -Code 'ready-checked' -Details @{ ready = $false } }
+        }
+    }
+
+    It 'shows the check before a newer one that didn''t finish, and names that one' {
+        $where = New-Profile
+        New-ReadyJob $where '20260101-000000-aaaaaa' 'Q:\Older.hopover.7z' -Finished
+        New-ReadyJob $where '20260101-000001-bbbbbb' 'Q:\Newer.hopover.7z'
+        $server = Start-Server $where
+        try {
+            $view = (Invoke-Api $server 'GET' '/api/ready').Json
+            $view.check.job | Should -Be '20260101-000000-aaaaaa'
+            @($view.check.copies) | Should -Be @('Q:\Older.hopover.7z')
+            $view.latest.id | Should -Be '20260101-000001-bbbbbb'
+            $view.latest.status | Should -Be 'failed' -Because 'it ended with the server that ran it'
         } finally { Stop-Server $server }
     }
 }

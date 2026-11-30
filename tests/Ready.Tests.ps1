@@ -190,6 +190,59 @@ Describe 'The Ready check: the Backup opens with the password typed again' {
     }
 }
 
+Describe 'The Ready check: judged again from what a check saved' {
+    BeforeAll {
+        $DataDriveProbe = New-Probe @{ drives = Get-DrivesWithDataDrive }
+        # What a check saved and the page's server reads back: through JSON, as on disk.
+        function Save-Copies($Copies, [securestring]$With = $Password) {
+            $tested = Test-ReadyCopies -Copies $Copies -Password $With -SevenZip $SevenZip
+            return @((ConvertTo-Json -InputObject @($tested) -Depth 6) | ConvertFrom-Json | ForEach-Object { $_ })
+        }
+        # Judged with no password and a 7-Zip that isn't there: nothing is tested again.
+        function Invoke-Again($Copies, $Tested, $Probe = $DataDriveProbe, [hashtable]$Options = @{}) {
+            $opt = Get-ConfigDefaults
+            foreach ($k in $Options.Keys) { $opt[$k] = $Options[$k] }
+            return Test-ReadyCheck -Copies $Copies -Tested $Tested -Options $opt -Probe $Probe -Now $Now -SevenZip (Join-Path $TestDrive 'no-7zip.exe')
+        }
+    }
+
+    It 'judges a copy that opened, and how old it is, without the password' {
+        $file = New-FixtureBackup
+        $check = Invoke-Again $file (Save-Copies $file)
+        $check.ready | Should -BeTrue
+        (Get-Rule $check 'opens').code | Should -Be 'copy-opens'
+        $r = Get-Rule $check 'recent'
+        $r.code | Should -Be 'backup-recent'
+        $r.details.hours | Should -Be 2
+    }
+
+    It 'fails straight away once the drive holding the only copy is marked wiped' {
+        $file = New-FixtureBackup
+        $tested = Save-Copies $file
+        $check = Invoke-Again $file $tested -Options @{ wipedDrives = @($Here) }
+        $check.ready | Should -BeFalse
+        (Get-Rule $check 'survives-wipe').code | Should -Be 'all-copies-wiped'
+        (Get-Rule $check 'opens').code | Should -Be 'copy-opens' -Because 'the copy was tested when the check ran'
+    }
+
+    It 'needs no 7-Zip to find that no copy is where the user said' {
+        Mock Get-SevenZip { throw 'Fetched 7-Zip with no file to test.' }
+        $tested = @(Test-ReadyCopies -Copies (Join-Path $TestDrive 'nowhere\Fixture PC.hopover.7z') -Password $Password)
+        $tested.Count | Should -Be 1
+        $tested[0].result | Should -Be 'missing'
+        Should -Invoke Get-SevenZip -Times 0 -Exactly
+    }
+
+    It 'reports a copy that didn''t open as it was when the check ran' {
+        $file = New-FixtureBackup
+        $check = Invoke-Again $file (Save-Copies $file (New-Object System.Net.NetworkCredential('', 'not the password')).SecurePassword)
+        $r = Get-Rule $check 'opens'
+        $r.code | Should -Be 'copy-wrong-password'
+        $r.details.path | Should -Be $file
+        (Get-Rule $check 'recent').code | Should -Be 'backup-age-unknown'
+    }
+}
+
 Describe 'The Ready check: the Backup is recent' {
     BeforeAll { $DataDriveProbe = New-Probe @{ drives = Get-DrivesWithDataDrive } }
 
