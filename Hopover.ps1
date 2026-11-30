@@ -15,6 +15,11 @@
     Customize lists every item; what you turn off goes in the plan (restore-plan.json in the data
     folder), which the Back up honours and carries for the restore (lib\Plan.ps1).
 
+    Check I'm ready runs the Ready check on the Backup you pick, with its password typed again,
+    as a job of its own (Test-WipeReady.ps1). The page shows each rule's result, the drives the
+    reinstall will wipe (marking one saves it to the Options and judges the check again at once),
+    and the "confirm yourself" items as tick boxes it remembers (lib\Ready.ps1).
+
     Restore lists the Backups it finds on this PC's drives and in your folders (or one you choose
     with Choose file...), and restores the one you pick with its password, as a job of its own
     (Restore-Backup.ps1): one administrator prompt, the administrator steps, your steps, then the
@@ -36,6 +41,8 @@
                          (same parameters)
         -SearchFolder    for tests: look for Backups in this folder (two folders deep) instead
                          of this PC's drives and your folders
+        -ProbeFile       for tests: the Ready check reads this system probe fixture (JSON, the
+                         shape lib\Probe.ps1 documents) instead of this PC
 
     The page and a job run as you, so what they write belongs to you. A job's steps that need
     administrator rights run in one helper, and Windows asks for the rights once, as the job starts.
@@ -50,7 +57,8 @@ param(
     [string]$BackupScript,
     [string]$AdminHelper,
     [string]$ScanScript,
-    [string]$SearchFolder
+    [string]$SearchFolder,
+    [string]$ProbeFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -62,8 +70,10 @@ $scriptDir = $scriptDir.TrimEnd('\')
 . (Join-Path $scriptDir 'lib\Jobs.ps1')
 . (Join-Path $scriptDir 'lib\Plan.ps1')
 . (Join-Path $scriptDir 'lib\Todo.ps1')
+. (Join-Path $scriptDir 'lib\Ready.ps1')
 if (-not $BackupScript) { $BackupScript = Join-Path $scriptDir 'New-Backup.ps1' }
 $RestoreScript = Join-Path $scriptDir 'Restore-Backup.ps1'
+$ReadyScript = Join-Path $scriptDir 'Test-WipeReady.ps1'
 if (-not $ScanScript) { $ScanScript = Join-Path $scriptDir 'Measure-Backup.ps1' }
 $PagePath   = Join-Path $scriptDir 'ui\index.html'
 $HopoverDir = Get-HopoverHome
@@ -130,9 +140,10 @@ function Get-ActiveJob {
     return $null
 }
 
-# The last Back up (or other job the home page reports on); a scan is only a step towards one.
+# The last Back up or Restore, which the home page reports on: a scan is only a step towards a Back
+# up, and a Ready check shows its result on its own view.
 function Get-LastJob {
-    $dir = @(Get-JobDirs | Where-Object { (Read-Job $_).kind -ne 'scan' }) | Select-Object -First 1
+    $dir = @(Get-JobDirs | Where-Object { (Read-Job $_).kind -notin 'scan', 'ready' }) | Select-Object -First 1
     if ($dir) { return Sync-Job $dir }
     return $null
 }
@@ -273,6 +284,107 @@ function Start-RestoreJob($Ctx, $Body) {
     }
     Write-Host "Restore started: $path" -ForegroundColor Cyan
     Send-Json $Ctx @{ job = (Sync-Job $dir) }
+}
+
+# A Ready check from the page: Test-WipeReady.ps1, which tests the copies where they are saved with
+# the password on its standard input, and saves what it found for the page to judge again.
+function Start-ReadyJob($Ctx, $Body) {
+    if (Get-ActiveJob) { Send-Error $Ctx 409 'job-running'; return }
+    $copies = @(@($Body.paths) | ForEach-Object { [Environment]::ExpandEnvironmentVariables(([string]$_).Trim().Trim('"')) } | Where-Object { $_ })
+    if (-not $copies.Count) { Send-Error $Ctx 400 'backup-path-missing'; return }
+    $full = @()
+    foreach ($c in $copies) {
+        if ($c -notmatch '^([A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)') { Send-Error $Ctx 400 'backup-path-not-whole' @{ path = $c }; return }
+        try { $full += [IO.Path]::GetFullPath($c) } catch { Send-Error $Ctx 400 'backup-missing' @{ path = $c }; return }
+    }
+    $copies = @($full | Select-Object -Unique)
+    $name = Get-BackupName $copies[0]
+
+    $id = New-JobId
+    $dir = Join-Path (Get-JobsRoot) $id
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $job = [ordered]@{ id = $id; kind = 'ready'; started = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); name = $name; copies = $copies }
+    [IO.File]::WriteAllText((Join-Path $dir 'job.json'), (ConvertTo-Json -InputObject $job), $Utf8)
+    # One copy a line: a comma in a Backup's name would split -Backup's list.
+    $list = Join-Path $dir 'copies.txt'
+    [IO.File]::WriteAllText($list, ($copies -join "`n"), $Utf8)
+    $events = Get-JobEventsPath $dir
+    Add-JobEvent -Path $events -Type 'job-started' -Code 'ready-started' -Details @{ name = $name; copies = $copies }
+
+    $arguments = @('-BackupList', $list, '-EventLog', $events, '-ResultFile', (Join-Path $dir 'ready.json'))
+    if ($ProbeFile) { $arguments += @('-ProbeFile', $ProbeFile) }
+    $secure = (New-Object System.Net.NetworkCredential('', [string]$Body.password)).SecurePassword
+    try {
+        $script:Running[$id] = Start-JobProcess $ReadyScript $arguments $secure
+    } catch {
+        [void](Close-EndedJob $dir 'ready-failed' @{ reason = $_.Exception.Message })
+        throw
+    }
+    Write-Host "Checking you're ready: $($copies -join ', ')" -ForegroundColor Cyan
+    Send-Json $Ctx @{ job = (Sync-Job $dir) }
+}
+
+# The latest Ready check that finished, as the job saved it (ready.json), with its job's id and
+# name; $null before one has.
+function Get-ReadyRecord {
+    foreach ($dir in Get-JobDirs) {
+        $job = Read-Job $dir
+        if ($job.kind -ne 'ready' -or (Sync-Job $dir).status -ne 'finished') { continue }
+        $record = $null
+        try { $record = Read-JsonFile (Join-Path $dir 'ready.json') } catch { }
+        if (-not $record) { continue }
+        $record | Add-Member -NotePropertyName job -NotePropertyValue $job.id -Force
+        $record | Add-Member -NotePropertyName name -NotePropertyValue $job.name -Force
+        return $record
+    }
+    return $null
+}
+
+# The Backup the last Back up made, which Check I'm ready offers first: { name, path }, or $null.
+function Get-LastBackupMade {
+    foreach ($dir in Get-JobDirs) {
+        $job = Read-Job $dir
+        if ($job.kind -ne 'backup') { continue }
+        $end = @((Read-JobEvents (Get-JobEventsPath $dir)).Events | Where-Object { $_.type -eq 'job-finished' -and $_.ok -and $_.details.path }) | Select-Object -Last 1
+        if ($end) { return [ordered]@{ name = (Get-BackupName ([string]$end.details.path)); path = [string]$end.details.path } }
+    }
+    return $null
+}
+
+# Check I'm ready's view: the latest check that finished, judged with the Options as they are now,
+# and the newest check whatever its state, so the page can say when that one didn't finish.
+function Send-ReadyView($Ctx, $Record) {
+    $view = Get-ReadyView $Record (Get-Options (Resolve-DataDir $null))
+    $newest = @(Get-JobDirs | Where-Object { (Read-Job $_).kind -eq 'ready' }) | Select-Object -First 1
+    $view.latest = $(if ($newest) { Sync-Job $newest } else { $null })
+    $view.lastBackup = Get-LastBackupMade
+    Send-Json $Ctx $view
+}
+
+# Marks a drive the check's probe found as wiped or not, in the Options.
+function Set-HopoverWipedDrive($Ctx, $Body) {
+    $record = Get-ReadyRecord
+    if (-not $record) { Send-Error $Ctx 404 'ready-check-needed'; return }
+    $letter = ([string]$Body.letter).Trim().TrimEnd('\', '/', ':').ToUpper()
+    $drive = @($record.probe.drives | Where-Object { $_ -and ([string]$_.letter).ToUpper() -eq $letter }) | Select-Object -First 1
+    if (-not $drive) { Send-Error $Ctx 400 'drive-unknown' @{ drive = $letter }; return }
+    if ($drive.system) {
+        if ($Body.wiped -ne $true) { Send-Error $Ctx 400 'drive-windows' @{ drive = $letter }; return }
+    } else {
+        Set-WipedDrive (Get-Options (Resolve-DataDir $null)) $letter ($Body.wiped -eq $true)
+    }
+    Send-ReadyView $Ctx $record
+}
+
+# Ticks or unticks one of the latest check's "confirm yourself" items.
+function Set-HopoverConfirmed($Ctx, $Body) {
+    $record = Get-ReadyRecord
+    if (-not $record) { Send-Error $Ctx 404 'ready-check-needed'; return }
+    $id = [string]$Body.id
+    $view = Get-ReadyView $record (Get-Options (Resolve-DataDir $null))
+    if (-not @($view.check.confirm | Where-Object { $_.id -eq $id }).Count) { Send-Error $Ctx 404 'confirm-not-found'; return }
+    Set-ReadyConfirmed $id ($Body.done -eq $true)
+    Send-ReadyView $Ctx $record
 }
 
 # Ticks or unticks a to-do item; ticking the last deletes the unpacked copy, unless a Restore is
@@ -424,6 +536,10 @@ function Invoke-Request($Ctx) {
         'POST /api/restore' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-RestoreJob $Ctx $body } }
         'POST /api/restore/finish' { Complete-HopoverRestore $Ctx }
         'POST /api/todo' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Set-HopoverTodo $Ctx $body } }
+        'GET /api/ready' { Send-ReadyView $Ctx (Get-ReadyRecord) }
+        'POST /api/ready' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-ReadyJob $Ctx $body } }
+        'POST /api/ready/drive' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Set-HopoverWipedDrive $Ctx $body } }
+        'POST /api/ready/confirm' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Set-HopoverConfirmed $Ctx $body } }
         default { Send-Error $Ctx 404 'not-found' }
     }
 }

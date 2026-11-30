@@ -7,6 +7,7 @@
     "Restore looks for Backups in one folder, '{backups}', instead of the PC's drives and the user's folders. It holds a fixture Backup (password 'correct horse battery') as 'Fixture PC.hopover.7z' and, renamed, as 'old/renamed.7z': its exports, and two app-data items of the pass the test runs in, app-fixture, which restores <LOCALAPPDATA>\\FixtureApp\\settings.txt on Windows, and app-waiting, whose app isn't installed. A Restore's 'steps' are the steps its pass as the user runs (the helper's two passes run none of Restore.ps1). '{userstep}' is the one that puts exactly one item on the to-do list from the fixture: app-data on Windows (app-waiting waits for its app), dev-extras on Linux (the two items are Windows app data, to copy by hand).",
     "A step sends 'request' (token: false leaves out this run's token), repeats it while 'until' doesn't match (for up to 30 seconds), then checks 'expect' (its status, its headers, 'json', and 'text', the body as a string that may hold * wildcards), and stores values from the response in 'save' (a dotted path into its JSON, where a number picks an array's item). 'files' names paths that must exist ('present') or not ('absent') after the step. A step that is { 'restart': true } stops the server, as closing its window does, and starts it again for the same user.",
     "Matching: an object matches when each of its keys does; an array matches when its items match items of the response's array in the same order, others allowed between them, and [] matches only an empty array; a string may hold * wildcards; null matches null or a missing key. '{name}' is replaced by a saved value, or by 'destination' (an empty folder), 'missing' (a folder that isn't there), 'data' (the user's data folder, where the plan is written), 'backups' (the folder Restore looks in), 'restore' (the folder Backups are unpacked in: <LOCALAPPDATA>\\Hopover\\restore, or ~/.local/share/hopover/restore), 'appdata' (the user's LOCALAPPDATA, on Windows), 'userstep' (above) or 'os' (windows or linux).",
+    "The Ready check (Check I'm ready) is Windows-only until the Linux server has it. A case's 'probe' is the system probe fixture it reads instead of the PC (the shape lib/Probe.ps1 documents), with its '{name}'s replaced as a step's are; '{here}' is the drive letter of the user's folders, the fixture Backup's among them, and '{windows}' and '{usb}' are two letters that aren't it. The fixture Backup was made as the tests started, so the check finds it recent, and holds the settings group only, not Your files.",
     "Paths: a '/' in a request's body, an expected JSON value or a file a case for every server names stands for the OS's own separator, so the Windows runner turns each into '\\'. A Windows-only case may write '\\' itself."
   ],
   "cases": [
@@ -502,6 +503,151 @@
         { "request": { "method": "GET", "path": "/api/browse?path={backups}/old" }, "expect": { "status": 200, "json": { "parent": "{backups}", "folders": [], "backups": [ { "name": "renamed", "path": "{backups}/old/renamed.7z" } ] } } },
         { "request": { "method": "GET", "path": "/api/browse?path=old" }, "expect": { "status": 400, "json": { "error": "folder-not-whole" } } },
         { "request": { "method": "GET", "path": "/api/browse?path={missing}" }, "expect": { "status": 400, "json": { "error": "folder-not-found" } } }
+      ]
+    },
+    {
+      "name": "has no Ready check to show, or a drive to mark, before one has run",
+      "os": [ "windows" ],
+      "steps": [
+        { "request": { "method": "GET", "path": "/api/ready" }, "expect": { "status": 200, "json": { "check": null, "latest": null, "drives": [] } } },
+        { "request": { "method": "POST", "path": "/api/ready/drive", "body": { "letter": "D", "wiped": true } }, "expect": { "status": 404, "json": { "error": "ready-check-needed" } } },
+        { "request": { "method": "POST", "path": "/api/ready/confirm", "body": { "id": "nothing-like-it", "done": true } }, "expect": { "status": 404, "json": { "error": "ready-check-needed" } } }
+      ]
+    },
+    {
+      "name": "checks a Backup where it is saved, with its password typed again, and judges it with the system probe",
+      "os": [ "windows" ],
+      "probe": {
+        "drives": [
+          { "letter": "{windows}", "label": "Windows", "sizeBytes": 500000000000, "freeBytes": 100000000000, "fileSystem": "NTFS", "system": true, "removable": false, "dynamicDisks": [] },
+          { "letter": "{here}", "label": "Data", "sizeBytes": 2000000000000, "freeBytes": 1000000000000, "fileSystem": "NTFS", "system": false, "removable": false, "dynamicDisks": [] },
+          { "letter": "{usb}", "label": "WINSETUP", "sizeBytes": 32000000000, "freeBytes": 25000000000, "fileSystem": "FAT32", "system": false, "removable": true, "dynamicDisks": [] }
+        ],
+        "syncedFolders": [],
+        "cloudBackup": { "service": "crashplan", "supported": false },
+        "repos": [],
+        "installerMedia": [ { "letter": "{usb}", "kind": "windows" } ]
+      },
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/ready", "body": { "paths": [ "{backups}\\Fixture PC.hopover.7z" ], "password": "correct horse battery" } }, "expect": { "status": 200, "json": { "job": { "kind": "ready", "status": "running", "name": "Fixture PC" } } }, "save": { "job": "job.id" } },
+        {
+          "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" },
+          "until": { "job": { "status": "finished" } },
+          "expect": { "status": 200, "json": { "job": { "status": "finished" }, "events": [ { "type": "job-started", "code": "ready-started" }, { "type": "step-finished", "step": "probe", "ok": true }, { "type": "step-finished", "step": "test", "ok": true }, { "type": "job-finished", "ok": true, "code": "ready-checked", "details": { "ready": true } } ] } }
+        },
+        {
+          "request": { "method": "GET", "path": "/api/ready" },
+          "expect": {
+            "status": 200,
+            "json": {
+              "latest": { "id": "{job}", "kind": "ready", "status": "finished" },
+              "check": {
+                "job": "{job}", "name": "Fixture PC", "ready": true, "wiped": [ "{windows}" ], "copies": [ "{backups}\\Fixture PC.hopover.7z" ],
+                "results": [
+                  { "rule": "survives-wipe", "status": "pass", "code": "backup-survives" },
+                  { "rule": "opens", "status": "pass", "code": "copy-opens", "details": { "path": "{backups}\\Fixture PC.hopover.7z" } },
+                  { "rule": "recent", "status": "pass", "code": "backup-recent" },
+                  { "rule": "your-files", "status": "warn", "code": "cloud-backup-unsupported", "details": { "service": "crashplan" } },
+                  { "rule": "installer-media", "status": "pass", "code": "installer-found" }
+                ],
+                "confirm": [ { "code": "confirm-password-manager", "done": false }, { "code": "confirm-recovery-codes", "done": false }, { "code": "confirm-licences", "done": false } ]
+              },
+              "drives": [ { "letter": "{windows}", "system": true, "wiped": true }, { "letter": "{here}", "system": false, "wiped": false }, { "letter": "{usb}", "removable": true, "wiped": false } ]
+            }
+          }
+        },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "activeJob": null, "lastJob": null } } }
+      ]
+    },
+    {
+      "name": "judges the check again straight away when a drive is marked wiped, and keeps the mark in the Options",
+      "os": [ "windows" ],
+      "probe": {
+        "drives": [
+          { "letter": "{windows}", "label": "Windows", "sizeBytes": 500000000000, "freeBytes": 100000000000, "fileSystem": "NTFS", "system": true, "removable": false, "dynamicDisks": [] },
+          { "letter": "{here}", "label": "Data", "sizeBytes": 2000000000000, "freeBytes": 1000000000000, "fileSystem": "NTFS", "system": false, "removable": false, "dynamicDisks": [] }
+        ],
+        "syncedFolders": [],
+        "cloudBackup": { "service": "crashplan", "supported": false },
+        "repos": [],
+        "installerMedia": []
+      },
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/ready", "body": { "paths": [ "{backups}\\Fixture PC.hopover.7z" ], "password": "correct horse battery" } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" } } } },
+        { "request": { "method": "GET", "path": "/api/ready" }, "expect": { "status": 200, "json": { "check": { "ready": true }, "drives": [ { "letter": "{here}", "wiped": false } ] } } },
+        {
+          "request": { "method": "POST", "path": "/api/ready/drive", "body": { "letter": "{here}", "wiped": true } },
+          "expect": { "status": 200, "json": { "check": { "ready": false, "results": [ { "rule": "survives-wipe", "status": "fail", "code": "all-copies-wiped" }, { "rule": "opens", "status": "pass", "code": "copy-opens" } ] }, "drives": [ { "letter": "{windows}", "wiped": true }, { "letter": "{here}", "wiped": true } ] } },
+          "files": { "present": [ "{appdata}\\Hopover\\options.json" ] }
+        },
+        { "restart": true },
+        { "request": { "method": "GET", "path": "/api/ready" }, "expect": { "status": 200, "json": { "check": { "ready": false, "wiped": [ "{windows}", "{here}" ] }, "drives": [ { "letter": "{here}", "wiped": true } ] } } },
+        { "request": { "method": "POST", "path": "/api/ready/drive", "body": { "letter": "{here}:", "wiped": false } }, "expect": { "status": 200, "json": { "check": { "ready": true, "results": [ { "rule": "survives-wipe", "status": "pass" } ] }, "drives": [ { "letter": "{here}", "wiped": false } ] } } },
+        { "request": { "method": "POST", "path": "/api/ready/drive", "body": { "letter": "{windows}", "wiped": false } }, "expect": { "status": 400, "json": { "error": "drive-windows" } } },
+        { "request": { "method": "POST", "path": "/api/ready/drive", "body": { "letter": "nothing-like-it", "wiped": true } }, "expect": { "status": 400, "json": { "error": "drive-unknown" } } }
+      ]
+    },
+    {
+      "name": "counts a copy in a synced folder as surviving, and remembers the tick boxes, its upload's among them",
+      "os": [ "windows" ],
+      "probe": {
+        "drives": [ { "letter": "{here}", "label": "Windows", "sizeBytes": 500000000000, "freeBytes": 100000000000, "fileSystem": "NTFS", "system": true, "removable": false, "dynamicDisks": [] } ],
+        "syncedFolders": [ { "service": "onedrive", "path": "{backups}" } ],
+        "cloudBackup": { "service": "crashplan", "supported": false },
+        "repos": [],
+        "installerMedia": []
+      },
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/ready", "body": { "paths": [ "{backups}\\Fixture PC.hopover.7z" ], "password": "correct horse battery" } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" } } } },
+        {
+          "request": { "method": "GET", "path": "/api/ready" },
+          "expect": { "status": 200, "json": { "check": { "ready": true, "results": [ { "rule": "survives-wipe", "status": "pass", "code": "backup-survives" } ], "confirm": [ { "code": "confirm-upload", "details": { "path": "{backups}\\Fixture PC.hopover.7z", "service": "onedrive" }, "done": false }, { "code": "confirm-password-manager", "done": false } ] } } },
+          "save": { "upload": "check.confirm.0.id", "manager": "check.confirm.1.id" }
+        },
+        { "request": { "method": "POST", "path": "/api/ready/confirm", "body": { "id": "{upload}", "done": true } }, "expect": { "status": 200, "json": { "check": { "confirm": [ { "id": "{upload}", "done": true }, { "id": "{manager}", "done": false } ] } } } },
+        { "request": { "method": "POST", "path": "/api/ready/confirm", "body": { "id": "{manager}", "done": true } }, "expect": { "status": 200, "json": { "check": { "confirm": [ { "id": "{upload}", "done": true }, { "id": "{manager}", "done": true } ] } } } },
+        { "restart": true },
+        { "request": { "method": "GET", "path": "/api/ready" }, "expect": { "status": 200, "json": { "check": { "confirm": [ { "id": "{upload}", "done": true }, { "id": "{manager}", "done": true }, { "code": "confirm-recovery-codes", "done": false } ] } } } },
+        { "request": { "method": "POST", "path": "/api/ready/confirm", "body": { "id": "{upload}", "done": false } }, "expect": { "status": 200, "json": { "check": { "confirm": [ { "id": "{upload}", "done": false }, { "id": "{manager}", "done": true } ] } } } },
+        { "request": { "method": "POST", "path": "/api/ready/confirm", "body": { "id": "nothing-like-it", "done": true } }, "expect": { "status": 404, "json": { "error": "confirm-not-found" } } }
+      ]
+    },
+    {
+      "name": "says no-go for each rule that fails: a wiped drive, the wrong password, Your files kept nowhere, unsaved work in a repo",
+      "os": [ "windows" ],
+      "probe": {
+        "drives": [ { "letter": "{here}", "label": "Windows", "sizeBytes": 500000000000, "freeBytes": 100000000000, "fileSystem": "NTFS", "system": true, "removable": false, "dynamicDisks": [] } ],
+        "syncedFolders": [],
+        "cloudBackup": null,
+        "repos": [ { "path": "{here}:\\dev\\app", "name": "app", "readable": true, "remotes": 1, "uncommitted": 2, "unpushed": 1, "stashes": 0 } ],
+        "installerMedia": []
+      },
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/ready", "body": { "paths": [], "password": "correct horse battery" } }, "expect": { "status": 400, "json": { "error": "backup-path-missing" } } },
+        { "request": { "method": "POST", "path": "/api/ready", "body": { "paths": [ "Fixture PC.hopover.7z" ], "password": "correct horse battery" } }, "expect": { "status": 400, "json": { "error": "backup-path-not-whole" } } },
+        { "request": { "method": "POST", "path": "/api/ready", "body": { "paths": [ "{backups}\\Fixture PC.hopover.7z" ], "password": "wrong horse battery" } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "events": [ { "type": "job-finished", "ok": true, "code": "ready-checked", "details": { "ready": false } } ] } } },
+        {
+          "request": { "method": "GET", "path": "/api/ready" },
+          "expect": {
+            "status": 200,
+            "json": {
+              "check": {
+                "ready": false,
+                "results": [
+                  { "rule": "survives-wipe", "status": "fail", "code": "all-copies-wiped", "details": { "wiped": [ "{here}" ] } },
+                  { "rule": "opens", "status": "fail", "code": "copy-wrong-password" },
+                  { "rule": "recent", "status": "info", "code": "backup-age-unknown" },
+                  { "rule": "your-files", "status": "fail", "code": "no-cloud-backup" },
+                  { "rule": "repos", "status": "fail", "code": "repo-unsaved", "details": { "name": "app", "uncommitted": 2, "unpushed": 1 } },
+                  { "rule": "installer-media", "status": "warn", "code": "no-installer" }
+                ]
+              }
+            }
+          }
+        }
       ]
     },
     {
