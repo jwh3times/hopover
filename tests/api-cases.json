@@ -1,11 +1,13 @@
 {
   "$comment": [
-    "The page API's request and expected-response cases (seam 2 of spec #12). Every Hopover server runs them: tests/Api.Tests.ps1 for Hopover.ps1, and the Linux server's own runner once it exists. A change to the API changes this file, and every server, together.",
+    "The page API's request and expected-response cases (seam 2 of spec #12). Every Hopover server runs them: tests/Api.Tests.ps1 for Hopover.ps1 on Windows, and linux/tests/test_api.py for linux/hopover_server.py on Linux. A change to the API changes this file, and every server, together.",
+    "'os' lists the servers a case is for ('windows', 'linux'); a case without it is for every server. Back up, its scan and Customize, and the administrator prompt are Windows-only until the Linux server has them. The page's own folder browser is Linux's: there may be no file dialog to show (no zenity or kdialog, or no display), as in the tests, whereas Windows always has one.",
     "Each case starts a fresh server for a user with nothing on record, whose Back up runs a stand-in for the real one: 'backup' says which. A scan (POST /api/scan) always runs a stand-in for Measure-Backup.ps1 that finds one app (Mozilla.Firefox), Windows Terminal's settings, Notepad++'s app data (2 MB) and Steam's (60 GB, a game), and no repos or dev tools. 'finishes' makes a pretend Backup and ends; 'waits' leaves a staging copy and a part-written Backup, then waits to be stopped; 'real' runs the server's real Back up. 'options' are written to the user's options file before the server starts.",
-    "The elevated helper, which runs the steps that need administrator rights, is always a stand-in started without the administrator prompt. It acts as though another administrator approved the prompt, with Options of their own, and reports what it was given as the event { type: 'message', code: 'helper-given', details: { steps, devRoot } }, devRoot being the Option it read. For each step it runs, it sends step-started and step-finished and leaves a file in that step's folder of the Backup. With 'helper': 'declines' it stands for a declined prompt instead, and with 'helper': 'fails' for a helper that failed before its first step; either way it does nothing. With 'helper': 'waits' it starts its first step and works on it until the job ends, like an administrator step that takes a long time.",
-    "Restore looks for Backups in one folder, '{backups}', instead of the PC's drives and the user's folders. It holds a fixture Backup (password 'correct horse battery') as 'Fixture PC.hopover.7z' and, renamed, as 'old\\renamed.7z': its exports, and two app-data items of the pass the test runs in, app-fixture, which restores <LOCALAPPDATA>\\FixtureApp\\settings.txt, and app-waiting, whose app isn't installed, so it goes on the to-do list. A Restore's 'steps' are the steps its pass as the user runs (the helper's two passes run none of Restore.ps1).",
+    "The elevated helper, which runs the steps that need administrator rights, is always a stand-in started without the administrator prompt. It acts as though another administrator approved the prompt, with Options of their own, and reports what it was given as the event { type: 'message', code: 'helper-given', details: { steps, devRoot } }, devRoot being the Option it read. For each step it runs, it sends step-started and step-finished and leaves a file in that step's folder of the Backup. With 'helper': 'declines' it stands for a declined prompt instead, and with 'helper': 'fails' for a helper that failed before its first step; either way it does nothing. With 'helper': 'waits' it starts its first step and works on it until the job ends, like an administrator step that takes a long time. Linux has no such helper (restore_linux.py asks for sudo itself): there 'helper': 'waits' runs a stand-in for restore_linux.py that starts a step and works on it until the job ends.",
+    "Restore looks for Backups in one folder, '{backups}', instead of the PC's drives and the user's folders. It holds a fixture Backup (password 'correct horse battery') as 'Fixture PC.hopover.7z' and, renamed, as 'old/renamed.7z': its exports, and two app-data items of the pass the test runs in, app-fixture, which restores <LOCALAPPDATA>\\FixtureApp\\settings.txt on Windows, and app-waiting, whose app isn't installed. A Restore's 'steps' are the steps its pass as the user runs (the helper's two passes run none of Restore.ps1). '{userstep}' is the one that puts exactly one item on the to-do list from the fixture: app-data on Windows (app-waiting waits for its app), dev-extras on Linux (the two items are Windows app data, to copy by hand).",
     "A step sends 'request' (token: false leaves out this run's token), repeats it while 'until' doesn't match (for up to 30 seconds), then checks 'expect' (its status, its headers, 'json', and 'text', the body as a string that may hold * wildcards), and stores values from the response in 'save' (a dotted path into its JSON, where a number picks an array's item). 'files' names paths that must exist ('present') or not ('absent') after the step. A step that is { 'restart': true } stops the server, as closing its window does, and starts it again for the same user.",
-    "Matching: an object matches when each of its keys does; an array matches when its items match items of the response's array in the same order, others allowed between them, and [] matches only an empty array; a string may hold * wildcards; null matches null or a missing key. '{name}' is replaced by a saved value, or by 'destination' (an empty folder), 'missing' (a folder that isn't there), 'data' (the user's data folder, where the plan is written), 'backups' (the folder Restore looks in) or 'appdata' (the user's LOCALAPPDATA)."
+    "Matching: an object matches when each of its keys does; an array matches when its items match items of the response's array in the same order, others allowed between them, and [] matches only an empty array; a string may hold * wildcards; null matches null or a missing key. '{name}' is replaced by a saved value, or by 'destination' (an empty folder), 'missing' (a folder that isn't there), 'data' (the user's data folder, where the plan is written), 'backups' (the folder Restore looks in), 'restore' (the folder Backups are unpacked in: <LOCALAPPDATA>\\Hopover\\restore, or ~/.local/share/hopover/restore), 'appdata' (the user's LOCALAPPDATA, on Windows), 'userstep' (above) or 'os' (windows or linux).",
+    "Paths: a '/' in a request's body, an expected JSON value or a file a case for every server names stands for the OS's own separator, so the Windows runner turns each into '\\'. A Windows-only case may write '\\' itself."
   ],
   "cases": [
     {
@@ -27,11 +29,12 @@
     {
       "name": "says nothing has run yet",
       "steps": [
-        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "activeJob": null, "lastJob": null, "suggestedName": "* ????-??-??" } } }
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "os": "{os}", "activeJob": null, "lastJob": null, "suggestedName": "* ????-??-??" } } }
       ]
     },
     {
       "name": "refuses a password under 8 characters",
+      "os": [ "windows" ],
       "steps": [
         {
           "request": { "method": "POST", "path": "/api/backup", "body": { "name": "Test PC", "password": "seven77", "passwordAgain": "seven77", "destination": "{destination}" } },
@@ -41,6 +44,7 @@
     },
     {
       "name": "refuses two passwords that differ",
+      "os": [ "windows" ],
       "steps": [
         {
           "request": { "method": "POST", "path": "/api/backup", "body": { "name": "Test PC", "password": "correct horse battery", "passwordAgain": "correct horse batterY", "destination": "{destination}" } },
@@ -50,6 +54,7 @@
     },
     {
       "name": "refuses a folder that isn't there",
+      "os": [ "windows" ],
       "steps": [
         {
           "request": { "method": "POST", "path": "/api/backup", "body": { "name": "Test PC", "password": "correct horse battery", "passwordAgain": "correct horse battery", "destination": "{missing}" } },
@@ -59,6 +64,7 @@
     },
     {
       "name": "refuses a name Windows keeps for a device",
+      "os": [ "windows" ],
       "steps": [
         {
           "request": { "method": "POST", "path": "/api/backup", "body": { "name": "con", "password": "correct horse battery", "passwordAgain": "correct horse battery", "destination": "{destination}" } },
@@ -72,6 +78,7 @@
     },
     {
       "name": "refuses a folder given without its drive",
+      "os": [ "windows" ],
       "steps": [
         {
           "request": { "method": "POST", "path": "/api/backup", "body": { "name": "Test PC", "password": "correct horse battery", "passwordAgain": "correct horse battery", "destination": "out" } },
@@ -81,6 +88,7 @@
     },
     {
       "name": "starts a Back up and follows its events to the end",
+      "os": [ "windows" ],
       "backup": "finishes",
       "steps": [
         {
@@ -112,6 +120,7 @@
     },
     {
       "name": "refuses a name a Backup in that folder already has",
+      "os": [ "windows" ],
       "backup": "finishes",
       "steps": [
         {
@@ -128,6 +137,7 @@
     },
     {
       "name": "refuses a second Back up while one runs",
+      "os": [ "windows" ],
       "backup": "waits",
       "steps": [
         {
@@ -144,6 +154,7 @@
     },
     {
       "name": "reconnects to a running Back up after the page goes away",
+      "os": [ "windows" ],
       "backup": "waits",
       "steps": [
         {
@@ -166,6 +177,7 @@
     },
     {
       "name": "stops a Back up only when the Stop is confirmed, and clears what it left",
+      "os": [ "windows" ],
       "backup": "waits",
       "steps": [
         {
@@ -195,6 +207,7 @@
     },
     {
       "name": "runs the administrator steps in one helper, with the user's own Options, and shows its events",
+      "os": [ "windows" ],
       "backup": "real",
       "options": { "devRoot": "D:\\work" },
       "steps": [
@@ -226,6 +239,7 @@
     },
     {
       "name": "finishes without the administrator steps when the prompt is declined, and says what was left out",
+      "os": [ "windows" ],
       "backup": "real",
       "helper": "declines",
       "steps": [
@@ -254,6 +268,7 @@
     },
     {
       "name": "finishes without the administrator steps when the helper fails before them, and says where the details are",
+      "os": [ "windows" ],
       "backup": "real",
       "helper": "fails",
       "steps": [
@@ -282,6 +297,7 @@
     },
     {
       "name": "has nothing for Customize before this PC was scanned",
+      "os": [ "windows" ],
       "steps": [
         { "request": { "method": "GET", "path": "/api/data" }, "expect": { "status": 404, "json": { "error": "scan-needed" } } },
         { "request": { "method": "POST", "path": "/api/plan/group", "body": { "group": "games", "off": true } }, "expect": { "status": 404, "json": { "error": "scan-needed" } } }
@@ -289,6 +305,7 @@
     },
     {
       "name": "scans this PC, then shows only the groups it found, each item with its size",
+      "os": [ "windows" ],
       "steps": [
         { "request": { "method": "POST", "path": "/api/scan" }, "expect": { "status": 200, "json": { "job": { "kind": "scan", "status": "running" } } }, "save": { "scan": "job.id" } },
         { "request": { "method": "GET", "path": "/api/jobs/{scan}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" }, "events": [ { "type": "job-started", "code": "scan-started" }, { "type": "job-finished", "ok": true, "code": "scan-made" } ] } } },
@@ -298,6 +315,7 @@
     },
     {
       "name": "turns a group off in the plan's own keys, and on again",
+      "os": [ "windows" ],
       "steps": [
         { "request": { "method": "POST", "path": "/api/scan" }, "expect": { "status": 200, "json": { "job": { "kind": "scan", "status": "running" } } }, "save": { "scan": "job.id" } },
         { "request": { "method": "GET", "path": "/api/jobs/{scan}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" }, "events": [ { "type": "job-started", "code": "scan-started" }, { "type": "job-finished", "ok": true, "code": "scan-made" } ] } } },
@@ -310,6 +328,7 @@
     },
     {
       "name": "saves a plan Customize wrote, item by item, and refuses one without its keys",
+      "os": [ "windows" ],
       "steps": [
         { "request": { "method": "POST", "path": "/api/scan" }, "expect": { "status": 200, "json": { "job": { "kind": "scan", "status": "running" } } }, "save": { "scan": "job.id" } },
         { "request": { "method": "GET", "path": "/api/jobs/{scan}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" }, "events": [ { "type": "job-started", "code": "scan-started" }, { "type": "job-finished", "ok": true, "code": "scan-made" } ] } } },
@@ -320,6 +339,7 @@
     },
     {
       "name": "previews the restore with the plan, changing nothing",
+      "os": [ "windows" ],
       "steps": [
         { "request": { "method": "POST", "path": "/api/scan" }, "expect": { "status": 200, "json": { "job": { "kind": "scan", "status": "running" } } }, "save": { "scan": "job.id" } },
         { "request": { "method": "GET", "path": "/api/jobs/{scan}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" }, "events": [ { "type": "job-started", "code": "scan-started" }, { "type": "job-finished", "ok": true, "code": "scan-made" } ] } } },
@@ -331,7 +351,7 @@
     {
       "name": "finds the Backups where it looks, without the user browsing",
       "steps": [
-        { "request": { "method": "GET", "path": "/api/backups" }, "expect": { "status": 200, "json": { "backups": [ { "name": "Fixture PC", "path": "{backups}\\Fixture PC.hopover.7z", "split": false } ] } } },
+        { "request": { "method": "GET", "path": "/api/backups" }, "expect": { "status": 200, "json": { "backups": [ { "name": "Fixture PC", "path": "{backups}/Fixture PC.hopover.7z", "split": false } ] } } },
         { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "todo": null } } }
       ]
     },
@@ -340,25 +360,25 @@
       "steps": [
         { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "", "password": "correct horse battery" } }, "expect": { "status": 400, "json": { "error": "backup-path-missing" } } },
         { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "Fixture PC.hopover.7z", "password": "correct horse battery" } }, "expect": { "status": 400, "json": { "error": "backup-path-not-whole" } } },
-        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{missing}\\Fixture PC.hopover.7z", "password": "correct horse battery" } }, "expect": { "status": 400, "json": { "error": "backup-missing" } } }
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{missing}/Fixture PC.hopover.7z", "password": "correct horse battery" } }, "expect": { "status": 400, "json": { "error": "backup-missing" } } }
       ]
     },
     {
       "name": "says a wrong password plainly, and unpacks nothing",
       "steps": [
-        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}\\Fixture PC.hopover.7z", "password": "wrong horse battery", "steps": [ "app-data" ] } }, "expect": { "status": 200, "json": { "job": { "kind": "restore", "status": "running", "name": "Fixture PC" } } }, "save": { "job": "job.id" } },
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}/Fixture PC.hopover.7z", "password": "wrong horse battery", "steps": [ "{userstep}" ] } }, "expect": { "status": 200, "json": { "job": { "kind": "restore", "status": "running", "name": "Fixture PC" } } }, "save": { "job": "job.id" } },
         {
           "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" },
           "until": { "job": { "status": "failed" } },
           "expect": { "status": 200, "json": { "events": [ { "type": "job-started", "code": "restore-started" }, { "type": "job-finished", "ok": false, "code": "backup-wrong-password", "details": { "name": "Fixture PC" } } ] } },
-          "files": { "absent": [ "{appdata}\\Hopover\\restore\\Fixture PC", "{appdata}\\FixtureApp" ] }
+          "files": { "absent": [ "{restore}/Fixture PC" ] }
         }
       ]
     },
     {
-      "name": "restores a renamed Backup with one administrator prompt: the administrator steps, then the user's, then the app data that needs the rights",
+      "name": "restores a renamed Backup, and follows its events to the end",
       "steps": [
-        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}\\old\\renamed.7z", "password": "correct horse battery", "steps": [ "app-data" ] } }, "expect": { "status": 200, "json": { "job": { "kind": "restore", "name": "renamed", "backup": "{backups}\\old\\renamed.7z" } } }, "save": { "job": "job.id" } },
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}/old/renamed.7z", "password": "correct horse battery", "steps": [ "{userstep}" ] } }, "expect": { "status": 200, "json": { "job": { "kind": "restore", "status": "running", "name": "renamed", "backup": "{backups}/old/renamed.7z" } } }, "save": { "job": "job.id" } },
         {
           "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" },
           "until": { "job": { "status": "finished" } },
@@ -370,6 +390,32 @@
                 { "type": "job-started", "code": "restore-started" },
                 { "type": "step-finished", "step": "open", "ok": true },
                 { "type": "step-finished", "step": "unpack", "ok": true },
+                { "type": "step-started", "step": "{userstep}" },
+                { "type": "step-finished", "step": "{userstep}", "ok": true },
+                { "type": "percent", "percent": 100 },
+                { "type": "job-finished", "ok": true, "code": "restore-made", "details": { "name": "renamed", "todo": 1 } }
+              ]
+            }
+          },
+          "files": { "present": [ "{restore}/renamed/.hopover-unpacked.json" ] }
+        },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "activeJob": null, "lastJob": { "id": "{job}", "kind": "restore", "status": "finished" } } } }
+      ]
+    },
+    {
+      "name": "restores with one administrator prompt: the administrator steps, then the user's, then the app data that needs the rights",
+      "os": [ "windows" ],
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}\\Fixture PC.hopover.7z", "password": "correct horse battery", "steps": [ "app-data" ] } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
+        {
+          "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" },
+          "until": { "job": { "status": "finished" } },
+          "expect": {
+            "status": 200,
+            "json": {
+              "job": { "status": "finished" },
+              "events": [
+                { "type": "step-finished", "step": "unpack", "ok": true },
                 { "type": "step-started", "step": "admin-first" },
                 { "type": "message", "code": "helper-given", "details": { "steps": [ "admin-first", "admin-last" ] } },
                 { "type": "step-finished", "step": "admin-first", "ok": true },
@@ -377,18 +423,19 @@
                 { "type": "step-finished", "step": "app-data", "ok": true },
                 { "type": "step-started", "step": "admin-last" },
                 { "type": "step-finished", "step": "admin-last", "ok": true },
-                { "type": "percent", "percent": 100 },
-                { "type": "job-finished", "ok": true, "code": "restore-made", "details": { "name": "renamed", "todo": 1 } }
+                { "type": "job-finished", "ok": true, "code": "restore-made", "details": { "todo": 1 } }
               ]
             }
           },
-          "files": { "present": [ "{appdata}\\FixtureApp\\settings.txt", "{appdata}\\Hopover\\restore\\renamed\\.hopover-unpacked.json" ] }
+          "files": { "present": [ "{appdata}\\FixtureApp\\settings.txt" ] }
         },
-        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "activeJob": null, "lastJob": { "id": "{job}", "kind": "restore", "status": "finished" } } } }
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "todo": { "items": [ { "code": "todo-app-data-waiting", "details": { "items": [ "app-waiting" ] }, "done": false } ] } } } },
+        { "request": { "method": "POST", "path": "/api/restore/finish" }, "expect": { "status": 200, "json": { "todo": { "copy": null } } }, "files": { "absent": [ "{restore}\\Fixture PC" ], "present": [ "{appdata}\\FixtureApp\\settings.txt" ] } }
       ]
     },
     {
       "name": "restores only the user's steps when the administrator prompt is declined, and puts the rest on the to-do list",
+      "os": [ "windows" ],
       "helper": "declines",
       "steps": [
         { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}\\Fixture PC.hopover.7z", "password": "correct horse battery", "steps": [ "app-data" ] } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
@@ -404,37 +451,65 @@
     {
       "name": "keeps the to-do list through a server restart until each item is ticked, then deletes the unpacked copy",
       "steps": [
-        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}\\Fixture PC.hopover.7z", "password": "correct horse battery", "steps": [ "app-data" ] } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}/Fixture PC.hopover.7z", "password": "correct horse battery", "steps": [ "{userstep}" ] } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
         { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" } } } },
         {
           "request": { "method": "GET", "path": "/api/state" },
-          "expect": { "status": 200, "json": { "todo": { "backup": { "name": "Fixture PC", "path": "{backups}\\Fixture PC.hopover.7z" }, "copy": { "path": "{appdata}\\Hopover\\restore\\Fixture PC" }, "items": [ { "code": "todo-app-data-waiting", "details": { "items": [ "app-waiting" ] }, "done": false } ] } } },
+          "expect": { "status": 200, "json": { "todo": { "backup": { "name": "Fixture PC", "path": "{backups}/Fixture PC.hopover.7z" }, "copy": { "path": "{restore}/Fixture PC" }, "items": [ { "code": "todo-*", "done": false } ] } } },
           "save": { "item": "todo.items.0.id" }
         },
         { "restart": true },
-        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "todo": { "copy": { "path": "{appdata}\\Hopover\\restore\\Fixture PC" }, "items": [ { "id": "{item}", "done": false } ] } } }, "files": { "present": [ "{appdata}\\Hopover\\restore\\Fixture PC\\.hopover-unpacked.json" ] } },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "todo": { "copy": { "path": "{restore}/Fixture PC" }, "items": [ { "id": "{item}", "done": false } ] } } }, "files": { "present": [ "{restore}/Fixture PC/.hopover-unpacked.json" ] } },
         { "request": { "method": "POST", "path": "/api/todo", "body": { "id": "nothing-like-it", "done": true } }, "expect": { "status": 404, "json": { "error": "todo-not-found" } } },
-        { "request": { "method": "POST", "path": "/api/todo", "body": { "id": "{item}", "done": true } }, "expect": { "status": 200, "json": { "todo": null } }, "files": { "absent": [ "{appdata}\\Hopover\\restore\\Fixture PC" ] } },
+        { "request": { "method": "POST", "path": "/api/todo", "body": { "id": "{item}", "done": true } }, "expect": { "status": 200, "json": { "todo": null } }, "files": { "absent": [ "{restore}/Fixture PC" ] } },
         { "restart": true },
         { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "todo": null } } }
       ]
     },
     {
-      "name": "refuses I'm done while a Restore runs from the unpacked copy",
+      "name": "reconnects to a running Restore, refuses I'm done and a second Restore while it runs, and stops it when the Stop is confirmed",
       "helper": "waits",
       "steps": [
-        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}\\Fixture PC.hopover.7z", "password": "correct horse battery", "steps": [ "app-data" ] } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
-        { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "until": { "events": [ { "type": "step-started", "step": "admin-first" } ] }, "expect": { "status": 200, "json": { "job": { "status": "running" } } } },
-        { "request": { "method": "POST", "path": "/api/restore/finish" }, "expect": { "status": 409, "json": { "error": "job-running" } }, "files": { "present": [ "{appdata}\\Hopover\\restore\\Fixture PC\\.hopover-unpacked.json" ] } },
-        { "request": { "method": "POST", "path": "/api/jobs/{job}/stop", "body": { "confirm": true } }, "expect": { "status": 200, "json": { "job": { "status": "stopped" } } } }
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}/Fixture PC.hopover.7z", "password": "correct horse battery", "steps": [ "{userstep}" ] } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "until": { "events": [ { "type": "step-finished", "step": "unpack" }, { "type": "step-started" } ] }, "expect": { "status": 200, "json": { "job": { "status": "running" } } } },
+        { "request": { "method": "POST", "path": "/api/restore/finish" }, "expect": { "status": 409, "json": { "error": "job-running" } }, "files": { "present": [ "{restore}/Fixture PC/.hopover-unpacked.json" ] } },
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}/old/renamed.7z", "password": "correct horse battery", "steps": [ "{userstep}" ] } }, "expect": { "status": 409, "json": { "error": "job-running" } }, "files": { "absent": [ "{restore}/renamed" ] } },
+        { "request": { "method": "POST", "path": "/api/jobs/{job}/stop", "body": {} }, "expect": { "status": 400, "json": { "error": "confirm-needed" } } },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "activeJob": { "id": "{job}", "kind": "restore", "status": "running" } } } },
+        { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "expect": { "status": 200, "json": { "job": { "status": "running" }, "events": [ { "type": "job-started", "code": "restore-started" }, { "type": "step-finished", "step": "open", "ok": true }, { "type": "step-finished", "step": "unpack", "ok": true }, { "type": "step-started" } ] } } },
+        { "request": { "method": "POST", "path": "/api/jobs/{job}/stop", "body": { "confirm": true } }, "expect": { "status": 200, "json": { "job": { "id": "{job}", "status": "stopped" } } } },
+        { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "expect": { "status": 200, "json": { "job": { "status": "stopped" }, "events": [ { "type": "job-started" }, { "type": "job-finished", "ok": false, "code": "job-stopped" } ] } } }
       ]
     },
     {
       "name": "deletes the unpacked copy on I'm done, and keeps what's still to do",
       "steps": [
-        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}\\Fixture PC.hopover.7z", "password": "correct horse battery", "steps": [ "app-data" ] } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}/Fixture PC.hopover.7z", "password": "correct horse battery", "steps": [ "{userstep}" ] } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
         { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" } } } },
-        { "request": { "method": "POST", "path": "/api/restore/finish" }, "expect": { "status": 200, "json": { "todo": { "copy": null, "items": [ { "code": "todo-app-data-waiting", "done": false } ] } } }, "files": { "absent": [ "{appdata}\\Hopover\\restore\\Fixture PC" ], "present": [ "{appdata}\\FixtureApp\\settings.txt" ] } }
+        { "request": { "method": "POST", "path": "/api/restore/finish" }, "expect": { "status": 200, "json": { "todo": { "copy": null, "items": [ { "code": "todo-*", "done": false } ] } } }, "files": { "absent": [ "{restore}/Fixture PC" ] } },
+        { "request": { "method": "GET", "path": "/api/backups" }, "expect": { "status": 200, "json": { "backups": [ { "name": "Fixture PC" } ] } }, "files": { "present": [ "{backups}/Fixture PC.hopover.7z" ] } }
+      ]
+    },
+    {
+      "name": "browses the folders for a Backup where no file dialog can be shown",
+      "os": [ "linux" ],
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/pick-file", "body": { "start": "{backups}" } }, "expect": { "status": 200, "json": { "backup": null, "picker": false } } },
+        {
+          "request": { "method": "GET", "path": "/api/browse?path={backups}" },
+          "expect": { "status": 200, "json": { "path": "{backups}", "folders": [ { "name": "old", "path": "{backups}/old" } ], "backups": [ { "name": "Fixture PC", "path": "{backups}/Fixture PC.hopover.7z", "split": false } ], "places": [ { "kind": "home" } ] } }
+        },
+        { "request": { "method": "GET", "path": "/api/browse?path={backups}/old" }, "expect": { "status": 200, "json": { "parent": "{backups}", "folders": [], "backups": [ { "name": "renamed", "path": "{backups}/old/renamed.7z" } ] } } },
+        { "request": { "method": "GET", "path": "/api/browse?path=old" }, "expect": { "status": 400, "json": { "error": "folder-not-whole" } } },
+        { "request": { "method": "GET", "path": "/api/browse?path={missing}" }, "expect": { "status": 400, "json": { "error": "folder-not-found" } } }
+      ]
+    },
+    {
+      "name": "answers a route it doesn't have with a message code",
+      "steps": [
+        { "request": { "method": "GET", "path": "/api/nothing-like-it" }, "expect": { "status": 404, "json": { "error": "not-found" } } },
+        { "request": { "method": "POST", "path": "/api/jobs/20260101-000000-abcdef/stop", "body": { "confirm": true } }, "expect": { "status": 404, "json": { "error": "job-not-found" } } },
+        { "request": { "method": "GET", "path": "/elsewhere", "token": false }, "expect": { "status": 404 } }
       ]
     }
   ]

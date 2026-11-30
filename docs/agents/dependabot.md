@@ -8,8 +8,8 @@ and in the scheduled review. These facts apply to this repository only.
 Hopover itself has one runtime dependency, 7-Zip. On Windows it is 7-Zip's `7zr.exe`, which `New-Backup.ps1` and
 `Restore.ps1 -Backup` download on first use, pinned by version, URL and SHA-256 in `lib/7zip.json`. Dependabot does
 not track it: it moves by hand, with the new release asset's digest. On Linux it is the distro's own `7zip` (or
-`p7zip`) package, which `restore-linux.sh` installs and nothing pins. Otherwise the Windows scripts are Windows
-PowerShell 5.1 and PowerShell 7 with built-in modules only, and `linux/restore_linux.py` uses
+`p7zip`) package, which `linux/bootstrap.sh` installs (for `hopover.sh` and `restore-linux.sh`) and nothing pins. Otherwise the Windows scripts are Windows
+PowerShell 5.1 and PowerShell 7 with built-in modules only, and the Python in `linux/` uses
 Python's standard library on whatever `python3` the distro ships (3.10 and up). Dependabot updates
 only the development tools and the workflows' actions.
 
@@ -48,7 +48,8 @@ runs `linux/backup.py` in `tests/Backup.Tests.ps1`, installs the two modules, th
 
 - The `[tool.ruff]` sections of `pyproject.toml` (`select = ["E", "F", "I", "B", "UP", "SIM"]`,
   `target-version = "py310"`, the ignores with their reasons).
-- `linux/restore_linux.py`, `linux/tests/` and `linux/restore-linux.sh`.
+- The Python in `linux/` (`restore_linux.py`, `hopover_server.py` and the modules beside them), `linux/tests/`, and
+  the shell scripts: `hopover.sh`, `linux/restore-linux.sh`, `linux/bootstrap.sh` and `linux/tests/check-hopover-sh.sh`.
 - The `with:` inputs in `ci.yml` and `release.yml`.
 
 ## Grounding facts
@@ -65,7 +66,7 @@ runs `linux/backup.py` in `tests/Backup.Tests.ps1`, installs the two modules, th
 - **ruff bump:** run `uv run ruff check .` and `uv run ruff format --check .`; cite the rule or
   style change against `[tool.ruff]`. A formatter change is fixed in the same PR with
   `uv run ruff format .`, which must change no behaviour.
-- **shellcheck-py bump:** run `uv run shellcheck linux/restore-linux.sh`; a new warning names its
+- **shellcheck-py bump:** run `uv run shellcheck hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh`; a new warning names its
   `SC` code, which the fix or a `# shellcheck disable=SCxxxx` comment with a reason addresses.
 - **GitHub Actions major:** NEEDS EFFORT only when a removed or renamed input, or a changed default,
   reaches a `with:` input; name the step. The inputs in use: `actions/checkout` (`fetch-depth: 0`,

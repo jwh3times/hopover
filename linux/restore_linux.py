@@ -10,6 +10,10 @@ Run it through restore-linux.sh, which installs python3, curl and 7-Zip first if
     linux/restore-linux.sh --backup <file>             # do it (asks for sudo when needed)
     linux/restore-linux.sh --list                      # list the steps
 
+Restore on Hopover's page (hopover.sh) runs it too, through restore_job.py, against the
+unpacked copy, with --event-log (its progress as job events, and sudo that never prompts)
+and --todo-file (what's left for the user, as message codes for the page's to-do list).
+
 --backup asks for the Backup's password (or reads it from standard input), refuses a
 wrong one or a Backup made by a newer Hopover before unpacking anything, then unpacks
 it to ~/.local/share/hopover/restore/<Backup name> (linux/backup.py) and restores from
@@ -44,6 +48,7 @@ from collections import namedtuple
 from pathlib import Path
 
 import backup
+import jobs
 
 TOOL = Path(__file__).resolve().parent.parent
 CATALOG = TOOL / "catalog"
@@ -372,9 +377,12 @@ class System:
 # Running commands
 # ---------------------------------------------------------------------------
 class Runner:
-    def __init__(self, system, dry):
+    def __init__(self, system, dry, batch=False):
+        """batch: no one is at a terminal to type sudo's password (Hopover's page runs this), so
+        sudo uses what hopover.sh asked for and kept alive, and fails rather than waits."""
         self.sys = system
         self.dry = dry
+        self.batch = batch
 
     def run(self, cmd, root=False, env=None, cwd=None, capture=False, change=True, show=True):
         """Run cmd (a list, or a string for bash -c). root: via sudo unless already root.
@@ -390,7 +398,8 @@ class Runner:
         if env:
             run_env.update(env)
         if root and not self.sys.is_root:
-            argv = ["sudo"] + (["env"] + [f"{k}={v}" for k, v in env.items()] if env else []) + argv
+            sudo = ["sudo", "-n"] if self.batch else ["sudo"]
+            argv = sudo + (["env"] + [f"{k}={v}" for k, v in env.items()] if env else []) + argv
         if show:
             print(color("90", f"  $ {prefix}{shown}"))
         try:
@@ -532,7 +541,7 @@ class Ctx:
         self.args = args
         self.sys = System()
         self.dry = args.dry_run
-        self.run = Runner(self.sys, self.dry)
+        self.run = Runner(self.sys, self.dry, batch=bool(args.event_log))
         self.data = Path(args.data).expanduser().resolve()
         self.settings = self.data / "settings"
         cfg = load_options(self.data)
@@ -560,6 +569,7 @@ class Ctx:
         self.plan_hits = 0
 
         self.manual = []
+        self.items = []  # the to-do items, as message codes, for --todo-file
         self.results = []
         self.report = {
             "installed": [],
@@ -579,9 +589,22 @@ class Ctx:
             return False
         return True
 
-    def todo(self, text):
+    def todo(self, code, details, text):
+        """Something only the user can do: printed at the end, and with --todo-file kept for the
+        page's to-do list as a message code and its details (the page's string table words it),
+        as Restore.ps1's Add-Todo does."""
         if text not in self.manual:
             self.manual.append(text)
+            self.items.append({"code": code, "details": details or {}, "text": text})
+
+    def note(self, app, note):
+        """A catalog note about an app that was installed: in the report, and on the to-do list."""
+        text = f"{app}: {note}"
+        if text not in self.report["notes"]:
+            self.report["notes"].append(text)
+            self.items.append(
+                {"code": "todo-linux-app-note", "details": {"app": app, "note": note}, "text": text}
+            )
 
     def fmt(self, text, extra=None):
         if not isinstance(text, str):
@@ -852,7 +875,9 @@ class Resolver:
             if rank < best_rank:
                 if choice:
                     self.ctx.todo(
-                        f"{name}: installed as {choice.kind}; for the preferred package, {why[0].lower() + why[1:]}"
+                        "todo-linux-not-preferred",
+                        {"app": name, "kind": choice.kind, "why": why},
+                        f"{name}: installed as {choice.kind}; for the preferred package, {why[0].lower() + why[1:]}",
                     )
                 else:
                     self.ctx.report["failed"].append((name, why))
@@ -958,7 +983,8 @@ def resolve_all(ctx, cat):
         chain = []
         while "via" in entry:
             if entry.get("note"):
-                ctx.todo(f"{ctx.fmt(entry.get('name', key), vars)}: {ctx.fmt(entry['note'], vars)}")
+                app, note = ctx.fmt(entry.get("name", key), vars), ctx.fmt(entry["note"], vars)
+                ctx.todo("todo-linux-app-note", {"app": app, "note": note}, f"{app}: {note}")
             chain.append(key)
             key = entry["via"]
             entry = cat.packages.get(key)
@@ -991,9 +1017,8 @@ def resolve_all(ctx, cat):
         seen[same] = True
         choices.append(choice)
         for note in (entry.get("note"), choice.method.get("note")):
-            text = f"{name}: {ctx.fmt(note, vars)}" if note else None
-            if text and text not in ctx.report["notes"]:
-                ctx.report["notes"].append(text)
+            if note:
+                ctx.note(name, ctx.fmt(note, vars))
     return choices
 
 
@@ -1335,7 +1360,12 @@ def step_packages(ctx):
     for c in choices:
         for post in c.method.get("post") or cat.packages.get(c.key, {}).get("post") or []:
             if post.get("needs") == "systemd" and not s.systemd:
-                ctx.todo(f"{c.name}: run '{ctx.fmt(post['cmd'])}' once systemd is running")
+                command = ctx.fmt(post["cmd"])
+                ctx.todo(
+                    "todo-linux-after-systemd",
+                    {"app": c.name, "command": command},
+                    f"{c.name}: run '{command}' once systemd is running",
+                )
                 continue
             if post.get("needs") == "user" and s.user == "root":
                 continue
@@ -1474,7 +1504,9 @@ def step_dev_packages(ctx):
             waiting.append("PowerShell")
     if waiting:
         ctx.todo(
-            f"Dev packages: install {', '.join(waiting)}, then rerun with --steps dev-packages"
+            "todo-dev-tools",
+            {"tools": waiting},
+            f"Dev packages: install {', '.join(waiting)}, then rerun with --steps dev-packages",
         )
     parts = done + ([f"waiting on {', '.join(waiting)}"] if waiting else [])
     return "; ".join(parts) if parts else "nothing to install"
@@ -1616,10 +1648,12 @@ def step_git_config(ctx):
     for n in notes:
         info(n)
     if (ctx.settings / "dev" / "npmrc").is_file():
-        ctx.todo("npm: run 'npm login' (the auth token wasn't exported).")
+        ctx.todo("todo-npm-login", {}, "npm: run 'npm login' (the auth token wasn't exported).")
     if ctx.tool("gh") and ctx.run.query(["gh", "auth", "status"]).code != 0:
         ctx.todo(
-            "GitHub: run 'gh auth login' and 'gh auth setup-git' (before the repos step if cloning asks for credentials)."
+            "todo-gh-login",
+            {},
+            "GitHub: run 'gh auth login' and 'gh auth setup-git' (before the repos step if cloning asks for credentials).",
         )
     return f"gitconfig {r1}; gitignore_global {r2}" + (
         f"; {len(notes)} Windows-only setting(s) dropped" if notes else ""
@@ -1672,7 +1706,9 @@ def step_repos(ctx):
         else:
             notes.append(f"{path}: clone failed")
     ctx.todo(
-        "Repos: put back gitignored local files with --steps dev-extras (listed in settings/dev/repos.md)."
+        "todo-repos-local-files",
+        {"file": str(ctx.settings / "dev" / "repos.md")},
+        "Repos: put back gitignored local files with --steps dev-extras (listed in settings/dev/repos.md).",
     )
     return f"cloned {cloned}, already there {there}" + (f"; {'; '.join(notes)}" if notes else "")
 
@@ -1759,12 +1795,16 @@ def step_dev_extras(ctx):
         total += n
         if i["Name"] == "dev-uncommitted":
             ctx.todo(
-                f"Uncommitted changes from Windows are in {into}; apply with: git -C <repo> apply <file>.patch"
+                "todo-patches",
+                {"path": str(into)},
+                f"Uncommitted changes from Windows are in {into}; apply with: git -C <repo> apply <file>.patch",
             )
     others = [i["Name"] for i in extras_items(ctx, ["app-"])[1]]
     if others:
         ctx.todo(
-            f"Windows app data in the extras archive ({', '.join(others)}): copy what you need into the Linux app's folder (World of Warcraft: into the Wine/Lutris prefix's WoW folder)."
+            "todo-linux-app-data",
+            {"items": others, "path": str(root)},
+            f"Windows app data in the extras archive ({', '.join(others)}): copy what you need into the Linux app's folder (World of Warcraft: into the Wine/Lutris prefix's WoW folder).",
         )
     return f"{total} file(s) from {len(items)} archive(s)"
 
@@ -1866,7 +1906,9 @@ def step_vscode(ctx):
             warn(f"code: {line}")
     if failed:
         ctx.todo(
-            f"VS Code: these extensions didn't install (some are Windows-only): {', '.join(failed)}"
+            "todo-linux-vscode-extensions",
+            {"extensions": failed},
+            f"VS Code: these extensions didn't install (some are Windows-only): {', '.join(failed)}",
         )
     return (
         "; ".join(res)
@@ -1891,14 +1933,18 @@ def copy_or_park(ctx, rel, dst):
         # Instructions are prose: a mention of a Windows path doesn't break anything, so copy and flag it.
         r = copy_config(ctx, rel, dst)
         ctx.todo(
-            f"{rel} mentions Windows paths or programs; review {dst} for anything that only applied on Windows."
+            "todo-linux-review-windows-paths",
+            {"file": rel, "path": str(dst)},
+            f"{rel} mentions Windows paths or programs; review {dst} for anything that only applied on Windows.",
         )
         return r
     if looks_windows(data):
         parked = Path(dst).with_name(Path(dst).stem + ".windows" + Path(dst).suffix)
         r = copy_config(ctx, rel, parked)
         ctx.todo(
-            f"{rel} refers to Windows paths or programs; it was saved as {parked} for you to merge by hand."
+            "todo-linux-merge-windows-config",
+            {"file": rel, "path": str(parked)},
+            f"{rel} refers to Windows paths or programs; it was saved as {parked} for you to merge by hand.",
         )
         return f"saved as {parked.name} (Windows paths)" if r != "skipped by plan" else r
     return copy_config(ctx, rel, dst)
@@ -1921,7 +1967,9 @@ def step_claude(ctx):
         skipped += [f"{d}/{x}" for x in s]
     if skipped:
         ctx.todo(
-            f"Claude Code: Windows scripts not copied ({', '.join(skipped)}); rewrite any hooks that used them."
+            "todo-linux-claude-scripts",
+            {"files": skipped},
+            f"Claude Code: Windows scripts not copied ({', '.join(skipped)}); rewrite any hooks that used them.",
         )
     # Memory folders are named after the project path; map the Windows dev root to the Linux one.
     win = claude_dir_name(ctx.win_dev_root)
@@ -1972,10 +2020,14 @@ def step_claude(ctx):
                 added += 1
     elif mcp.get("user"):
         ctx.todo(
-            "Claude Code: install it (the packages step does), then rerun --steps claude to add your MCP servers."
+            "todo-linux-claude-mcp",
+            {},
+            "Claude Code: install it (the packages step does), then rerun --steps claude to add your MCP servers.",
         )
     ctx.todo(
-        "Claude Code: sign in, and reinstall skills (settings/claude/skills.md) and plugins (settings/claude/plugins)."
+        "todo-claude",
+        {},
+        "Claude Code: sign in, and reinstall skills (settings/claude/skills.md) and plugins (settings/claude/plugins).",
     )
     return (
         "; ".join(res)
@@ -1994,13 +2046,17 @@ def step_codex(ctx):
             continue
         if Path(f).suffix.lower() in (".ps1", ".cmd", ".bat"):
             ctx.todo(
-                f"Codex: {f} is a Windows script and wasn't copied; recreate it for Linux if your config uses it."
+                "todo-linux-codex-script",
+                {"file": f},
+                f"Codex: {f} is a Windows script and wasn't copied; recreate it for Linux if your config uses it.",
             )
             continue
         res.append(f"{f} {copy_or_park(ctx, f'codex/{f}', c / f)}")
     n, _ = copy_dir(ctx, "codex/rules", c / "rules")
     ctx.todo(
-        "Codex: sign in (auth.json wasn't exported) and reinstall skills listed in settings/codex/skills.md."
+        "todo-codex",
+        {},
+        "Codex: sign in (auth.json wasn't exported) and reinstall skills listed in settings/codex/skills.md.",
     )
     return "; ".join(res) + f"; {n} rule file(s)"
 
@@ -2109,6 +2165,15 @@ def main():
         "--report", help="where to write the report (default: ~/hopover-linux-<timestamp>.md)"
     )
     ap.add_argument("--list", action="store_true", help="list the steps and exit")
+    ap.add_argument(
+        "--event-log",
+        help="append progress events to this job event log (Hopover's page: linux/jobs.py); "
+        "sudo then never asks for a password, it uses the one hopover.sh asked for",
+    )
+    ap.add_argument(
+        "--todo-file",
+        help="write what's left for you to do here, as message codes (linux/todo.py)",
+    )
     args = ap.parse_args()
 
     if args.list:
@@ -2184,7 +2249,11 @@ def restore(args):
             "package names aren't checked against the repos in a dry run (add --refresh to check them; needs sudo)"
         )
     if not ctx.sys.is_root and not ctx.dry and shutil.which("sudo"):
-        subprocess.run(["sudo", "-v"])
+        subprocess.run(["sudo", "-n", "-v"] if ctx.run.batch else ["sudo", "-v"])
+
+    def event(kind, **kw):
+        if args.event_log:
+            jobs.add_job_event(args.event_log, kind, **kw)
 
     wanted = [s.strip() for s in (args.steps or "").split(",") if s.strip()]
     unknown = [s for s in wanted if s not in STEP_FUNCS]
@@ -2198,6 +2267,8 @@ def restore(args):
             ctx.results.append((name, "skipped by plan"))
             continue
         head(f"{name}: {text}")
+        sys.stdout.flush()
+        event("step-started", step=name)
         ctx.plan_hits = 0
         try:
             status = STEP_FUNCS[name](ctx) or "done"
@@ -2207,6 +2278,30 @@ def restore(args):
             status += f"; {ctx.plan_hits} item(s) skipped by plan"
         ctx.results.append((name, status))
         (warn if status.startswith(("FAILED", "skipped")) else good)(f"-> {status}")
+        failed = status.startswith("FAILED")
+        if failed:
+            event("message", step=name, code="restore-step-failed", details={"status": status})
+        event("step-finished", step=name, ok=not failed)
+    # What the summary lists for the user to install some other way goes on the page's list too.
+    for n, why, alts in ctx.report["none"]:
+        text = f"{n}: {why}" + (f" Try: {', '.join(alts)}." if alts else "")
+        details = {"app": n, "why": why, "alternatives": alts}
+        ctx.items.append({"code": "todo-linux-no-version", "details": details, "text": text})
+    for n, why in ctx.report["failed"]:
+        details = {"app": n, "why": why}
+        ctx.items.append(
+            {"code": "todo-linux-install-failed", "details": details, "text": f"{n}: {why}"}
+        )
+    if ctx.report["unmapped"]:
+        apps = ctx.report["unmapped"]
+        text = f"Not in the catalog: {', '.join(apps)}"
+        ctx.items.append(
+            {"code": "todo-linux-not-in-catalog", "details": {"apps": apps}, "text": text}
+        )
+    if args.todo_file:
+        Path(args.todo_file).write_text(
+            json.dumps(ctx.items, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
 
     r = ctx.report
     head("Summary")

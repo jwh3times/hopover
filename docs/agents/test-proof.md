@@ -15,6 +15,13 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   Its POSIX-only tests (permissions, sessions, finding `7z`/`7zz`/`7za` on `PATH`) skip on
   Windows: prove them in a Linux container, such as `docker run` of `ubuntu:22.04` with the
   worktree mounted, after `apt-get install -y python3 7zip`.
+  `linux/tests/test_api.py` is the Linux page server's: its `ApiCases` (each case of
+  `tests/api-cases.json` for Linux as its own method, `test_` and the case's name, lowercased,
+  with each run of characters other than `a-z0-9` as `_`) and `ServerOwnTests` start a real
+  `linux/hopover_server.py`, and skip on Windows and without a 7-Zip, which proves nothing: prove
+  them in the same container, with `CI=1` so a missing 7-Zip fails instead, by
+  `python3 -m unittest discover -s linux/tests -p test_api.py -k <name> -v` (they need only the
+  standard library). Its `SearchPlacesTests` and `StringTableTests` run on any OS.
 - Repo root: `tests/*.Tests.ps1`, Pester 6. One test, by its full name (the `Describe` and `It`
   names joined by a dot, `Split-List.returns an empty array for nothing`):
   `pwsh -NoProfile -Command 'Import-Module Pester -RequiredVersion 6.2.0; $r = Invoke-Pester -Configuration @{Run=@{Path="<file>"; PassThru=$true}; Filter=@{FullName="<name>"}; Output=@{Verbosity="Detailed"}}; "Pester ran {0} tests" -f ($r.PassedCount + $r.FailedCount); exit $r.FailedCount'`;
@@ -36,6 +43,7 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
 - Repo root: `scripts/*.test.mjs`, node's runner. One file: `node --test <file>`; one test:
   `node --test --test-name-pattern="<name>" <file>`. Worktree: none (the scripts need no
   dependencies).
-- `linux/tests/Test-LinuxCatalog.ps1` and `Test-LinuxRestore.ps1` are not unit suites: one reaches
-  vendor URLs over the network, the other needs Docker Desktop and the network (it restores a
-  fixture Backup it makes), so `test-prover` reports them as not proven.
+- `linux/tests/Test-LinuxCatalog.ps1`, `Test-LinuxRestore.ps1` and `Test-HopoverSh.ps1` (with the
+  `check-hopover-sh.sh` it runs in each container) are not unit suites: the first reaches vendor
+  URLs over the network, the other two need Docker Desktop and the network (they restore a fixture
+  Backup they make), so `test-prover` reports them as not proven.
