@@ -1,7 +1,7 @@
 {
   "$comment": [
     "The page API's request and expected-response cases (seam 2 of spec #12). Every Hopover server runs them: tests/Api.Tests.ps1 for Hopover.ps1 on Windows, and linux/tests/test_api.py for linux/hopover_server.py on Linux. A change to the API changes this file, and every server, together.",
-    "'os' lists the servers a case is for ('windows', 'linux'); a case without it is for every server. Back up, its scan and Customize, and the administrator prompt are Windows-only until the Linux server has them.",
+    "'os' lists the servers a case is for ('windows', 'linux'); a case without it is for every server. Back up, its scan and Customize, and the administrator prompt are Windows-only until the Linux server has them. The page's own folder browser is Linux's: there may be no file dialog to show (no zenity or kdialog, or no display), as in the tests, whereas Windows always has one.",
     "Each case starts a fresh server for a user with nothing on record, whose Back up runs a stand-in for the real one: 'backup' says which. A scan (POST /api/scan) always runs a stand-in for Measure-Backup.ps1 that finds one app (Mozilla.Firefox), Windows Terminal's settings, Notepad++'s app data (2 MB) and Steam's (60 GB, a game), and no repos or dev tools. 'finishes' makes a pretend Backup and ends; 'waits' leaves a staging copy and a part-written Backup, then waits to be stopped; 'real' runs the server's real Back up. 'options' are written to the user's options file before the server starts.",
     "The elevated helper, which runs the steps that need administrator rights, is always a stand-in started without the administrator prompt. It acts as though another administrator approved the prompt, with Options of their own, and reports what it was given as the event { type: 'message', code: 'helper-given', details: { steps, devRoot } }, devRoot being the Option it read. For each step it runs, it sends step-started and step-finished and leaves a file in that step's folder of the Backup. With 'helper': 'declines' it stands for a declined prompt instead, and with 'helper': 'fails' for a helper that failed before its first step; either way it does nothing. With 'helper': 'waits' it starts its first step and works on it until the job ends, like an administrator step that takes a long time. Linux has no such helper (restore_linux.py asks for sudo itself): there 'helper': 'waits' runs a stand-in for restore_linux.py that starts a step and works on it until the job ends.",
     "Restore looks for Backups in one folder, '{backups}', instead of the PC's drives and the user's folders. It holds a fixture Backup (password 'correct horse battery') as 'Fixture PC.hopover.7z' and, renamed, as 'old/renamed.7z': its exports, and two app-data items of the pass the test runs in, app-fixture, which restores <LOCALAPPDATA>\\FixtureApp\\settings.txt on Windows, and app-waiting, whose app isn't installed. A Restore's 'steps' are the steps its pass as the user runs (the helper's two passes run none of Restore.ps1). '{userstep}' is the one that puts exactly one item on the to-do list from the fixture: app-data on Windows (app-waiting waits for its app), dev-extras on Linux (the two items are Windows app data, to copy by hand).",
@@ -488,6 +488,20 @@
         { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" } } } },
         { "request": { "method": "POST", "path": "/api/restore/finish" }, "expect": { "status": 200, "json": { "todo": { "copy": null, "items": [ { "code": "todo-*", "done": false } ] } } }, "files": { "absent": [ "{restore}/Fixture PC" ] } },
         { "request": { "method": "GET", "path": "/api/backups" }, "expect": { "status": 200, "json": { "backups": [ { "name": "Fixture PC" } ] } }, "files": { "present": [ "{backups}/Fixture PC.hopover.7z" ] } }
+      ]
+    },
+    {
+      "name": "browses the folders for a Backup where no file dialog can be shown",
+      "os": [ "linux" ],
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/pick-file", "body": { "start": "{backups}" } }, "expect": { "status": 200, "json": { "backup": null, "picker": false } } },
+        {
+          "request": { "method": "GET", "path": "/api/browse?path={backups}" },
+          "expect": { "status": 200, "json": { "path": "{backups}", "folders": [ { "name": "old", "path": "{backups}/old" } ], "backups": [ { "name": "Fixture PC", "path": "{backups}/Fixture PC.hopover.7z", "split": false } ], "places": [ { "kind": "home" } ] } }
+        },
+        { "request": { "method": "GET", "path": "/api/browse?path={backups}/old" }, "expect": { "status": 200, "json": { "parent": "{backups}", "folders": [], "backups": [ { "name": "renamed", "path": "{backups}/old/renamed.7z" } ] } } },
+        { "request": { "method": "GET", "path": "/api/browse?path=old" }, "expect": { "status": 400, "json": { "error": "folder-not-whole" } } },
+        { "request": { "method": "GET", "path": "/api/browse?path={missing}" }, "expect": { "status": 400, "json": { "error": "folder-not-found" } } }
       ]
     },
     {

@@ -688,10 +688,22 @@ const MSG = {
   'backup-damaged': d => `${d.path || d.name} isn't a Backup Hopover can open. It may be damaged, or not a Backup at all.`,
   'backup-newer': () => 'This Backup was made by a newer Hopover. Download the latest Hopover, and restore with that.',
   'backup-path-missing': () => 'Choose the Backup to restore.',
-  'backup-path-not-whole': d => `Give the Backup's whole path, starting with its drive, not "${d.path}".`,
-  'looking-for-backups': () => 'Looking for Backups on this PC\'s drives, and in Desktop, Documents, Downloads and OneDrive…',
-  'no-backups-found': () => 'Hopover found no Backup on this PC\'s drives or in your folders. Connect the drive it\'s on and look again, or use Choose file… for one kept anywhere else, or renamed.',
-  'restore-admin-note': () => 'Windows asks for administrator rights once, as the restore starts: choose Yes. Hopover then restores the drivers and Windows settings, your apps and their settings, then the app data that needs the apps installed first.',
+  'backup-path-not-whole': d => onLinux() ? `Give the Backup's whole path, starting with /, not "${d.path}".` : `Give the Backup's whole path, starting with its drive, not "${d.path}".`,
+  'looking-for-backups': () => onLinux() ? 'Looking for Backups on the mounted drives, and in Downloads…' : 'Looking for Backups on this PC\'s drives, and in Desktop, Documents, Downloads and OneDrive…',
+  'no-backups-found': () => `Hopover found no Backup ${onLinux() ? 'on the mounted drives or in Downloads' : 'on this PC\'s drives or in your folders'}. Connect the drive it's on and look again, or use Choose file… for one kept anywhere else, or renamed.`,
+  'restore-admin-note': () => onLinux() ? 'Hopover installs the Linux versions of your apps with the sudo password you typed when it started, so nothing asks for it again, then restores their settings and your developer setup. If you didn\'t give it, the steps that install apps fail, and the restore says which.'
+    : 'Windows asks for administrator rights once, as the restore starts: choose Yes. Hopover then restores the drivers and Windows settings, your apps and their settings, then the app data that needs the apps installed first.',
+  'restore-intro': () => onLinux() ? 'Hopover puts a Windows PC\'s Backup onto this Linux install: the Linux versions of your apps, their settings, and your developer setup. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.'
+    : 'Hopover puts a Backup onto this PC: your apps, their settings and data, and Windows\' settings. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.',
+  'linux-restore-only': () => 'On Linux, Hopover restores a Backup made on Windows. Backing up a Linux PC, and Check I\'m ready, come in a later version.',
+  'browse-title': () => 'Choose the Backup to restore',
+  'browse-up': () => 'Up a folder',
+  'browse-empty': () => 'No folders or 7-Zip files here.',
+  'browse-place-home': () => 'Home',
+  'browse-place-downloads': () => 'Downloads',
+  'folder-not-whole': d => `Give the folder's whole path, starting with /, not "${d.path}".`,
+  'folder-not-found': d => `There is no folder at ${d.path}.`,
+  'folder-not-readable': d => `Hopover can't open ${d.path}: ${d.reason}.`,
   'step-restore-open': () => 'Opening the Backup',
   'step-restore-unpack': () => 'Unpacking the Backup',
   'step-restore-admin-first': () => 'The steps that need administrator rights',
@@ -758,6 +770,8 @@ const kindText = k => MSG['kind-' + k] ? t('kind-' + k) : k;
 
 // ---------- home ----------
 let H = null;           // /api/state
+// Which server this is: Hopover.ps1 on Windows, or linux/hopover_server.py (its state says linux).
+function onLinux() { return !!(H && H.os === 'linux'); }
 let poll = null;        // the timer following a job
 
 function showHome() {
@@ -873,14 +887,18 @@ function renderHome(...kids) { document.getElementById('homeView').replaceChildr
 function renderHomeStart(note) {
   const last = H && H.lastJob;
   const card = (title, text, onclick) => el('button', { class: 'card', onclick }, el('strong', {}, title), el('span', {}, text));
+  // On Linux the page restores a Backup made on Windows; backing up a Linux PC comes later (#33).
+  const linux = onLinux();
   renderHome(
     el('h2', {}, 'What would you like to do?'),
-    el('div', { class: 'sub' }, 'Moving to a new PC, or reinstalling this one: back up first, check you are ready, then restore on the new install.'),
+    el('div', { class: 'sub' }, linux ? 'Moving from Windows to this Linux install: restore the Backup you made on the Windows PC.'
+      : 'Moving to a new PC, or reinstalling this one: back up first, check you are ready, then restore on the new install.'),
     el('div', { class: 'cards' },
-      card('Back up', 'Save this PC\'s apps, settings and files into one encrypted file that you keep somewhere safe.', () => renderBackupForm()),
-      card('Check I\'m ready', 'Before you wipe this PC: make sure the Backup is good and somewhere the wipe won\'t reach.', () => renderHomeStart(t('not-yet-ready-check'))),
+      linux ? null : card('Back up', 'Save this PC\'s apps, settings and files into one encrypted file that you keep somewhere safe.', () => renderBackupForm()),
+      linux ? null : card('Check I\'m ready', 'Before you wipe this PC: make sure the Backup is good and somewhere the wipe won\'t reach.', () => renderHomeStart(t('not-yet-ready-check'))),
       card('Restore', 'Put a Backup onto this PC: apps, settings and files.', () => renderRestoreForm())),
     note ? el('div', { class: 'note' }, note) : null,
+    linux ? el('div', { class: 'hint' }, t('linux-restore-only')) : null,
     todoSection(),
     last && last.status !== 'running' ? el('div', { class: 'note' },
       t('last-job', last) + ' ',
@@ -889,7 +907,37 @@ function renderHomeStart(note) {
 
 // ---------- Restore ----------
 const when = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); };
-const samePath = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+// Linux names files case by case; Windows doesn't.
+const samePath = (a, b) => !!a && !!b && (onLinux() ? a === b : a.toLowerCase() === b.toLowerCase());
+
+// Choose file… where there is no file dialog to show (Linux without zenity or kdialog, or without
+// a display): the page's own browser, a folder at a time from $start. $pick gets the Backup chosen.
+function browseForBackup(start, pick) {
+  const body = el('div', {}, el('div', { class: 'loading' }, 'Loading…'));
+  const box = modal(t('browse-title'), null, body);
+  let asked = 0;   // only the folder asked for last is shown, however the answers arrive
+  const open = async path => {
+    const mine = ++asked;
+    let r;
+    try { r = await (await api('/api/browse?path=' + encodeURIComponent(path || ''))).json(); }
+    catch (e) { if (mine !== asked) return; body.replaceChildren(el('div', { class: 'error' }, e.message), el('button', { class: 'btn small', onclick: () => open('') }, t('browse-place-home'))); return; }
+    if (mine !== asked) return;
+    const place = p => el('button', { class: 'btn small', onclick: () => open(p.path) }, p.kind === 'drive' ? p.name : t('browse-place-' + p.kind));
+    const rows = [
+      ...r.folders.map(f => el('div', { class: 'group-row', onclick: () => open(f.path) }, el('div', { class: 'body' }, `📁 ${f.name}`))),
+      ...r.backups.map(b => el('div', { class: 'group-row', onclick: () => { box.remove(); pick(b); } },
+        el('div', { class: 'body' }, el('div', {}, b.name), el('div', { class: 'hint mono' }, b.path)),
+        el('span', { class: 'size' }, [when(b.modified), size(b.size)].filter(x => x).join(' · ')))),
+    ];
+    body.replaceChildren(
+      el('div', { class: 'row' }, (r.places || []).map(place)),
+      el('div', { class: 'row', style: 'margin-top: 8px' },
+        r.parent ? el('button', { class: 'btn small', onclick: () => open(r.parent) }, t('browse-up')) : null,
+        el('span', { class: 'mono' }, r.path)),
+      rows.length ? el('div', { class: 'group-rows' }, rows) : el('div', { class: 'hint' }, t('browse-empty')));
+  };
+  open(start);
+}
 
 // Pick a Backup (found on the drives and in the user's folders, or chosen with the file dialog),
 // type its password once, and restore. $chosen keeps the pick when the page comes back to it.
@@ -924,6 +972,7 @@ function renderRestoreForm(chosen, problem) {
       const start = picked ? picked.path.replace(/[\\/][^\\/]*$/, '') : '';
       const r = await (await api('/api/pick-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start }) })).json();
       if (r.backup) { picked = r.backup; draw(); }
+      else if (r.picker === false) browseForBackup(start, b => { picked = b; draw(); });
     } catch (e) { say(e.message); }
     finally { choose.disabled = false; }
   } }, 'Choose file…');
@@ -939,7 +988,7 @@ function renderRestoreForm(chosen, problem) {
   } }, 'Restore');
   renderHome(
     el('h2', {}, 'Restore'),
-    el('div', { class: 'sub' }, 'Hopover puts a Backup onto this PC: your apps, their settings and data, and Windows\' settings. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.'),
+    el('div', { class: 'sub' }, t('restore-intro')),
     problem ? el('div', { class: 'error' }, problem) : null,
     el('div', { class: 'form' },
       el('div', { class: 'field' }, el('label', {}, 'Backup'), list,

@@ -192,6 +192,9 @@ class ServerTest(unittest.TestCase):
             LC_ALL="C.UTF-8",
         )
         p.env.pop("HOPOVER_OPTIONS", None)
+        # No display, so no file dialog: Choose file... opens the page's own folder browser.
+        p.env.pop("DISPLAY", None)
+        p.env.pop("WAYLAND_DISPLAY", None)
         return p
 
     def start_server(self, profile, waits=False):
@@ -483,6 +486,48 @@ class ServerOwnTests(ServerTest):
         self.assertEqual([p["details"] for p in problems], [{"exitCode": 3, "kind": "restore"}])
         self.assertEqual(done["job"]["status"], "finished", "the copy is kept to try again")
 
+    def with_stand_in_zenity(self, profile):
+        """A zenity on PATH that does what the file it returns says: choose (the renamed Backup),
+        cancel, or fail to open."""
+        bin_dir = profile.dir / "bin"
+        bin_dir.mkdir()
+        mode = profile.dir / "mode"
+        (bin_dir / "zenity").write_text(
+            "#!/bin/sh\n"
+            f'case "$(cat {mode})" in\n'
+            f"  choose) echo '{profile.backups / 'old' / 'renamed.7z'}' ;;\n"
+            "  cancel) exit 1 ;;\n"
+            "  *) echo 'cannot open display' >&2; exit 255 ;;\n"
+            "esac\n",
+            encoding="utf-8",
+        )
+        os.chmod(bin_dir / "zenity", 0o755)
+        profile.env["PATH"] = f"{bin_dir}:{profile.env['PATH']}"
+        return mode
+
+    def test_browses_the_folders_without_a_display_though_zenity_is_installed(self):
+        profile = self.new_profile()
+        self.with_stand_in_zenity(profile).write_text("choose", encoding="utf-8")
+        server = self.start_server(profile)
+        r = self.api(server, "POST", "/api/pick-file", {"start": str(profile.backups)})
+        self.assertEqual((r.json["backup"], r.json["picker"]), (None, False))
+
+    def test_chooses_a_file_in_the_desktop_s_dialog_and_browses_when_the_dialog_fails(self):
+        profile = self.new_profile()
+        mode = self.with_stand_in_zenity(profile)
+        chosen = profile.backups / "old" / "renamed.7z"
+        profile.env["DISPLAY"] = ":99"
+        server = self.start_server(profile)
+        answers = {}
+        for m in ("choose", "cancel", "fails"):
+            mode.write_text(m, encoding="utf-8")
+            r = self.api(server, "POST", "/api/pick-file", {"start": str(profile.backups)})
+            answers[m] = (r.json["backup"] and r.json["backup"]["path"], r.json["picker"])
+        self.assertEqual(
+            answers,
+            {"choose": (str(chosen), True), "cancel": (None, True), "fails": (None, False)},
+        )
+
     def test_opens_the_hopover_already_running_instead_of_starting_a_second_one(self):
         profile = self.new_profile()
         server = self.start_server(profile)
@@ -547,6 +592,7 @@ class StringTableTests(unittest.TestCase):
         r'\bcode="([a-z][a-z-]+)"',
         r'"code": "([a-z][a-z-]+)"',
         r'send_error_code\(\s*\d+,\s*"([a-z][a-z-]+)"',
+        r'return None, \("([a-z][a-z-]+)"',
         r'close_ended_job\(\s*[\w.]+,\s*"([a-z][a-z-]+)"',
         r'\.todo\(\s*"([a-z][a-z-]+)"',
     )

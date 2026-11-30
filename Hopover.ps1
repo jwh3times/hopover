@@ -419,7 +419,8 @@ function Invoke-Request($Ctx) {
         'POST /api/scan' { Start-ScanJob $Ctx }
         'POST /api/pick-folder' { Send-Json $Ctx @{ path = (Get-PickedFolder ([string]$body.start)) } }
         'GET /api/backups' { Send-Json $Ctx @{ backups = @(Get-FoundBackups) } }
-        'POST /api/pick-file' { Send-Json $Ctx @{ backup = (Get-PickedFile ([string]$body.start)) } }
+        # picker: Windows always has its file dialog (the Linux server may have none, and says so).
+        'POST /api/pick-file' { Send-Json $Ctx @{ backup = (Get-PickedFile ([string]$body.start)); picker = $true } }
         'POST /api/restore' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-RestoreJob $Ctx $body } }
         'POST /api/restore/finish' { Complete-HopoverRestore $Ctx }
         'POST /api/todo' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Set-HopoverTodo $Ctx $body } }

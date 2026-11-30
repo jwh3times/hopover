@@ -149,24 +149,9 @@ def find_in_places(places):
     return sorted(found, key=lambda b: b.modified, reverse=True)
 
 
-def picked_file(start):
-    """A Backup chosen in the desktop's file dialog (zenity, or kdialog on KDE): its entry, or
-    None when it was cancelled or there is no dialog to show."""
-    start = start if start and os.path.isdir(start) else os.path.expanduser("~")
-    if shutil.which("zenity"):
-        cmd = ["zenity", "--file-selection", "--title=Choose the Backup to restore"]
-        cmd += [f"--filename={start.rstrip('/')}/"]
-        cmd += ["--file-filter=Hopover Backups | *.hopover.7z *.hopover.7z.001"]
-        cmd += ["--file-filter=7-Zip files | *.7z *.7z.001", "--file-filter=All files | *"]
-    elif shutil.which("kdialog"):
-        cmd = ["kdialog", "--title", "Choose the Backup to restore", "--getopenfilename", start]
-        cmd += ["Hopover Backups (*.hopover.7z *.hopover.7z.001)"]
-    else:
-        return None
-    r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    path = r.stdout.strip()
-    if r.returncode != 0 or not path or not os.path.isfile(path):
-        return None
+def file_entry(path):
+    """A file the user chose, listed as a Backup: whatever it's called (a renamed Backup keeps its
+    own name), a split one's size being all its pieces."""
     st = os.stat(path)
     split = path.endswith(".001")
     size = (
@@ -176,6 +161,83 @@ def picked_file(start):
     )
     modified = datetime.fromtimestamp(st.st_mtime, timezone.utc)
     return backup_entry(backup.Found(backup.backup_name(path), path, size, split, modified))
+
+
+def file_dialog():
+    """The desktop's file dialog: zenity, or kdialog on KDE, when there is a display to show it
+    on; None otherwise, and the page browses the folders itself (/api/browse)."""
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return None
+    return next((d for d in ("zenity", "kdialog") if shutil.which(d)), None)
+
+
+def picked_file(start):
+    """A Backup chosen in the desktop's file dialog: (its entry, or None when it was cancelled;
+    whether there was a dialog to show)."""
+    dialog = file_dialog()
+    if not dialog:
+        return None, False
+    start = start if start and os.path.isdir(start) else os.path.expanduser("~")
+    if dialog == "zenity":
+        cmd = ["zenity", "--file-selection", "--title=Choose the Backup to restore"]
+        cmd += [f"--filename={start.rstrip('/')}/"]
+        cmd += ["--file-filter=Hopover Backups | *.hopover.7z *.hopover.7z.001"]
+        cmd += ["--file-filter=7-Zip files | *.7z *.7z.001", "--file-filter=All files | *"]
+    else:
+        cmd = ["kdialog", "--title", "Choose the Backup to restore", "--getopenfilename", start]
+        cmd += [
+            "Hopover Backups (*.hopover.7z *.hopover.7z.001)\n7-Zip files (*.7z *.7z.001)\nAll files (*)"
+        ]
+    r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    # Both end 1 when cancelled; anything else is a dialog that couldn't be shown, so the page
+    # browses the folders itself instead.
+    if r.returncode not in (0, 1):
+        return None, False
+    path = r.stdout.strip()
+    if r.returncode != 0 or not path or not os.path.isfile(path):
+        return None, True
+    return file_entry(path), True
+
+
+def browse(text):
+    """A folder as the page's own folder browser shows it, for Choose file... where there's no file
+    dialog: its folders (not hidden ones) and the 7-Zip files in it, which may be renamed Backups,
+    with places to jump to (home, Downloads and the mounted drives). An error code and its
+    details instead, for a folder that isn't a whole path or isn't there."""
+    home = Path(os.path.expanduser("~"))
+    path = os.path.expandvars(os.path.expanduser(text.strip())) if text.strip() else str(home)
+    if not os.path.isabs(path):
+        return None, ("folder-not-whole", {"path": path})
+    path = os.path.normpath(path)
+    try:
+        entries = sorted(os.scandir(path), key=lambda e: e.name.casefold())
+    except (FileNotFoundError, NotADirectoryError):
+        return None, ("folder-not-found", {"path": path})
+    except OSError as e:
+        return None, ("folder-not-readable", {"path": path, "reason": e.strerror or str(e)})
+    folders, backups = [], []
+    for e in entries:
+        if e.name.startswith("."):
+            continue
+        with contextlib.suppress(OSError):
+            if e.is_dir():
+                folders.append({"name": e.name, "path": e.path})
+            elif e.is_file() and e.name.lower().endswith((".7z", ".7z.001")):
+                backups.append(file_entry(e.path))
+    places = [{"kind": "home", "name": home.name, "path": str(home)}]
+    downloads = download_folder(home)
+    if downloads.is_dir():
+        places.append({"kind": "downloads", "name": downloads.name, "path": str(downloads)})
+    places += [{"kind": "drive", "name": d.name, "path": str(d)} for d in mounted_drives()]
+    parent = os.path.dirname(path)
+    listing = {
+        "path": path,
+        "parent": parent if parent != path else None,
+        "folders": folders,
+        "backups": backups,
+        "places": places,
+    }
+    return listing, None
 
 
 def _die_with_parent():
@@ -411,7 +473,14 @@ class Hopover:
             return req.send_json({"backups": self.found_backups()})
         if route == "POST /api/pick-file":
             start = str(body.get("start") or "") if isinstance(body, dict) else ""
-            return req.send_json({"backup": picked_file(start)})
+            entry, shown = picked_file(start)
+            # picker false: no dialog to show here, so the page browses the folders itself.
+            return req.send_json({"backup": entry, "picker": shown})
+        if route == "GET /api/browse":
+            listing, problem = browse((parse_qs(url.query).get("path") or [""])[0])
+            if problem:
+                return req.send_error_code(400, *problem)
+            return req.send_json(listing)
         if route in ("POST /api/restore", "POST /api/todo"):
             if not isinstance(body, dict):
                 return req.send_error_code(400, "not-json")
