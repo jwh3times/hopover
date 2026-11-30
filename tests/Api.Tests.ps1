@@ -22,6 +22,9 @@ BeforeAll {
     $Stub = Join-Path $PSScriptRoot 'fixtures\Stub-Backup.ps1'
     $StubHelper = Join-Path $PSScriptRoot 'fixtures\Stub-AdminSteps.ps1'
     $StubScan = Join-Path $PSScriptRoot 'fixtures\Stub-Scan.ps1'
+    $StubRestart = Join-Path $PSScriptRoot 'fixtures\Stub-Restart.ps1'
+    # Each user's RunOnce key, under one the tests remove at the end: never the real one.
+    $RunOnceRoot = 'HKCU:\Software\HopoverTests'
     $Shell = (Get-Process -Id $PID).Path
     Add-Type -AssemblyName System.Net.Http
     $Http = New-Object System.Net.Http.HttpClient
@@ -62,7 +65,7 @@ BeforeAll {
         Copy-Item -LiteralPath $FixtureBackup -Destination (Join-Path $d 'backups\Fixture PC.hopover.7z')
         Copy-Item -LiteralPath $FixtureBackup -Destination (Join-Path $d 'backups\old\renamed.7z')
         [pscustomobject]@{ Dir = $d; AppData = (Join-Path $d 'appdata'); Temp = (Join-Path $d 'temp'); Home = (Join-Path $d 'home'); Data = (Join-Path $d 'data')
-            Out = (Join-Path $d 'out'); Backups = (Join-Path $d 'backups') }
+            Out = (Join-Path $d 'out'); Backups = (Join-Path $d 'backups'); RunOnce = (Join-Path $RunOnceRoot "$(Split-Path -Leaf $d)\RunOnce") }
     }
 
     # Runs $Block with that user's per-user folders as the environment, then puts it back. $Mode
@@ -77,14 +80,18 @@ BeforeAll {
     }
 
     # Hopover.ps1 for that user, with the stand-in Back up unless $Real, and always the stand-in
-    # elevated helper; with $ProbeFile, the Ready check reads that probe fixture. Returns once it is
-    # serving.
-    function Start-Server($Where, [string]$Mode = 'finishes', [switch]$Real, [string]$HelperMode, [string]$ProbeFile) {
+    # elevated helper, the user's scratch RunOnce key and the stand-in for restarting Windows; with
+    # $ProbeFile, the Ready check reads that probe fixture, with $RestartAfter a Restore acts as
+    # though that step asked for a restart, and -Resume starts it as the RunOnce entry does. Returns
+    # once it is serving.
+    function Start-Server($Where, [string]$Mode = 'finishes', [switch]$Real, [string]$HelperMode, [string]$ProbeFile, [string]$RestartAfter, [switch]$Resume) {
         $port = Get-Random -Minimum 20000 -Maximum 45000
         $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', """$Hopover""", '-NoBrowser', '-Port', $port, '-AdminHelper', """$StubHelper""", '-ScanScript', """$StubScan""",
-            '-SearchFolder', """$($Where.Backups)""")
+            '-SearchFolder', """$($Where.Backups)""", '-RunOnceKey', """$($Where.RunOnce)""", '-RestartScript', """$StubRestart""")
         if (-not $Real) { $arguments += @('-BackupScript', """$Stub""") }
         if ($ProbeFile) { $arguments += @('-ProbeFile', """$ProbeFile""") }
+        if ($RestartAfter) { $arguments += @('-RestartAfter', $RestartAfter) }
+        if ($Resume) { $arguments += '-Resume' }
         $p = Invoke-AsUser $Where { Start-Process -FilePath $Shell -ArgumentList $arguments -WindowStyle Hidden -PassThru } $Mode $HelperMode
         $file = Join-Path $Where.AppData 'Hopover\server.json'
         $deadline = (Get-Date).AddSeconds(60)
@@ -152,6 +159,7 @@ BeforeAll {
         if ($step.request -and $step.request.PSObject.Properties.Name -contains 'body') { $step.request.body = ConvertTo-WindowsSeparator $step.request.body }
         if ($step.expect -and $step.expect.PSObject.Properties.Name -contains 'json') { $step.expect.json = ConvertTo-WindowsSeparator $step.expect.json }
         if ($step.files) { $step.files = ConvertTo-WindowsSeparator $step.files }
+        if ($step.make) { $step.make = ConvertTo-WindowsSeparator $step.make }
         $step
     }
     function ConvertTo-WindowsSeparator($Value) {
@@ -190,17 +198,19 @@ BeforeAll {
             [IO.File]::WriteAllText($probeFile, $text, $Utf8)
         }
         $stubMode = if ($Case.backup) { $Case.backup } else { 'finishes' }
-        $server = Start-Server $where $stubMode -Real:($stubMode -eq 'real') -HelperMode ([string]$Case.helper) -ProbeFile $probeFile
+        $restartAfter = if ($Case.restartAfter) { ([string]$Case.restartAfter).Replace('{userstep}', $vars.userstep) } else { '' }
+        $server = Start-Server $where $stubMode -Real:($stubMode -eq 'real') -HelperMode ([string]$Case.helper) -ProbeFile $probeFile -RestartAfter $restartAfter
         try {
             $n = 0
             foreach ($raw in @($Case.steps)) {
                 $n++
                 if ($raw.restart) {
                     Stop-Server $server
-                    $server = Start-Server $where $stubMode -Real:($stubMode -eq 'real') -HelperMode ([string]$Case.helper) -ProbeFile $probeFile
+                    $server = Start-Server $where $stubMode -Real:($stubMode -eq 'real') -HelperMode ([string]$Case.helper) -ProbeFile $probeFile -RestartAfter $restartAfter -Resume:([bool]$raw.resume)
                     continue
                 }
                 $step = Expand-Step $raw $vars
+                foreach ($m in @($step.make | Where-Object { $_ })) { New-Item -ItemType Directory -Path $m -Force | Out-Null }
                 $r = $step.request
                 $token = -not ($r.PSObject.Properties.Name -contains 'token' -and $r.token -eq $false)
                 $body = if ($r.PSObject.Properties.Name -contains 'body') { $r.body } else { $null }
@@ -254,6 +264,10 @@ BeforeAll {
         } while ((Get-Date) -lt $deadline)
         throw "Job $Id didn't get there in a minute: $(ConvertTo-Json -InputObject $r -Depth 6 -Compress)"
     }
+}
+
+AfterAll {
+    if (Test-Path -LiteralPath $RunOnceRoot) { Remove-Item -LiteralPath $RunOnceRoot -Recurse -Force }
 }
 
 Describe 'The page API (api-cases.json)' {
@@ -365,6 +379,70 @@ Describe 'Check I''m ready, from the latest check that finished' {
             @($view.check.copies) | Should -Be @('Q:\Older.hopover.7z')
             $view.latest.id | Should -Be '20260101-000001-bbbbbb'
             $view.latest.status | Should -Be 'failed' -Because 'it ended with the server that ran it'
+        } finally { Stop-Server $server }
+    }
+}
+
+Describe 'A Restore that waits for Windows to restart' {
+    It 'starts Hopover with -Resume from RunOnce as you sign in, and removes the entry once it carries on' {
+        $where = New-Profile
+        $server = Start-Server $where -RestartAfter 'app-data'
+        try {
+            $res = Invoke-Api $server 'POST' '/api/restore' @{ path = (Join-Path $where.Backups 'Fixture PC.hopover.7z'); password = 'correct horse battery'; steps = @('app-data') }
+            $res.Status | Should -Be 200 -Because $res.Text
+            [void](Wait-HopoverJob $server $res.Json.job.id { param($r) $r.job.status -ne 'running' })
+            (Get-ItemProperty -LiteralPath $where.RunOnce -Name 'Hopover').Hopover | Should -BeExactly """$(Join-Path $root 'Hopover.cmd')"" -Resume"
+            Stop-Server $server
+            $server = Start-Server $where -Resume
+            Get-ItemProperty -LiteralPath $where.RunOnce -Name 'Hopover' -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        } finally { Stop-Server $server }
+    }
+
+    It 'carries on from the page, once asked, when no RunOnce entry will' {
+        $where = New-Profile
+        $server = Start-Server $where -RestartAfter 'app-data'
+        try {
+            $res = Invoke-Api $server 'POST' '/api/restore' @{ path = (Join-Path $where.Backups 'Fixture PC.hopover.7z'); password = 'correct horse battery'; steps = @('app-data') }
+            $waited = $res.Json.job.id
+            [void](Wait-HopoverJob $server $waited { param($r) $r.job.status -ne 'running' })
+            # As after a sign-in that ran the entry but didn't get Hopover going.
+            Remove-ItemProperty -LiteralPath $where.RunOnce -Name 'Hopover'
+            (Invoke-Api $server 'GET' '/api/state').Json.restart.runOnce | Should -BeFalse
+            (Invoke-Api $server 'POST' '/api/restart/carry-on' @{}).Json.error | Should -Be 'confirm-needed'
+            $on = Invoke-Api $server 'POST' '/api/restart/carry-on' @{ confirm = $true }
+            $on.Status | Should -Be 200 -Because $on.Text
+            $done = Wait-HopoverJob $server $on.Json.job.id { param($r) $r.job.status -ne 'running' }
+            $done.job.status | Should -Be 'finished' -Because (ConvertTo-Json -InputObject $done.events -Depth 6)
+            (Invoke-Api $server 'GET' "/api/jobs/$waited/events?since=0").Json.job.status | Should -Be 'finished'
+            (Invoke-Api $server 'GET' '/api/state').Json.restart | Should -BeNullOrEmpty
+        } finally { Stop-Server $server }
+    }
+}
+
+Describe 'Finishing a to-do item ("I''ve opened it, finish it")' {
+    It 'leaves the item unticked when running its step again fails' {
+        $where = New-Profile
+        $server = Start-Server $where
+        try {
+            $res = Invoke-Api $server 'POST' '/api/restore' @{ path = (Join-Path $where.Backups 'Fixture PC.hopover.7z'); password = 'correct horse battery'; steps = @('app-data') }
+            [void](Wait-HopoverJob $server $res.Json.job.id { param($r) $r.job.status -ne 'running' })
+            # A step Restore.ps1 doesn't know: running it again fails before it starts.
+            $file = Join-Path $where.AppData 'Hopover\todo.json'
+            $todo = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+            $todo.items[0].step = 'nothing-like-it'
+            [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $todo -Depth 8), $Utf8)
+            $id = $todo.items[0].id
+            $on = Invoke-Api $server 'POST' '/api/todo/finish' @{ id = $id }
+            $on.Status | Should -Be 200 -Because $on.Text
+            $done = Wait-HopoverJob $server $on.Json.job.id { param($r) $r.job.status -ne 'running' }
+            $end = @($done.events | Where-Object { $_.type -eq 'job-finished' })[0]
+            $end.code | Should -Be 'restore-finished-step'
+            $end.details.PSObject.Properties.Name | Should -Contain 'done'
+            $end.details.done | Should -BeFalse
+            # Still on the list, unticked: ticked, it would be the last, and the list would be gone.
+            $left = @((Invoke-Api $server 'GET' '/api/state').Json.todo.items | Where-Object { $_.id -eq $id })
+            $left.Count | Should -Be 1
+            $left[0].done | Should -BeFalse
         } finally { Stop-Server $server }
     }
 }

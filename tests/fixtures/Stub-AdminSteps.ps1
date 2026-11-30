@@ -23,7 +23,9 @@ param(
     [string]$OptionsFile,
     [string]$EventLog,
     [string]$LogFile,
-    [int]$JobPid
+    [int]$JobPid,
+    [string]$After,
+    [string]$RestartAfter
 )
 
 # First, before anything slow: a declined prompt ends at once.

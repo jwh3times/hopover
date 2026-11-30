@@ -628,7 +628,7 @@ const MSG = {
   'backup-exists': d => `There is already a Backup called "${d.name}" in ${d.path}. Choose another name.`,
   'password-too-short': () => 'The password needs at least 8 characters.',
   'passwords-differ': () => 'The two passwords are different.',
-  'confirm-needed': () => 'Stopping needs a confirmation.',
+  'confirm-needed': () => 'That needs a confirmation first.',
   'job-not-found': () => 'Hopover has nothing on record by that name.',
   'not-json': () => 'Hopover got a request it couldn\'t read.',
   'not-found': () => 'Hopover doesn\'t know that request.',
@@ -643,7 +643,7 @@ const MSG = {
   'step-extras': () => 'Archiving app data and other files',
   'step-drivers': () => 'Saving drivers',
   'step-pack': () => 'Packing and encrypting the Backup',
-  'last-job': d => `Last ${t('kind-' + d.kind)}, "${d.name}": ${{ finished: 'finished', failed: 'didn\'t finish', stopped: 'stopped' }[d.status] || d.status}.`,
+  'last-job': d => `Last ${t('kind-' + d.kind)}, "${d.name}": ${{ finished: 'finished', failed: 'didn\'t finish', stopped: 'stopped', restart: 'waiting for Windows to restart' }[d.status] || d.status}.`,
   'working': d => `Working… ${d.percent}%. You can close this tab; opening Hopover again comes back here.`,
   'stop-title': d => `Stop the ${t('kind-' + d.kind)}?`,
   'stop-text': d => d.kind === 'restore' ? 'What Hopover has restored so far stays. You can restore again afterwards, and it carries on.'
@@ -727,6 +727,27 @@ const MSG = {
   'step-restore-app-data': () => 'Your apps\' data',
   'step-restore-docker-volumes': () => 'Docker volumes',
   'restore-try-again': () => 'Try again',
+  // a Restore that needs Windows to restart, and a step run again to finish a to-do item
+  'restore-restart-needed': d => `Windows needs to restart to finish ${stepText(d.step, 'restore')}${RESTART_WHY[d.why] ? ` (${RESTART_WHY[d.why]})` : ''}, so the rest of the restore waits. Save your work, then restart: once you sign in again, Hopover opens and carries on by itself.`,
+  'restore-resumed': d => `Carrying on the restore of "${d.name}" after the restart, from the step after ${stepText(d.after, 'restore')}.`,
+  'restore-carried-on': () => 'Carried on after the restart.',
+  'restore-copy-gone': d => `The unpacked copy of "${d.name}" is gone, so nothing was restored. Restore the Backup again.`,
+  'restore-finishing': d => `Running ${stepText(d.step, 'restore')} again, to finish it.`,
+  'restore-finished-step': d => d.done ? `${stepText(d.step, 'restore')}: done.` : `${stepText(d.step, 'restore')} still waits on something: the to-do list says what.`,
+  'restart-waiting': () => 'A restore is waiting for Windows to restart. Restart first, or stop that restore.',
+  'restart-not-needed': () => 'Nothing is waiting for Windows to restart.',
+  'restart-waiting-note': d => `The restore of "${d.name}" is waiting for Windows to restart, to finish ${stepText(d.step, 'restore')}. ` +
+    (d.runOnce ? 'Once you sign in again, Hopover opens and carries on by itself.' : 'If you\'ve restarted since, carry on now.'),
+  'carry-on-now': () => 'Carry on now',
+  'restart-now': () => 'Restart now…',
+  'restart-title': () => 'Restart Windows now?',
+  'restart-text': () => 'Save your work in other apps first: Windows closes them. Once you sign in again, Hopover opens and carries on with the restore.',
+  'restart-confirm': () => 'Restart',
+  'restarting': () => 'Windows is restarting. Once you sign in again, Hopover opens and carries on.',
+  'todo-not-finishable': () => 'That item isn\'t one Hopover can finish: do it yourself, then tick it.',
+  'copy-gone': () => 'The unpacked copy is gone, so Hopover can\'t run that step again. Restore the Backup again.',
+  'todo-finish': () => 'I\'ve opened it, finish it',
+  'todo-finish-installed': () => 'I\'ve installed them, finish it',
   // the to-do list a Restore leaves
   'todo-title': () => 'Still to do after your restore',
   'todo-intro': () => 'Only you can do these. Tick each one when it\'s done; Hopover shows this list until every item is ticked.',
@@ -740,10 +761,12 @@ const MSG = {
   'todo-gh-login': () => 'Sign in to GitHub: run gh auth login.',
   'todo-repos-local-files': d => `Put back your repos' gitignored local files, listed in ${d.file}.`,
   'todo-patches': d => `Apply the uncommitted changes from the old PC, saved as patches in ${d.path}: git -C <repo> apply <file>.patch`,
-  'todo-dev-tools': d => `Install ${(d.tools || []).join(', ')}, then restore again for their packages.`,
+  'todo-dev-tools': d => `Install ${(d.tools || []).join(', ')}${d.finish ? '' : ', then restore again'}, for their packages.`,
   'todo-claude': () => 'Claude Code: sign in, reinstall your skills and plugins, and add back your projects\' MCP servers.',
   'todo-codex': () => 'Codex: sign in, and reinstall your skills.',
-  'todo-app-data-waiting': d => `Install the apps these belong to (or open them once), then restore again: ${(d.items || []).join(', ')}.`,
+  'todo-app-data-waiting': d => `Install the apps these belong to (or open them once)${d.finish ? '' : ', then restore again'}: ${(d.items || []).join(', ')}.`,
+  'todo-open-terminal': d => `Open Windows Terminal once, so it makes its settings folder for yours to go in${d.finish ? '' : ', then restore again'}.`,
+  'todo-start-docker': d => `Start Docker Desktop${d.finish ? '' : ', then restore again'}, so Hopover can put back your ${d.volumes === 1 ? 'Docker volume' : `${d.volumes} Docker volumes`}.`,
   'todo-secrets': d => `Set these ${d.scope === 'machine' ? 'system' : 'user'} environment variables from your password manager: ${(d.names || []).join(', ')}.`,
   // what a Restore onto Linux leaves (restore_linux.py)
   'todo-linux-not-preferred': d => `${d.app} was installed as ${d.kind}, not your preferred kind of package: ${d.why}`,
@@ -836,6 +859,8 @@ const SERVICE = { onedrive: 'OneDrive', dropbox: 'Dropbox', 'google-drive': 'Goo
 const service = s => SERVICE[s] || s;
 const ago = h => h < 1 ? 'less than an hour' : `${Math.round(h)} hour${Math.round(h) === 1 ? '' : 's'}`;
 const bytes = b => b ? size(b) : 'nothing';
+// Why a step needs Windows to restart (Restore.ps1's Request-Restart).
+const RESTART_WHY = { drivers: 'a driver finishes installing then', features: 'a Windows feature finishes turning on then', installer: 'an app finishes installing then' };
 const groupText = id => MSG['group-' + id] ? t('group-' + id) : id;
 function t(code, details) { const f = MSG[code]; return f ? f(details || {}) : code; }
 // A step's words, the kind of job's own first: a Restore's drivers step installs them.
@@ -957,6 +982,41 @@ document.getElementById('btnBack').onclick = async () => {
   window.scrollTo(0, 0);
   if (closeCustomizeThen) closeCustomizeThen();
 };
+// Restart now, confirmed: for a restore waiting for Windows to restart.
+function confirmRestart() {
+  let box = null;
+  const go = el('button', { class: 'btn primary', onclick: async () => {
+    go.disabled = true;
+    try {
+      await api('/api/restart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
+      box.remove();
+      renderHome(el('div', { class: 'ok-box' }, t('restarting')));
+    } catch (e) { toast(e.message, true); go.disabled = false; }
+  } }, t('restart-confirm'));
+  box = modal(t('restart-title'), null, el('div', {},
+    el('p', {}, t('restart-text')),
+    el('div', { class: 'buttons' }, go, el('button', { class: 'btn', onclick: () => box.remove() }, 'Not yet'))));
+}
+
+// Carry on now: the restore waiting for a restart, when no RunOnce entry will carry it on.
+async function carryOn() {
+  try { followJob((await (await api('/api/restart/carry-on', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) })).json()).job); }
+  catch (e) { toast(e.message, true); }
+}
+
+// Stops the restore waiting for a restart, confirmed: nothing then carries it on after sign-in.
+function confirmStopWaiting(id) {
+  let box = null;
+  const stop = el('button', { class: 'btn primary', onclick: async () => {
+    stop.disabled = true;
+    try { await api(`/api/jobs/${encodeURIComponent(id)}/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) }); box.remove(); startHome(); }
+    catch (e) { toast(e.message, true); stop.disabled = false; }
+  } }, 'Stop it');
+  box = modal(t('stop-title', { kind: 'restore' }), null, el('div', {},
+    el('p', {}, t('stop-text', { kind: 'restore' })),
+    el('div', { class: 'buttons' }, stop, el('button', { class: 'btn', onclick: () => box.remove() }, 'Keep it waiting'))));
+}
+
 function renderHome(...kids) { document.getElementById('homeView').replaceChildren(el('div', { class: 'home' }, ...kids)); window.scrollTo(0, 0); }
 
 function renderHomeStart(note) {
@@ -973,6 +1033,11 @@ function renderHomeStart(note) {
       linux ? null : card('Check I\'m ready', 'Before you wipe this PC: make sure the Backup is good and somewhere the wipe won\'t reach.', () => renderReady()),
       card('Restore', 'Put a Backup onto this PC: apps, settings and files.', () => renderRestoreForm())),
     note ? el('div', { class: 'note' }, note) : null,
+    H && H.restart ? el('div', { class: 'warn' }, t('restart-waiting-note', H.restart),
+      el('div', { class: 'buttons' },
+        H.restart.runOnce ? el('button', { class: 'btn primary', onclick: confirmRestart }, t('restart-now'))
+          : el('button', { class: 'btn primary', onclick: carryOn }, t('carry-on-now')),
+        el('button', { class: 'btn', onclick: () => confirmStopWaiting(H.restart.job) }, 'Stop this restore…'))) : null,
     linux ? el('div', { class: 'hint' }, t('linux-restore-only')) : null,
     todoSection(),
     last && last.status !== 'running' ? el('div', { class: 'note' },
@@ -1086,13 +1151,22 @@ function todoSection() {
     const td = H && H.todo;
     if (!td) { box.replaceChildren(); return; }
     const rows = (td.items || []).map(i => {
-      const tick = el('input', { type: 'checkbox', checked: i.done, 'aria-label': t(i.code, i.details) });
+      // With a button the words need not say to restore again.
+      const words = t(i.code, { ...(i.details || {}), finish: !!(i.finish && td.copy) });
+      const tick = el('input', { type: 'checkbox', checked: i.done, 'aria-label': words });
       tick.onchange = async () => {
         tick.disabled = true;
         try { H.todo = (await (await api('/api/todo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: i.id, done: tick.checked }) })).json()).todo; draw(); }
         catch (e) { toast(e.message, true); tick.checked = !tick.checked; tick.disabled = false; }
       };
-      return el('label', { class: 'group-row' + (i.done ? ' done' : '') }, tick, el('div', { class: 'body' }, t(i.code, i.details)));
+      // One that waits on an app opened (or installed) once runs its step again, from the copy.
+      const finish = i.finish && !i.done && td.copy ? el('button', { class: 'btn small', onclick: async e => {
+        e.preventDefault();
+        finish.disabled = true;
+        try { followJob((await (await api('/api/todo/finish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: i.id }) })).json()).job); }
+        catch (err) { toast(err.message, true); finish.disabled = false; }
+      } }, t(i.code === 'todo-dev-tools' ? 'todo-finish-installed' : 'todo-finish')) : null;
+      return el('label', { class: 'group-row' + (i.done ? ' done' : '') }, tick, el('div', { class: 'body' }, words), finish);
     });
     const finish = el('button', { class: 'btn primary', onclick: async () => {
       finish.disabled = true;
@@ -1412,7 +1486,8 @@ function followJob(job, from) {
       else if (e.type === 'step-started') steps.set(e.step, { step: e.step, done: false });
       else if (e.type === 'step-finished') steps.set(e.step, { step: e.step, done: true, ok: e.ok !== false });
       else if (e.type === 'percent') percent = e.percent;
-      else if (e.type === 'message') notes.push(e);
+      // The restart a step asked for is said once, by how the job ended.
+      else if (e.type === 'message' && e.code !== 'restore-restart-needed') notes.push(e);
       else if (e.type === 'item') files.push(e);
       else if (e.type === 'job-finished') end = e;
     }
@@ -1427,17 +1502,19 @@ function followJob(job, from) {
         el('span', {}, stepText(s.step, job.kind)))),
       ...notes.map(n => el('li', { class: 'note-line' }, el('span', { class: 'mark' }, '!'), el('span', {}, (n.step ? stepText(n.step, job.kind) + ': ' : '') + say(n)))),
       ...(files.length > 1 ? files.map(f => el('li', {}, el('span', { class: 'mark' }, '·'), el('span', { class: 'mono' }, say(f)))) : []));
-    result.replaceChildren(end ? el('div', { class: end.ok ? 'ok-box' : 'error' }, say(end)) : '');
+    result.replaceChildren(end ? el('div', { class: end.ok ? 'ok-box' : current.status === 'restart' ? 'warn' : 'error' }, say(end)) : '');
     // Rebuilt only when the job's state changes, so a click never lands on a button just replaced.
     if (shownRunning !== running) {
       shownRunning = running;
       // A Restore the password or the Backup's place stopped goes back to its form, the Backup still picked.
       const retry = !running && job.kind === 'restore' && end && RETRY.includes(end.code);
+      const restart = !running && current.status === 'restart';
       const backup = (from && from.backup) || (job.backup ? { name: job.name, path: job.backup } : null);
       buttons.replaceChildren(...(running
         ? [el('button', { class: 'btn', onclick: confirmStop }, 'Stop…')]
         : [retry ? el('button', { class: 'btn primary', onclick: () => renderRestoreForm(backup) }, t('restore-try-again')) : null,
-           el('button', { class: retry ? 'btn' : 'btn primary', onclick: () => startHome() }, 'Back to the start')].filter(b => b)));
+           restart ? el('button', { class: 'btn primary', onclick: confirmRestart }, t('restart-now')) : null,
+           el('button', { class: retry || restart ? 'btn' : 'btn primary', onclick: () => startHome() }, 'Back to the start')].filter(b => b)));
     }
   };
   let shownRunning = null;

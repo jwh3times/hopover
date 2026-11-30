@@ -133,7 +133,9 @@ def write_job(folder, job):
 
 
 def job_status(events):
-    """A job's status from its events: running until a job-finished event says how it ended."""
+    """A job's status from its events: running until a job-finished event says how it ended. A
+    Restore that stopped for Windows to restart is waiting for it (restart), as lib/Jobs.ps1 says;
+    a Restore on Linux never does."""
     end = next((e for e in reversed(events) if e.get("type") == "job-finished"), None)
     if not end:
         return "running"
@@ -141,6 +143,8 @@ def job_status(events):
         return "finished"
     if end.get("code") == "job-stopped":
         return "stopped"
+    if end.get("code") == "restore-restart-needed":
+        return "restart"
     return "failed"
 
 

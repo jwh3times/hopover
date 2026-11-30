@@ -37,7 +37,14 @@
         -Pass last      elevated, once the apps are installed: app-data only
         -EventLog       append each step's progress to this job event log (lib\Jobs.ps1)
         -TodoFile       write what's left for you to do here, as message codes (lib\Todo.ps1)
+        -RestartFile    when a step needs Windows to restart, write { step, why } here
+        -After <step>   carry on after this step, as the page does after a restart
+        -RestartAfter   for tests: act as though this step needed Windows to restart
     Each pass keeps to the plan, and says nothing about running again from another prompt.
+
+    When a step needs Windows to restart (a driver or a Windows feature says so, or an installer
+    exits with 3010), the run stops after it: restart, then restore again. Every step is safe to
+    run again, and Restore on Hopover's page carries on by itself after you sign in.
 
     <data>\restore-plan.json (written by Show-RestorePlan.ps1) lists steps and
     items to skip. Anything it doesn't list is restored.
@@ -61,7 +68,10 @@ param(
     [switch]$IgnorePlan,
     [ValidateSet('', 'first', 'user', 'last')][string]$Pass = '',
     [string]$EventLog,
-    [string]$TodoFile
+    [string]$TodoFile,
+    [string]$RestartFile,
+    [string]$After,
+    [string]$RestartAfter
 )
 
 $ErrorActionPreference = 'Continue'
@@ -129,12 +139,22 @@ $Manual   = New-Object System.Collections.Generic.List[string]
 $script:TodoList = New-Object System.Collections.Generic.List[object]
 
 # Something only you can do: printed at the end, and with -TodoFile kept for the page's to-do list
-# as a message code and its details (the page's string table words it). The list is named by its
-# scope: PowerShell looks names up through the callers, and a step's own $todo would hide it.
-function Add-Todo([string]$Code, $Details, [string]$Text) {
+# as a message code and its details (the page's string table words it), with the step it came from
+# and whether it ran elevated. -Finish marks one that waits on you opening or installing something:
+# once you have, running that step again finishes it ("I've opened it, finish it" on the page).
+# The list is named by its scope: PowerShell looks names up through the callers, and a step's own
+# $todo would hide it.
+$script:CurrentStep = $null
+function Add-Todo([string]$Code, $Details, [string]$Text, [switch]$Finish) {
     $Manual.Add($Text)
-    $script:TodoList.Add([ordered]@{ code = $Code; details = $(if ($null -ne $Details) { $Details } else { @{} }); text = $Text })
+    $script:TodoList.Add([ordered]@{ code = $Code; details = $(if ($null -ne $Details) { $Details } else { @{} }); text = $Text
+        step = $script:CurrentStep; elevated = [bool]$IsAdmin; finish = [bool]$Finish })
 }
+
+# A step that needs Windows to restart before what follows it can work says why (a message code's
+# detail: drivers, features, installer). The run stops after that step.
+$script:RestartWhy = $null
+function Request-Restart([string]$Why) { if (-not $DryRun) { $script:RestartWhy = $Why } }
 if ($EventLog) { . (Join-Path $scriptDir 'lib\Jobs.ps1') }
 function Send-Event { if ($EventLog) { Add-JobEvent -Path $EventLog @args } }
 
@@ -246,7 +266,11 @@ $StepList = @(
 @{ Name = 'drivers'; Admin = $true; Text = 'Install exported drivers'; Run = {
     $dir = Join-Path $MigrationRoot 'drivers'
     if (-not @(Get-ChildItem -LiteralPath $dir -Recurse -Filter *.inf -ErrorAction SilentlyContinue).Count) { return "skipped: no drivers in $dir" }
-    [void](Invoke-Change "pnputil /add-driver $dir\*.inf /subdirs /install" { pnputil /add-driver "$dir\*.inf" /subdirs /install | Select-Object -Last 4 | ForEach-Object { Write-Host "    $_" } })
+    [void](Invoke-Change "pnputil /add-driver $dir\*.inf /subdirs /install" {
+        pnputil /add-driver "$dir\*.inf" /subdirs /install | Select-Object -Last 4 | ForEach-Object { Write-Host "    $_" }
+        # 3010: ERROR_SUCCESS_REBOOT_REQUIRED, a driver that finishes installing after a restart.
+        if ($LASTEXITCODE -eq 3010) { Request-Restart 'drivers' }
+    })
     Add-Todo 'todo-drivers' @{} 'Drivers: install current GPU and chipset drivers from the vendors; the exported copies are a fallback.'
     'done' } }
 
@@ -285,7 +309,8 @@ $StepList = @(
     if ($PlanSkip['features']) { $skip += @($PlanSkip['features'] | ForEach-Object { "feature:$_" }) }
     $script:PlanHits += $skip.Count
     if ($DryRun) { Write-Host '  would: Set-WindowsPreferences.ps1 -Apply' -ForegroundColor DarkCyan; return 'dry run' }
-    & (Join-Path $scriptDir 'Set-WindowsPreferences.ps1') -Apply -Dir (Join-Path $S 'windows') -Skip $skip
+    $applied = & (Join-Path $scriptDir 'Set-WindowsPreferences.ps1') -Apply -Dir (Join-Path $S 'windows') -Skip $skip
+    if (@($applied | Where-Object { $_.RestartNeeded }).Count) { Request-Restart 'features' }
     'done' } }
 
 @{ Name = 'winget'; Admin = $false; Text = 'Install apps with winget'; Run = {
@@ -306,7 +331,10 @@ $StepList = @(
         [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $w -Depth 10), $Utf8)
     }
     [void](Invoke-Change "winget import $(Split-Path -Leaf $file) (already-installed apps are skipped)" {
-        winget import -i $file --accept-package-agreements --accept-source-agreements --disable-interactivity
+        winget import -i $file --accept-package-agreements --accept-source-agreements --disable-interactivity | Tee-Object -Variable said
+        # An installer that needs a restart to finish: winget's own codes for it (0x8A150109,
+        # 0x8A15010A), Windows' 3010, or its words when import reports the apps one by one.
+        if ($LASTEXITCODE -in 3010, -1978334967, -1978334966 -or (@($said) -match 'restart (your|the) (PC|computer|device)').Count) { Request-Restart 'installer' }
     })
     Update-SessionPath
     Add-Todo 'todo-apps-by-hand' @{ file = (Join-Path $DataDir 'Installed-Apps-Catalog.md') } 'Apps: install the "Not Available via winget" list in Installed-Apps-Catalog.md by hand.'
@@ -318,7 +346,7 @@ $StepList = @(
     if (-not (Test-Tool choco)) {
         [void](Invoke-Change 'install Chocolatey with winget' { winget install --id Chocolatey.Chocolatey -e --accept-package-agreements --accept-source-agreements --disable-interactivity })
         Update-SessionPath
-        if (-not (Test-Tool choco) -and -not $DryRun) { return 'FAILED: Chocolatey not installed; open a new elevated prompt and rerun -Steps choco' }
+        if (-not (Test-Tool choco) -and -not $DryRun) { return 'FAILED: Chocolatey not installed; restore again (it starts a new elevated prompt)' }
     }
     # Skip Windows hotfixes and Chocolatey's own plumbing; dependencies come back on their own.
     $ids = @(([xml](Get-Content -LiteralPath $cfg -Raw)).packages.package | ForEach-Object id |
@@ -326,7 +354,11 @@ $StepList = @(
     $have = if (Test-Tool choco) { @(choco list --limit-output 2>$null | ForEach-Object { ($_ -split '\|')[0] }) } else { @() }
     $todo = @($ids | Where-Object { $have -notcontains $_ })
     if (-not $todo.Count) { return 'done: all installed' }
-    [void](Invoke-Change "choco install $($todo -join ' ')" { choco install @todo -y --no-progress | Select-Object -Last 5 | ForEach-Object { Write-Host "    $_" } })
+    [void](Invoke-Change "choco install $($todo -join ' ')" {
+        choco install @todo -y --no-progress | Select-Object -Last 5 | ForEach-Object { Write-Host "    $_" }
+        # 3010 and 1641: a package that needs, or started, a restart.
+        if ($LASTEXITCODE -in 3010, 1641) { Request-Restart 'installer' }
+    })
     Update-SessionPath
     'done' } }
 
@@ -383,7 +415,7 @@ $StepList = @(
     }
     # The dev-extras step puts them back; say so only when this run doesn't run it.
     if ($repos.Count -and $RunNames -notcontains 'dev-extras') {
-        Add-Todo 'todo-repos-local-files' @{ file = (Join-Path $S 'dev\repos.md') } "Repos: put back gitignored local files with -Steps dev-extras (listed in settings\dev\repos.md)."
+        Add-Todo 'todo-repos-local-files' @{ file = (Join-Path $S 'dev\repos.md') } "Repos: put back gitignored local files by restoring again (they're listed in settings\dev\repos.md)."
     }
     "cloned $cloned, already there $skipped" + $(if ($notes.Count) { '; ' + ($notes -join '; ') } else { '' }) } }
 
@@ -455,7 +487,7 @@ $StepList = @(
     foreach ($m in $psList) {
         if (-not (Get-Module -ListAvailable -Name $m)) { [void](Invoke-Change "Install-Module $m -Scope CurrentUser" { Install-Module $m -Scope CurrentUser -Force }) }
     }
-    if ($missing.Count) { Add-Todo 'todo-dev-tools' @{ tools = @($missing) } "Dev packages: install $($missing -join ', ') and rerun -Steps dev-packages." }
+    if ($missing.Count) { Add-Todo 'todo-dev-tools' @{ tools = @($missing) } "Dev packages: install $($missing -join ', '), then restore again." -Finish }
     ($done -join ', ') + $(if ($missing.Count) { "; waiting on: $($missing -join ', ')" } else { '' }) } }
 
 @{ Name = 'vscode'; Admin = $false; Text = 'VS Code extensions and settings'; Run = {
@@ -477,7 +509,10 @@ $StepList = @(
 
 @{ Name = 'terminal'; Admin = $false; Text = 'Windows Terminal settings'; Run = {
     $dst = Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState'
-    if (-not (Test-Path -LiteralPath $dst)) { return 'skipped: open Windows Terminal once, then rerun -Steps terminal' }
+    if (-not (Test-Path -LiteralPath $dst)) {
+        Add-Todo 'todo-open-terminal' @{} 'Windows Terminal: open it once, then restore again for its settings.' -Finish
+        return 'skipped: open Windows Terminal once, then restore again'
+    }
     Copy-Config (Join-Path $S 'terminal\settings.json') (Join-Path $dst 'settings.json') } }
 
 @{ Name = 'claude'; Admin = $false; Text = 'Claude Code config, memory, MCP servers'; Run = {
@@ -538,7 +573,7 @@ $StepList = @(
         if (Expand-Extra (Join-Path $Extras $i.File) $into) { $done += $i.Name }
     }
     if ($waiting.Count) {
-        Add-Todo 'todo-app-data-waiting' @{ items = @($waitingNames); elevated = $IsAdmin } "App data waiting on the app or drive: $($waiting -join ', '). Install/launch it, then rerun -Steps app-data$(if ($IsAdmin) { ' (elevated)' })"
+        Add-Todo 'todo-app-data-waiting' @{ items = @($waitingNames); elevated = $IsAdmin } "App data waiting on the app or drive: $($waiting -join ', '). Install it (or open it once), then restore again." -Finish
     }
     $otherNote = if ($other) { "; $other item(s) for the $(if ($IsAdmin) { 'normal' } else { 'elevated' }) pass" } else { '' }
     "restored $($done.Count)$(if ($waiting.Count) { ", waiting on $($waiting.Count)" })$otherNote" } }
@@ -549,7 +584,10 @@ $StepList = @(
     if (-not $tgz.Count) { return 'skipped: no volume archives' }
     $up = $false
     if (Test-Tool docker) { docker info --format '{{.ServerVersion}}' 2>$null | Out-Null; $up = ($LASTEXITCODE -eq 0) }
-    if (-not $up) { return 'skipped: start Docker Desktop, then rerun -Steps docker-volumes' }
+    if (-not $up) {
+        Add-Todo 'todo-start-docker' @{ volumes = $tgz.Count } 'Docker: start Docker Desktop, then restore again for its volumes.' -Finish
+        return 'skipped: start Docker Desktop, then restore again'
+    }
     $have = @(docker volume ls --format '{{.Name}}' 2>$null)
     $n = 0
     foreach ($t in $tgz) {
@@ -608,8 +646,10 @@ if ($List) {
 }
 
 $known = @($StepList | ForEach-Object { $_.Name })
-$unknown = @($Steps | Where-Object { $_ -ne 'all' -and $known -notcontains $_ })
+$unknown = @($Steps + @($After, $RestartAfter | Where-Object { $_ } | ForEach-Object { $_.ToLower() }) | Where-Object { $_ -ne 'all' -and $known -notcontains $_ })
 if ($unknown.Count) { throw "Unknown step(s): $($unknown -join ', '). Run with -List." }
+# -After: the steps up to that one ran before a restart.
+$afterIndex = if ($After) { $known.IndexOf($After.ToLower()) } else { -1 }
 
 if (-not (Test-Path -LiteralPath $S)) { throw "No settings folder at $S. Put your data folder there (or pass -DataDir / set HOPOVER_DATA)." }
 if (-not (Test-Path -LiteralPath $MigrationRoot)) {
@@ -636,7 +676,9 @@ $explicit = $Steps -notcontains 'all'
 $AfterApps = @('app-data')
 $deferred = @()
 $RunNames = @()
+$Restart = $null
 foreach ($step in $StepList) {
+    if ($known.IndexOf($step.Name) -le $afterIndex) { continue }
     if ($explicit -and $Steps -notcontains $step.Name) { continue }
     if ($Pass -eq 'first' -and $AfterApps -contains $step.Name) { continue }
     if ($Pass -eq 'last' -and $AfterApps -notcontains $step.Name) { continue }
@@ -650,7 +692,9 @@ foreach ($step in @($StepList | Where-Object { $RunNames -contains $_.Name })) {
     Write-Host "== $($step.Name): $($step.Text)" -ForegroundColor Cyan
     Send-Event -Type 'step-started' -Step $step.Name
     $script:PlanHits = 0
+    $script:CurrentStep = $step.Name
     try { $status = [string](& $step.Run | Select-Object -Last 1) } catch { $status = "FAILED: $($_.Exception.Message)" }
+    $script:CurrentStep = $null
     if (-not $status) { $status = 'done' }
     if ($script:PlanHits) { $status += "; $($script:PlanHits) item(s) skipped by plan" }
     $Results.Add([pscustomobject]@{ Step = $step.Name; Status = $status })
@@ -658,6 +702,18 @@ foreach ($step in @($StepList | Where-Object { $RunNames -contains $_.Name })) {
     $failed = $status -like 'FAILED*'
     if ($failed) { Send-Event -Type 'message' -Step $step.Name -Code 'restore-step-failed' -Details @{ status = $status } }
     Send-Event -Type 'step-finished' -Step $step.Name -Ok (-not $failed)
+    # What comes next may need what this step finishes only once Windows restarts.
+    $why = if ($script:RestartWhy) { $script:RestartWhy } elseif ($RestartAfter -and $step.Name -eq $RestartAfter.ToLower()) { 'test' } else { $null }
+    if ($why) {
+        $Restart = [ordered]@{ step = $step.Name; why = $why }
+        Send-Event -Type 'message' -Step $step.Name -Code 'restore-restart-needed' -Details $Restart
+        if ($RestartFile) { [IO.File]::WriteAllText($RestartFile, (ConvertTo-Json -InputObject $Restart), $Utf8) }
+        break
+    }
+}
+if ($Restart) {
+    Write-Host ''
+    Write-Host "Windows needs to restart to finish $($Restart.step) ($($Restart.why)), so the steps after it wait. Restart, then restore again: every step is safe to run again, and Restore on Hopover's page carries on by itself after you sign in." -ForegroundColor Yellow
 }
 if ($TodoFile) { [IO.File]::WriteAllText($TodoFile, (ConvertTo-Json -InputObject @($script:TodoList.ToArray()) -Depth 6), $Utf8) }
 

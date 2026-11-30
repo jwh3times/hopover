@@ -5,9 +5,12 @@ Backup's files unencrypted, passwords and keys included: the copy is kept so ste
 and deleted on "I'm done" or when the last item is ticked.
 
     { "backup": { "name", "path" }, "restored": "<UTC time>", "copy": "<folder>" | null,
-      "copyBytes": n, "items": [ { "id", "code", "details", "done" } ] }
+      "copyBytes": n, "items": [ { "id", "code", "details", "done", "step", "elevated", "finish" } ] }
 
-An item's code names a message in the page's string table, and its details fill it in.
+An item's code names a message in the page's string table, and its details fill it in. step is
+the restore step that left it, elevated whether that step ran with administrator rights, and
+finish whether running the step again finishes it ("I've opened it, finish it" on the page), as in
+lib/Todo.ps1. restore_linux.py leaves none of them yet, so they are None and False here.
 restore_linux.py --todo-file writes the items; restore_job.py gathers them here.
 """
 
@@ -84,46 +87,54 @@ def is_unpacked_copy(folder):
     return full.startswith(root + os.sep)
 
 
-def save_restore_todo(backup_path, copy, items):
+def _item(item_id, item, done):
+    """An item as the list keeps it. One from before the step fields has a None step."""
+    return {
+        "id": item_id,
+        "code": item.get("code"),
+        "details": item.get("details") or {},
+        "done": done,
+        "step": item.get("step") or None,
+        "elevated": bool(item.get("elevated")),
+        "finish": bool(item.get("finish")),
+    }
+
+
+def save_restore_todo(backup_path, copy, items, step=None, elevated=False):
     """The to-do list of a Restore of `backup_path` from the unpacked copy `copy`. `items` are the
     restore's items ({ code, details, text }); one listed twice is kept once. An item already on
     the list keeps its tick. With `items` None the list keeps the items it has: a Restore records
     its copy as soon as it's unpacked, so a Restore that ends early still leaves it for I'm done.
-    The list names one copy: an earlier Restore's copy of another Backup is deleted here, since
-    nothing would ever delete it otherwise."""
+    With `step`, only that step ran again, in one pass (with administrator rights when
+    `elevated`): the other items stay as they were, and those that step left in that pass and
+    leaves no more are ticked. The list names one copy: an earlier Restore's
+    copy of another Backup is deleted here, since nothing would ever delete it otherwise."""
     old = read_todo()
     before = {str(i.get("id")): bool(i.get("done")) for i in (old or {}).get("items") or []}
     if old and old.get("copy") and copy and old["copy"] != copy and is_unpacked_copy(old["copy"]):
         shutil.rmtree(old["copy"], ignore_errors=True)
+    fresh = [i for i in items or [] if isinstance(i, dict) and i.get("code")]
+    new = {todo_id(i["code"], i.get("details") or {}) for i in fresh}
     listed = []
-    if items is None and old:
-        listed = [
-            {
-                "id": str(i["id"]),
-                "code": i.get("code"),
-                "details": i.get("details"),
-                "done": bool(i.get("done")),
-            }
-            for i in old.get("items") or []
-            if i.get("id")
-        ]
     seen = set()
-    for i in items or []:
-        if not isinstance(i, dict) or not i.get("code"):
-            continue
-        details = i.get("details") or {}
-        item_id = todo_id(i["code"], details)
+    if (items is None or step) and old:
+        for i in old.get("items") or []:
+            if not i.get("id"):
+                continue
+            item_id = str(i["id"])
+            done = bool(i.get("done"))
+            # The step ran again and left this no more: done.
+            same_pass = bool(i.get("elevated")) == bool(elevated)
+            if step and i.get("step") == step and same_pass and item_id not in new:
+                done = True
+            seen.add(item_id)
+            listed.append(_item(item_id, i, done))
+    for i in fresh:
+        item_id = todo_id(i["code"], i.get("details") or {})
         if item_id in seen:
             continue
         seen.add(item_id)
-        listed.append(
-            {
-                "id": item_id,
-                "code": i["code"],
-                "details": details,
-                "done": before.get(item_id, False),
-            }
-        )
+        listed.append(_item(item_id, i, before.get(item_id, False)))
     todo = {
         "backup": {"name": backup.backup_name(backup_path), "path": str(backup_path)},
         "restored": jobs.now_utc(),
@@ -189,6 +200,8 @@ def todo_state():
             "code": i.get("code"),
             "details": i.get("details"),
             "done": bool(i.get("done")),
+            "step": i.get("step") or None,
+            "finish": bool(i.get("finish")),
         }
         for i in todo.get("items") or []
     ]

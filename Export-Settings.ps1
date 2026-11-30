@@ -367,7 +367,7 @@ $drives = foreach ($v in (Get-Volume -ErrorAction SilentlyContinue | Where-Objec
 }
 $drives = @($drives)
 $md  = "# Drive layout$NL$NL"
-$md += "Give the new partitions the same letters and labels so paths in app settings keep working. ``Restore.ps1 -Steps drive-letters`` (elevated) reassigns letters by matching labels.$NL$NL"
+$md += "Give the new partitions the same letters and labels so paths in app settings keep working. The restore (Restore on Hopover's page, or ``Restore.ps1`` elevated) reassigns letters by matching labels.$NL$NL"
 $md += "| Letter | Label | FS | Size GB | Used GB | Disk | Model | Bus |$NL| --- | --- | --- | --- | --- | --- | --- | --- |$NL"
 foreach ($d in $drives) { $md += "| $($d.Letter): | $(Escape-Md $d.Label) | $($d.FileSystem) | $($d.SizeGB) | $($d.UsedGB) | $($d.Disk) | $(Escape-Md $d.Model) | $($d.BusType) |$NL" }
 $md += "${NL}USB-bus drives are external: unplug them before installing Windows so the installer can't touch them.$NL"
