@@ -7,9 +7,13 @@
 - Repo root: `uv run ruff format --check .`, only when a `*.py` file or `pyproject.toml` changed,
   fixed by `uv run ruff format .`.
 - Repo root: `uv run ruff check .`, only when a `*.py` file or `pyproject.toml` changed.
-- Repo root: `uv run shellcheck linux/restore-linux.sh && bash -n linux/restore-linux.sh`, only
-  when a `*.sh` file changed.
-- Repo root: `uv run python -m unittest discover -s linux/tests`, only when `linux/` changed.
+- Repo root: `uv run shellcheck hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh`,
+  then `for f in hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh; do bash -n "$f"; done`,
+  only when a `*.sh` file changed.
+- Repo root: `uv run python -m unittest discover -s linux/tests`, only when `linux/`,
+  `tests/api-cases.json` or `ui/index.html` changed (`linux/tests/test_api.py` runs the API cases
+  against the Linux page server and checks the page's string table; its server tests skip on
+  Windows, and CI's `linux` job runs them).
 - Repo root: `uv run --isolated --no-project --python 3.10 python -m unittest discover -s linux/tests`,
   with the same condition: the unit tests on the 3.10 floor, without touching the project's venv.
 - Repo root: `powershell -NoProfile -File tests/Invoke-PowerShellChecks.ps1`, only when a `*.ps1`

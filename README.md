@@ -3,7 +3,7 @@
 **Hop your setup over to a fresh install.** Capture a Windows PC's apps, settings and data before a reinstall, then rebuild it with as little hand work as possible:
 
 - **onto a fresh Windows install** with **Restore** on Hopover's page (`Hopover.cmd`), or `Restore.ps1`, or
-- **onto Linux** (Ubuntu, Debian, Linux Mint, Pop!_OS, Fedora, Arch, CachyOS and other apt, dnf or pacman distros) with `linux/restore-linux.sh`, which translates your Windows apps into the closest Linux packages.
+- **onto Linux** (Ubuntu, Debian, Linux Mint, Pop!_OS, Fedora, Arch, CachyOS and other apt, dnf or pacman distros) with **Restore** on Hopover's page (`hopover.sh`), or `linux/restore-linux.sh`, which translate your Windows apps into the closest Linux packages.
 
 Nothing here is specific to one person. Everything about *you* lives in a separate **data folder**, usually your own private companion repo checked out at `data\`.
 
@@ -53,7 +53,7 @@ To keep the data somewhere else, pass `-DataDir <folder>` to any script, or set 
   ```
 
   From a PowerShell window, `.\<Script>.ps1` works too. **From bash** (Git Bash, or `!` in Claude Code), `./<Script>.ps1` fails with a syntax error because bash can't run PowerShell; use `powershell -ExecutionPolicy Bypass -File ./<Script>.ps1`. List options take comma-separated values, e.g. `-Steps winget,vscode`.
-- **Linux:** bash and an apt, dnf or pacman distro with Python 3.10 or newer (Ubuntu 22.04, Debian 12, Fedora 35 and later all ship it). `restore-linux.sh` installs `python3` and `curl` itself if they're missing, and for a Backup 7-Zip (the distro's `7zip` package, or `p7zip` where there is none, as on Fedora 41 and 42), and stops if `python3` is older than 3.10.
+- **Linux:** bash and an apt, dnf or pacman distro with Python 3.10 or newer (Ubuntu 22.04, Debian 12, Fedora 35 and later all ship it). `hopover.sh` and `restore-linux.sh` install `python3` and `curl` themselves if they're missing, and 7-Zip (the distro's `7zip` package, or `p7zip` where there is none, as on Fedora 41 and 42; `restore-linux.sh` only for a Backup), and stop if `python3` is older than 3.10. Hopover's page also needs a browser, and uses `zenity` or `kdialog` for **Choose file…** where there is one.
 
 ## Quick start
 
@@ -99,7 +99,15 @@ Each run does only the steps that suit that kind of prompt and skips anything al
 
 ### On Linux
 
-With the drive that holds your Backup mounted:
+The simplest way, with a Backup: get Hopover onto the Linux install (the release zip, unzipped, or a clone; a copy beside the Backup on its drive works too), open a terminal and paste one line, with the path of the Hopover folder:
+
+```bash
+bash "/media/$USER/USB/Hopover/hopover.sh"
+```
+
+It asks for your sudo password once and opens Hopover's page in your browser. Click **Restore**, pick the Backup, type its password, and leave the terminal open until the restore is done. Its start page then shows what's left for you to do. See [hopover.sh](#hopoversh-linux).
+
+From the command line instead, with the drive that holds your Backup mounted:
 
 ```bash
 git clone https://github.com/jwh3times/hopover.git ~/hopover
@@ -143,12 +151,12 @@ Hopover's options live in `%LOCALAPPDATA%\Hopover\options.json` (on Linux, `~/.c
 | `appData.include` / `exclude` / `custom` | Backup-Extras | Optional app-data items to add, items to drop, and your own folders (see [catalog/app-data.json](catalog/app-data.json)) |
 | `backup.provider`, `backup.maxRemainingMB` | Test-WipeReady | The cloud backup service that keeps your files while a Backup leaves them out: `auto` (Backblaze if installed), `backblaze` or `none`; how much may still be uploading |
 | `confirm` | Test-WipeReady | Extra lines for its "confirm yourself" list |
-| `linux.devRoot` | restore-linux.sh | Where repos are cloned on Linux (default `~/dev`) |
-| `linux.prefer` | restore-linux.sh | Order of install sources (default `vendor`, `distro`, `portable`, `flatpak`) |
-| `linux.aur` | restore-linux.sh | `auto` (use yay/paru if installed) or `never` |
-| `linux.flatpak` | restore-linux.sh | `false` to never use Flathub |
-| `linux.nodeMajor` | restore-linux.sh | Node.js major version for the NodeSource repo |
-| `linux.extra`, `linux.skip` | restore-linux.sh | Catalog keys or winget ids to add, or to leave out, on Linux only |
+| `linux.devRoot` | Linux restore | Where repos are cloned on Linux (default `~/dev`) |
+| `linux.prefer` | Linux restore | Order of install sources (default `vendor`, `distro`, `portable`, `flatpak`) |
+| `linux.aur` | Linux restore | `auto` (use yay/paru if installed) or `never` |
+| `linux.flatpak` | Linux restore | `false` to never use Flathub |
+| `linux.nodeMajor` | Linux restore | Node.js major version for the NodeSource repo |
+| `linux.extra`, `linux.skip` | Linux restore | Catalog keys or winget ids to add, or to leave out, on Linux only |
 
 ## Windows scripts
 
@@ -185,7 +193,7 @@ Makes a **Backup**: one file, `<name>.hopover.7z`, holding what the scripts belo
 - **Your data folder is only read.** The staging folder (under `%TEMP%`, or `-StagingDir`) is removed afterwards, and an existing Backup with the same name is never overwritten.
 - **Options:** `-Destination` (default: the `migrationRoot` option), `-Name` (default `<PC name> <yyyy-mm-dd>`), `-NoEncryption`, `-Steps catalog,settings,extras,drivers` (default: all), `-SplitMB` (write pieces of that size, `.001`, `.002`, ...), `-StagingDir`, `-DataDir`, `-EventLog <file>` (also append progress events to that file, one JSON object per line; Hopover's page runs it this way).
 
-To restore on a new Windows PC: **Restore** on Hopover's page (see [Hopover.cmd](#hopovercmd-and-hopoverps1-both)), or `.\Restore.ps1 -Backup "E:\<name>.hopover.7z"` (see [Restore.ps1](#restoreps1-new-windows-pc)). On Linux: `linux/restore-linux.sh --backup <file>` (see [Linux restore](#linux-restore)).
+To restore on a new Windows PC: **Restore** on Hopover's page (see [Hopover.cmd](#hopovercmd-and-hopoverps1-both)), or `.\Restore.ps1 -Backup "E:\<name>.hopover.7z"` (see [Restore.ps1](#restoreps1-new-windows-pc)). On Linux: **Restore** on Hopover's page (see [hopover.sh](#hopoversh-linux)), or `linux/restore-linux.sh --backup <file>` (see [Linux restore](#linux-restore)).
 
 ### Measure-Backup.ps1 (old PC)
 
@@ -354,9 +362,27 @@ Restores a Backup in one go, with one administrator prompt: what **Restore** on 
 - **Run it from a normal PowerShell.** From one opened as administrator it restores nothing, since your own steps would belong to Administrators.
 - **Options:** `-Backup <file>` (required: a `.hopover.7z`, a split one's `.001`, or a renamed one), `-EventLog <file>` (also append progress events to that file, one JSON object per line; Hopover's page runs it this way). It takes no `-DataDir`: everything comes from the Backup.
 
+## hopover.sh (Linux)
+
+Hopover's page on Linux, in your browser: the same page as `Hopover.cmd` on Windows, served by `linux/hopover_server.py` (Python 3.10+, standard library only). On Linux it has **Restore**, of a Backup made on Windows; **Back up** and **Check I'm ready** come in a later version. A file manager can't be counted on to run a script from a USB drive, so you start it by pasting one line into a terminal, with the path of the Hopover folder:
+
+```bash
+bash "/media/$USER/USB/Hopover/hopover.sh"
+```
+
+- **Run it as your normal user,** not with sudo: it refuses to run under sudo, since what Hopover writes must belong to you.
+- **The sudo password, once.** It asks for it as it starts, and keeps it fresh while Hopover runs, so a long Restore never stops to ask again. Without it (you don't give it, or there's no sudo), Hopover carries on and never asks again: the steps that install apps fail, the restore says which, and your settings and files are still restored.
+- **What it needs.** It installs `python3`, `curl` and 7-Zip where they're missing, with the distro's package manager, and stops if `python3` is older than 3.10. `linux/bootstrap.sh` does this for both `hopover.sh` and `restore-linux.sh`.
+- **Restore** lists the Backups it finds, newest first, with their dates and sizes: in the top folder and the `Hopover` folder of every mounted drive (`/media/<user>/<drive>`, `/media/<drive>`, `/run/media/<user>/<drive>`, `/mnt/<drive>`), in your Downloads folder (the one `XDG_DOWNLOAD_DIR` names, two folders deep), and in the Hopover folder and the one it is in. **Choose file…** opens the desktop's file dialog (`zenity`, or `kdialog` on KDE) for a Backup kept anywhere else, or renamed; where there is no dialog to show (neither is installed, there's no display, or the dialog fails to open), the page browses the folders itself, showing folders and 7-Zip files, with shortcuts to Home, Downloads and the mounted drives. Pick one, type its password and click **Restore**: it runs `linux/restore_job.py` as a job, which opens the Backup (a wrong password, or a Backup made by a newer Hopover, stops it before anything is unpacked), unpacks it to `~/.local/share/hopover/restore/<Backup name>` (or reuses that copy, as `restore-linux.sh --backup` does), then runs the [Linux restore](#linux-restore) against the copy, with the plan and the Options the Backup carries. Its sudo uses the password `hopover.sh` asked for, and never waits on a prompt.
+- **The to-do list.** What a Restore leaves for you (apps with no Linux version, apps that didn't install or aren't in the catalog, sign-ins, config files set aside to merge by hand) stays on Hopover's start page, every time it opens, until you tick each item; restoring again keeps what you ticked. It is kept in `~/.local/state/hopover/todo.json` (under `$XDG_STATE_HOME` if set), with the jobs, and only you can read that folder. The list also shows the unpacked copy, which holds the Backup's files unencrypted: Hopover deletes it when you click **I'm done** or tick the last item, never while a Restore is running, and never a folder it didn't unpack.
+- **It runs in the background.** Closing the browser tab doesn't stop it, and opening the page again shows how it's going. Closing the terminal, or **Stop…** confirmed on the page, ends it, with everything it started.
+- **One Hopover at a time.** Starting it again while it runs opens the running one's page.
+- It's served on `http://127.0.0.1` only (from port 8765, or one of the next ten), and every request to its API needs a token that changes each run, in the address Hopover opens with `xdg-open`, not in the page. Hopover makes no network request of its own, except installing what it needs and, when it restores, your apps.
+- **Options:** `--port <n>`, `--no-browser` (`hopover.sh` passes them on to `linux/hopover_server.py`).
+
 ## Linux restore
 
-`linux/restore-linux.sh` (a small bash bootstrap) runs `linux/restore_linux.py` (Python 3.10+, standard library only).
+`linux/restore-linux.sh` (a small bash bootstrap) runs `linux/restore_linux.py` (Python 3.10+, standard library only). **Restore** on Hopover's page runs the same `restore_linux.py` (see [hopover.sh](#hopoversh-linux)).
 
 **From a Backup** (`--backup <file>`, a `.hopover.7z` or a split one's `.001`): each run asks once for the password of an encrypted Backup, or reads it from standard input when a program pipes it in (`... | linux/restore-linux.sh --backup <file>`). The password reaches 7-Zip only on its standard input, never a command line. A wrong password, or a Backup made by a newer Hopover, stops the restore before anything is unpacked. Then it unpacks the Backup to `~/.local/share/hopover/restore/<Backup name>` (under `$XDG_DATA_HOME` if set; only you can read it) and restores from there, with the plan and the Options the Backup carries. A rerun reuses that copy; `--dry-run` unpacks to a temporary folder and removes it at the end. The copy holds the Backup's files unencrypted, passwords and keys included: delete it once the restore is finished (the restore prints the command). `linux/backup.py` is the Backup module that does this (find, test and unpack), with the distro's 7-Zip (`7z`, `7zz` on Ubuntu 22.04 and Debian 12, or p7zip's `7za`); run `python3 linux/backup.py --help` to use it on its own.
 
@@ -381,7 +407,7 @@ Restores a Backup in one go, with one administrator prompt: what **Restore** on 
 
 Package names are checked against the distro's repos before they're chosen, so a package your release doesn't have falls through to the next method. Vendor repos that don't publish for a brand-new release yet fall back to the newest one they do. Apps with no Linux version are listed with alternatives; launchers that run through something else are mapped to it (Battle.net and the EA app to Lutris, Epic and GOG to Heroic). Windows-only runtimes (Visual C++, .NET Desktop, DirectX, ...) are skipped.
 
-**Options:** `--backup <file>` (instead of `--data` and `--extras`), `--dry-run`, `--refresh` (with `--dry-run`: refresh package metadata so names are checked; needs sudo), `--steps`, `--only <ids>`, `--data`, `--extras`, `--dev-root`, `--prefer`, `--no-flatpak`, `--aur auto|never`, `--no-overwrite`, `--ignore-plan`, `--report <file>`, `--list` (each step with its group). Every run writes a Markdown report (default `~/hopover-linux-<timestamp>.md`).
+**Options:** `--backup <file>` (instead of `--data` and `--extras`), `--dry-run`, `--refresh` (with `--dry-run`: refresh package metadata so names are checked; needs sudo), `--steps`, `--only <ids>`, `--data`, `--extras`, `--dev-root`, `--prefer`, `--no-flatpak`, `--aur auto|never`, `--no-overwrite`, `--ignore-plan`, `--report <file>`, `--list` (each step with its group). Every run writes a Markdown report (default `~/hopover-linux-<timestamp>.md`). `--event-log <file>` and `--todo-file <file>` are how Hopover's page runs it: its progress as job events (and sudo that never asks for a password, using the one `hopover.sh` asked for), and what's left for you to do as the to-do list's items.
 
 **Config files written for Windows.** Copied settings that refer to Windows paths or programs (`.ps1` hooks, `C:\` paths) are saved beside the target as `*.windows.*` for you to merge, rather than copied over a working Linux config. Instruction files (`CLAUDE.md`, `AGENTS.md`) are copied, with a note to review them.
 
@@ -423,19 +449,20 @@ Hopover is free software under the [GNU Affero General Public License v3.0](LICE
 | Path | What |
 | --- | --- |
 | `Hopover.cmd`, `*.ps1` | Hopover's launcher, and the Windows scripts above |
+| `hopover.sh` | Hopover's launcher on Linux (see [hopover.sh](#hopoversh-linux)) |
 | `lib\Common.ps1` | Shared helpers (data folder, Options) |
 | `lib\Server.ps1`, `lib\Jobs.ps1` | The localhost page server, and the jobs (Back up and the scan before it, and Restore) it runs in the background with their progress events; a job's steps that need administrator rights run in `Invoke-AdminSteps.ps1`, behind one prompt |
 | `lib\Todo.ps1` | The to-do list a Restore leaves on Hopover's page, with the unpacked copy it deletes on **I'm done** |
 | `lib\Backup.ps1`, `lib\7zip.json` | The Backup module (make, test, find and unpack Backups) and the pinned 7-Zip it uses |
 | `lib\Plan.ps1` | The restore plan: every item a restore would put back, with its size and group, the groups found and turning them off, what a Back up leaves out, and the plan's part of the page API that both page servers share |
 | `lib\version.txt` | A placeholder that `git archive` fills with the tag, so a release zip records its version in each Backup's `hopover.json` (a clone asks `git describe` instead) |
-| `ui\index.html` | The page `Hopover.ps1` and `Show-RestorePlan.ps1` serve |
+| `ui\index.html` | The page `Hopover.ps1`, `Show-RestorePlan.ps1` and, on Linux, `linux/hopover_server.py` serve |
 | `ui\favicon.svg`, `ui\icons\` | The Hopover mark, which the page carries inline as its favicon, and the PNG set and `favicon.ico` rendered from it |
 | `catalog\` | App-data locations, the groups of a Backup, and the Linux translation tables |
-| `linux\` | `restore-linux.sh`, `restore_linux.py`, `backup.py` (the Backup module on Linux: find, test and unpack), and `tests\` |
+| `linux\` | `restore-linux.sh`, `restore_linux.py`, `backup.py` (the Backup module on Linux: find, test and unpack), `hopover_server.py` (the page's server on Linux), `restore_job.py` (a Restore from the page), `jobs.py` and `todo.py` (its jobs and to-do list), `bootstrap.sh` (what `hopover.sh` and `restore-linux.sh` share), and `tests\` |
 | `config.example.json` | Every option with its default; the starting point for `data\config.json` |
 | `CHECKLIST.md` | The step-by-step wipe and reinstall checklist |
-| `tests\` | Pester tests for the Windows scripts, `api-cases.json` (the page API's request and response cases, which every Hopover server must pass), and `Invoke-PowerShellChecks.ps1` (parse, lint, test) |
+| `tests\` | Pester tests for the Windows scripts, `api-cases.json` (the page API's request and response cases, which every Hopover server must pass; `linux/tests/test_api.py` runs them on Linux), and `Invoke-PowerShellChecks.ps1` (parse, lint, test) |
 | `pyproject.toml`, `uv.lock`, `PSScriptAnalyzerSettings.psd1` | Pinned lint and format tools for development (the tool itself needs none) |
 | `CHANGELOG.md`, `changelog.d\`, `VERSION` | Release notes, stamped when each change merges, and the release line |
 | `AGENTS.md`, `CLAUDE.md`, `docs\`, `scripts\`, `.agents\`, `.claude\` | Guidance, settings, decisions and scripts for coding agents working on this repo |

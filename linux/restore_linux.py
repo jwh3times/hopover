@@ -10,6 +10,10 @@ Run it through restore-linux.sh, which installs python3, curl and 7-Zip first if
     linux/restore-linux.sh --backup <file>             # do it (asks for sudo when needed)
     linux/restore-linux.sh --list                      # list the steps
 
+Restore on Hopover's page (hopover.sh) runs it too, through restore_job.py, against the
+unpacked copy, with --event-log (its progress as job events, and sudo that never prompts)
+and --todo-file (what's left for the user, as message codes for the page's to-do list).
+
 --backup asks for the Backup's password (or reads it from standard input), refuses a
 wrong one or a Backup made by a newer Hopover before unpacking anything, then unpacks
 it to ~/.local/share/hopover/restore/<Backup name> (linux/backup.py) and restores from

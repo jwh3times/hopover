@@ -18,6 +18,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 | `Test-WipeReady.ps1` | old PC | The Ready check for a Backup: exits 0 only when a copy survives the wipe and opens with its password, it was made in the last day, your files are backed up somewhere, and every repo is pushed. |
 | `Restore.ps1` | new Windows | Does the scriptable setup. Run it once elevated and once normally; every step is safe to rerun. |
 | `Restore-Backup.ps1` | new Windows | Restores a Backup in one go, with one administrator prompt: runs `Restore.ps1` elevated, then normally, then elevated again for app data under Program Files. Hopover's **Restore** runs it for you. |
+| `hopover.sh` | Linux | Paste `bash "<Hopover folder>/hopover.sh"` into a terminal: Hopover's page in your browser, with **Restore** only on Linux. It asks for your sudo password once, restores a Backup it finds (or one you choose) with `restore_linux.py`, and keeps the to-do list it leaves. |
 | `linux/restore-linux.sh` | Linux | Installs Linux equivalents of your apps and restores dev config, repos and extras. |
 
 ## Days before
@@ -76,6 +77,8 @@ With a Backup, Hopover's page does steps 2 to 4 in one go, after step 1: get Hop
 8. Compare startup apps against `settings\windows\startup-apps.md`.
 
 ## On Linux
+
+With a Backup, Hopover's page does steps 3 and 4 in one go, after steps 1 and 2: get Hopover (the release zip, or `git clone` it), mount the drive with your Backup, and paste `bash "<Hopover folder>/hopover.sh"` into a terminal as your normal user. Type your sudo password once when it asks, then on the page click **Restore**, pick the Backup (or **Choose file…**), type its password, and leave the terminal open until it's done. Its start page then keeps the to-do list for step 5; tick each item as you go. Click **I'm done** once the restore is finished, which deletes the unpacked copy, and log out and back in so PATH and group changes (docker) apply. The steps below are the same by hand.
 
 1. Install updates, then get the tool and your data:
    ```bash

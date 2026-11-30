@@ -5,11 +5,12 @@ hopover.sh starts it; on its own:
     python3 linux/hopover_server.py
     python3 linux/hopover_server.py --port 8800 --no-browser
 
-Restore lists the Backups it finds on mounted drives (/media, /run/media, /mnt), in ~/Downloads
-and beside Hopover's folder (or one chosen in a file dialog), and restores the one picked with its
-password, as a job in a child process (restore_job.py): closing the browser tab doesn't stop it,
-and opening the page again reconnects to it; a confirmed Stop on the page, or closing this
-terminal, ends it. What's left for you to do is a to-do list the page shows every time Hopover
+Restore lists the Backups it finds on mounted drives (/media, /run/media, /mnt), in the Downloads
+folder (XDG_DOWNLOAD_DIR, else ~/Downloads) and beside Hopover's folder (or one chosen in a file
+dialog, or in the page's own folder browser where there is none), and restores the one picked
+with its password, as a job in a child process (restore_job.py): closing the browser tab doesn't
+stop it, and opening the page again reconnects to it; a confirmed Stop on the page, or closing
+this terminal, ends it. What's left for you to do is a to-do list the page shows every time Hopover
 opens, until each item is ticked (todo.py).
 
 The page is served on http://127.0.0.1 only, and every API request has to carry a token that

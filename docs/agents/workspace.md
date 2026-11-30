@@ -26,5 +26,5 @@ public-contributor state, and the scripts take `-DataDir` or `$env:HOPOVER_DATA`
 
 ## Dev stack
 
-none: Hopover runs no local services. `linux/tests/Test-LinuxRestore.ps1` starts throwaway Docker
-containers and removes them itself.
+none: Hopover runs no local services. `linux/tests/Test-LinuxRestore.ps1` and
+`linux/tests/Test-HopoverSh.ps1` start throwaway Docker containers and remove them themselves.
