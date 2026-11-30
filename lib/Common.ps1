@@ -124,6 +124,24 @@ function Get-Options([string]$DataDir) {
     return $opt
 }
 
+# Sets one Option in this user's options file (Get-OptionsPath), keeping the file's other keys.
+# The data folder's config.json is only ever read: options.json, the later layer, wins.
+function Set-OptionsValue([string]$Key, $Value) {
+    $file = Get-OptionsPath
+    $user = [ordered]@{}
+    if (Test-Path -LiteralPath $file -PathType Leaf) {
+        # As UTF-8: Windows PowerShell 5.1 reads a file without a BOM in the ANSI code page, and
+        # this one is written back.
+        $read = ConvertTo-PlainHashtable (Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json)
+        if ($read -is [System.Collections.IDictionary]) { $user = $read }
+    }
+    $user[$Key] = $Value
+    New-Item -ItemType Directory -Path (Split-Path -Parent $file) -Force | Out-Null
+    $tmp = "$file.tmp"
+    [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject $user -Depth 10), $Utf8)
+    Move-Item -LiteralPath $tmp -Destination $file -Force
+}
+
 # Drive letters that will be erased by the reinstall: the Windows drive always, plus the
 # wipedDrives Option. Letters come back upper-case and without a colon, each once. $SystemDrive
 # names the Windows drive (the Ready check passes the system probe's).

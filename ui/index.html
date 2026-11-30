@@ -648,7 +648,6 @@ const MSG = {
   'stop-title': d => `Stop the ${t('kind-' + d.kind)}?`,
   'stop-text': d => d.kind === 'restore' ? 'What Hopover has restored so far stays. You can restore again afterwards, and it carries on.'
     : `${d.kind === 'backup' ? 'The Backup won\'t be made, and what' : 'What'} Hopover has done so far is removed. You can start again afterwards.`,
-  'not-yet-ready-check': () => 'Check I\'m ready comes in a later version. For now, run .\\Test-WipeReady.ps1 -Backup "<your Backup file>" in PowerShell, from the Hopover folder.',
   'password-warning': () => 'Hopover can\'t recover a forgotten password, and nobody else can either. Keep it in your password manager.',
   // the scan, the groups and Customize
   'kind-scan': () => 'Look through this PC',
@@ -760,8 +759,83 @@ const MSG = {
   'todo-linux-claude-scripts': d => `Claude Code: these Windows scripts weren't copied, so rewrite any hooks that used them: ${(d.files || []).join(', ')}.`,
   'todo-linux-claude-mcp': () => 'Claude Code: install it, then restore again to add your MCP servers.',
   'todo-linux-codex-script': d => `Codex: ${d.file} is a Windows script and wasn't copied. Recreate it for Linux if your config uses it.`,
-  'todo-admin-skipped': () => 'Restore again, and choose Yes when Windows asks for administrator rights: the steps that need them didn\'t run.'
+  'todo-admin-skipped': () => 'Restore again, and choose Yes when Windows asks for administrator rights: the steps that need them didn\'t run.',
+  // Check I'm ready: the Ready check (lib/Ready.ps1) and its job (Test-WipeReady.ps1)
+  'kind-ready': () => 'Check I\'m ready',
+  'ready-started': d => `Checking ${(d.copies || []).join(', ')}.`,
+  'ready-checked': d => d.ready ? 'Checked: every rule passes.' : 'Checked: something needs putting right before you wipe.',
+  'ready-failed': d => `The check couldn't finish: ${d.reason}`,
+  'ready-check-needed': () => 'Run the check first.',
+  'drive-unknown': d => `The check didn't find a drive ${d.drive}: on this PC. Check again.`,
+  'drive-windows': () => 'Windows\' own drive is always wiped when Windows is installed again.',
+  'confirm-not-found': () => 'That item isn\'t on the list any more. Check again.',
+  'step-ready-probe': () => 'Looking at this PC\'s drives, synced folders, cloud backup and repos',
+  'step-ready-test': () => 'Testing the Backup with your password, where it is saved',
+  'ready-intro': () => 'Before you wipe this PC: Hopover checks that the Backup will survive the wipe, opens with its password and is recent, that Your files are kept somewhere, and that your repos are pushed.',
+  'ready-pick': () => 'Tick every copy of the Backup you\'ll restore from. Hopover tests each one where it is saved.',
+  'ready-pick-none': () => 'Tick the Backup to check.',
+  'ready-password': () => 'Type the Backup\'s password again, to be sure you know it. Leave it empty for a Backup made without one.',
+  'ready-go': () => 'Ready to wipe.',
+  'ready-nearly': d => `Every check passes. Tick ${d.count === 1 ? 'the item' : `the ${d.count} items`} below once you've seen to ${d.count === 1 ? 'it' : 'them'}, and you're ready to wipe.`,
+  'ready-no-go': d => `Not ready to wipe: ${d.count === 1 ? 'one thing needs' : `${d.count} things need`} putting right first.`,
+  'ready-checked-at': d => `Checked ${when(d.checked)}.`,
+  'ready-older': d => `Your last check, started ${when(d.started)}, didn't finish. This is the check before it: check again to be sure.`,
+  'ready-drives': () => 'Drives the reinstall wipes',
+  'ready-drives-intro': () => 'The drives inside this PC. Tick each one the reinstall will erase: the check judges again at once.',
+  'ready-drive-windows': () => 'Windows\' own drive: always wiped',
+  'ready-drive-wiped': () => 'This drive will be wiped',
+  'ready-confirm-intro': () => 'No check can see these. Tick each one once you\'ve made sure; Hopover remembers your ticks.',
+  'rule-survives-wipe': () => 'Survives the wipe',
+  'rule-opens': () => 'Opens with its password',
+  'rule-same-backup': () => 'One Backup',
+  'rule-recent': () => 'Recent',
+  'rule-your-files': () => 'Your files',
+  'rule-repos': () => 'Repos',
+  'rule-installer-media': () => 'Installer USB',
+  'rule-dynamic-volumes': () => 'Dynamic volumes',
+  'rule-confirm-yourself': () => 'Confirm yourself',
+  'backup-survives': d => `A copy survives the wipe: ${(d.copies || []).join(', ')}.`,
+  'all-copies-wiped': d => `Every copy is on a drive that will be wiped (${drives(d.wiped)}). Copy the Backup to a USB drive, a network share, a synced folder or a drive you'll keep, tick that copy, and check again.`,
+  'unplug-drive': d => `${d.drive}:${d.label ? ` (${d.label})` : ''} holds the Backup. Unplug it before you start the installer, so setup can't erase it.`,
+  'copy-opens': d => `${d.path} opens with that password.`,
+  'copy-wrong-password': d => `That password doesn't open ${d.path}. Type the one you chose when you made it, and check again.`,
+  'copy-password-needed': d => `${d.path} is encrypted: type its password, and check again.`,
+  'copy-missing': d => `There is no Backup at ${d.path}. Connect the drive it's on, or untick it.`,
+  'copy-damaged': d => `${d.path} is damaged${d.message ? ` (${d.message})` : ''}. Copy it again from a good copy, or make a new Backup.`,
+  'copies-differ': d => `These aren't copies of one Backup: ${(d.copies || []).join(', ')}. Tick only the copies of the Backup you'll restore.`,
+  'backup-recent': d => `Made ${ago(d.hours)} ago.`,
+  'backup-old': d => `Made ${ago(d.hours)} ago, more than ${d.limit} hours. Make a new Backup, so it holds what changed since.`,
+  'backup-age-unknown': () => 'How old it is shows once a copy opens.',
+  'your-files-in-backup': () => 'The Backup holds Your files.',
+  'no-cloud-backup': () => 'The Backup doesn\'t hold Your files (Desktop, Documents, Pictures…), and Hopover found no cloud backup service that does. Back up again with Your files turned on, or copy them somewhere the wipe won\'t reach.',
+  'cloud-backup-caught-up': d => `${service(d.service)} has caught up: ${d.remainingFiles} files (${bytes(d.remainingBytes)}) left to upload.`,
+  'cloud-backup-behind': d => `${service(d.service)} still has ${d.remainingFiles} files (${bytes(d.remainingBytes)}) to upload${(d.volumes || []).some(v => v.remainingBytes) ? ` (${d.volumes.filter(v => v.remainingBytes).map(v => `${v.path} ${bytes(v.remainingBytes)}`).join(', ')})` : ''}. Leave this PC on until it has finished, then check again.`,
+  'cloud-backup-stopped': d => `${service(d.service)}'s service is ${d.serviceStatus}: start it, and let it catch up.`,
+  'cloud-backup-unreadable': d => `${service(d.service)}'s status can't be read. Open ${service(d.service)} and make sure it is installed and signed in.`,
+  'cloud-backup-stale': d => `${service(d.service)} last reported ${ago(d.hours)} ago: open it and click Backup Now.`,
+  'cloud-backup-unsupported': d => `Hopover can't read ${service(d.service)}'s status: open it and make sure it has finished uploading.`,
+  'repos-saved': d => `${d.count === 1 ? 'One repo, committed' : `${d.count} repos, all committed`} and pushed.`,
+  'repo-unsaved': d => `${d.name}: ${[d.uncommitted ? `${d.uncommitted} uncommitted` : '', d.unpushed ? `${d.unpushed} unpushed` : '', d.stashes ? `${d.stashes} stashed` : '', d.remotes ? '' : 'no remote'].filter(x => x).join(', ')}. Commit and push it.`,
+  'repo-unreadable': d => `git couldn't read ${d.path} (is git installed, and does it trust the folder?). Make sure it's pushed.`,
+  'installer-found': d => `An installer USB is plugged in (${drives(d.drives)}).`,
+  'no-installer': () => 'None is plugged in. Make one with Microsoft\'s Media Creation Tool (or your Linux distribution\'s USB writer) before you wipe.',
+  'dynamic-volume': d => `${d.drive}: is on dynamic disks ${(d.disks || []).join(', ')}. To keep it, leave those disks alone in setup, then use Disk Management > Import Foreign Disks. To reuse them, delete the volume and convert the disks to basic.`,
+  'confirm-upload': d => `${service(d.service)} shows ${d.path} has finished uploading.`,
+  'confirm-password-manager': () => 'Password manager: you can sign in from another device, and its recovery kit or secret key is somewhere other than this PC.',
+  'confirm-recovery-codes': () => '2FA recovery codes are saved somewhere other than this PC.',
+  'confirm-cloud-backup-account': () => 'Cloud backup service: you know the account password and 2FA, and its version history keeps deleted files long enough to restore them.',
+  'confirm-bitlocker-key': () => 'BitLocker recovery key is at https://account.microsoft.com/devices/recoverykey (if BitLocker is on).',
+  'confirm-microsoft-account': () => 'Microsoft account password and 2FA work, for Windows activation and OneDrive.',
+  'confirm-sync-clients': () => 'OneDrive (or any other sync client) shows "up to date", with no pending uploads.',
+  'confirm-licences': () => 'Licences for anything not tied to an account sign-in are saved.',
+  'confirm-custom': d => d.text
 };
+// The Ready check's words: drive letters, cloud services, hours ago and sizes.
+const drives = l => (l || []).map(x => `${x}:`).join(', ');
+const SERVICE = { onedrive: 'OneDrive', dropbox: 'Dropbox', 'google-drive': 'Google Drive', backblaze: 'Backblaze' };
+const service = s => SERVICE[s] || s;
+const ago = h => h < 1 ? 'less than an hour' : `${Math.round(h)} hour${Math.round(h) === 1 ? '' : 's'}`;
+const bytes = b => b ? size(b) : 'nothing';
 const groupText = id => MSG['group-' + id] ? t('group-' + id) : id;
 function t(code, details) { const f = MSG[code]; return f ? f(details || {}) : code; }
 // A step's words, the kind of job's own first: a Restore's drivers step installs them.
@@ -785,8 +859,9 @@ async function startHome() {
   try { H = await (await api('/api/state')).json(); }
   catch (e) { renderHome(el('div', { class: 'error' }, 'Could not load: ' + e.message)); return; }
   document.getElementById('meta').textContent = `${H.computer}${H.version ? ' · Hopover ' + H.version : ''}`;
-  // A scan is only a step towards a Back up: its own form follows it.
-  if (H.activeJob && H.activeJob.kind !== 'scan') followJob(H.activeJob); else renderHomeStart();
+  // A scan is only a step towards a Back up: its own form follows it. A Ready check shows on its own view.
+  if (H.activeJob && H.activeJob.kind === 'ready') renderReady(H.activeJob);
+  else if (H.activeJob && H.activeJob.kind !== 'scan') followJob(H.activeJob); else renderHomeStart();
 }
 
 // ---------- groups and Customize ----------
@@ -895,7 +970,7 @@ function renderHomeStart(note) {
       : 'Moving to a new PC, or reinstalling this one: back up first, check you are ready, then restore on the new install.'),
     el('div', { class: 'cards' },
       linux ? null : card('Back up', 'Save this PC\'s apps, settings and files into one encrypted file that you keep somewhere safe.', () => renderBackupForm()),
-      linux ? null : card('Check I\'m ready', 'Before you wipe this PC: make sure the Backup is good and somewhere the wipe won\'t reach.', () => renderHomeStart(t('not-yet-ready-check'))),
+      linux ? null : card('Check I\'m ready', 'Before you wipe this PC: make sure the Backup is good and somewhere the wipe won\'t reach.', () => renderReady()),
       card('Restore', 'Put a Backup onto this PC: apps, settings and files.', () => renderRestoreForm())),
     note ? el('div', { class: 'note' }, note) : null,
     linux ? el('div', { class: 'hint' }, t('linux-restore-only')) : null,
@@ -1033,6 +1108,180 @@ function todoSection() {
   };
   draw();
   return box;
+}
+
+// ---------- Check I'm ready ----------
+// Pick the copies of a Backup (the last one made, those found, or one chosen with the file dialog),
+// type its password again, and check. The result shows every rule's outcome, the drives inside this
+// PC with a switch for each one the reinstall wipes, and the items only the user can confirm, as
+// tick boxes the server remembers. $job is a check already running, to follow.
+const READY_MARK = { pass: '✓', fail: '✕', warn: '!', info: 'i' };
+function renderReady(job) {
+  let R = null;                  // /api/ready
+  let found = [], picked = [];   // the Backups listed, and the paths ticked
+  const list = el('div', {}, el('div', { class: 'hint' }, t('looking-for-backups')));
+  const pw = el('input', { type: 'password', autocomplete: 'current-password', 'aria-label': 'Password' });
+  const show = el('button', { class: 'btn', 'aria-label': 'Show or hide the password', onclick: () => {
+    pw.type = pw.type === 'password' ? 'text' : 'password'; show.textContent = pw.type === 'password' ? 'Show' : 'Hide'; } }, 'Show');
+  const msg = el('div');
+  const say = text => msg.replaceChildren(text ? el('div', { class: 'error' }, text) : '');
+  const result = el('div');
+  const isPicked = p => picked.some(x => samePath(x, p));
+
+  // The last check's copies, the last Backup made, and those found, each once.
+  const drawList = () => {
+    const all = [];
+    const add = b => { if (b && b.path && !all.some(x => samePath(x.path, b.path))) all.push(b); };
+    for (const p of picked) add(found.find(b => samePath(b.path, p)) || { name: p.replace(/^.*[\\/]/, ''), path: p });
+    if (R && R.lastBackup) add(found.find(b => samePath(b.path, R.lastBackup.path)) || R.lastBackup);
+    found.forEach(add);
+    if (!all.length) { list.replaceChildren(el('div', { class: 'hint' }, t('no-backups-found'))); return; }
+    list.replaceChildren(el('div', { class: 'group-rows' }, all.map(b => {
+      const box = el('input', { type: 'checkbox', checked: isPicked(b.path), 'aria-label': b.name });
+      box.onchange = () => { picked = box.checked ? [...picked, b.path] : picked.filter(p => !samePath(p, b.path)); };
+      return el('label', { class: 'group-row' }, box,
+        el('div', { class: 'body' }, el('div', {}, b.name), el('div', { class: 'hint mono' }, b.path)),
+        el('span', { class: 'size' }, [when(b.modified), b.size ? size(b.size) : ''].filter(x => x).join(' · ')));
+    })));
+  };
+  const look = async () => {
+    try {
+      found = (await (await api('/api/backups')).json()).backups || [];
+      if (!picked.length && found.length) picked = [found[0].path];
+      drawList();
+    }
+    catch (e) { list.replaceChildren(el('div', { class: 'error' }, e.message)); }
+  };
+  const choose = el('button', { class: 'btn', onclick: async () => {
+    choose.disabled = true;
+    try {
+      const start = picked.length ? picked[0].replace(/[\\/][^\\/]*$/, '') : '';
+      const r = await (await api('/api/pick-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start }) })).json();
+      if (r.backup) { if (!found.some(b => samePath(b.path, r.backup.path))) found.unshift(r.backup); if (!isPicked(r.backup.path)) picked.push(r.backup.path); drawList(); }
+    } catch (e) { say(e.message); }
+    finally { choose.disabled = false; }
+  } }, 'Choose file…');
+  const go = el('button', { class: 'btn primary', onclick: async () => {
+    if (!picked.length) { say(t('ready-pick-none')); return; }
+    go.disabled = true; say('');
+    try {
+      const r = await (await api('/api/ready', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paths: picked, password: pw.value }) })).json();
+      pw.value = '';
+      follow(r.job);
+    } catch (e) { say(e.message); go.disabled = false; }
+  } }, 'Check');
+
+  // A check running: its steps as they go, then its result.
+  const follow = j => {
+    go.disabled = true;
+    let next = 0;
+    const events = [];
+    const tick = async () => {
+      try {
+        const r = await (await api(`/api/jobs/${encodeURIComponent(j.id)}/events?since=${next}`)).json();
+        events.push(...r.events); next = r.next;
+        const steps = new Map();
+        let percent = 0, end = null;
+        for (const e of events) {
+          if (e.type === 'step-started') steps.set(e.step, false);
+          else if (e.type === 'step-finished') steps.set(e.step, true);
+          else if (e.type === 'percent') percent = e.percent;
+          else if (e.type === 'job-finished') end = e;
+        }
+        if (r.job.status === 'running') {
+          result.replaceChildren(el('div', { class: 'bar' }, el('div', { style: `width: ${percent}%` })),
+            el('ul', { class: 'events' }, [...steps].map(([s, done]) => el('li', {}, el('span', { class: 'mark' }, done ? '✓' : '…'), el('span', {}, stepText(s, 'ready'))))),
+            el('div', { class: 'buttons' }, el('button', { class: 'btn', onclick: () => stopCheck(j) }, 'Stop…')));
+          poll = setTimeout(tick, 1000);
+          return;
+        }
+        go.disabled = false;
+        if (r.job.status === 'finished') { await load(); return; }
+        result.replaceChildren(el('div', { class: 'error' }, end ? t(end.code, { ...(end.details || {}), kind: 'ready' }) : t('job-ended', { kind: 'ready', exitCode: '?' })));
+      } catch (e) { go.disabled = false; result.replaceChildren(el('div', { class: 'error' }, e.code ? e.message : t('server-gone'))); }
+    };
+    if (poll) clearTimeout(poll);
+    tick();
+  };
+  const stopCheck = j => {
+    let box = null;
+    const stop = el('button', { class: 'btn primary', onclick: async () => {
+      stop.disabled = true;
+      try { await api(`/api/jobs/${encodeURIComponent(j.id)}/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) }); box.remove(); }
+      catch (e) { toast(e.message, true); stop.disabled = false; }
+    } }, 'Stop it');
+    box = modal(t('stop-title', { kind: 'ready' }), null, el('div', {},
+      el('p', {}, t('stop-text', { kind: 'ready' })),
+      el('div', { class: 'buttons' }, stop, el('button', { class: 'btn', onclick: () => box.remove() }, 'Keep going'))));
+  };
+
+  // What a switch or a tick sends back is the check judged again.
+  const send = async (path, body) => {
+    try { R = await (await api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json(); }
+    catch (e) { toast(e.message, true); }
+    drawResult();
+  };
+  const drawResult = () => {
+    const c = R && R.check;
+    if (!c) { result.replaceChildren(); return; }
+    const fails = c.results.filter(r => r.status === 'fail').length;
+    const open = c.confirm.filter(i => !i.done).length;
+    const verdict = !c.ready ? el('div', { class: 'error' }, t('ready-no-go', { count: fails }))
+      : open ? el('div', { class: 'warn' }, t('ready-nearly', { count: open })) : el('div', { class: 'ok-box' }, t('ready-go'));
+    const inside = (R.drives || []).filter(d => !d.removable);
+    // A newer check that didn't finish: what's shown is the one before it.
+    const older = R.latest && R.latest.id !== c.job && R.latest.status !== 'running';
+    result.replaceChildren(older ? el('div', { class: 'warn' }, t('ready-older', R.latest)) : null, verdict,
+      el('div', { class: 'hint' }, t('ready-checked-at', c)),
+      el('ul', { class: 'events' }, c.results.map(r => el('li', { class: r.status === 'fail' ? 'note-line' : null },
+        el('span', { class: 'mark', title: r.status }, READY_MARK[r.status] || '·'),
+        el('span', {}, el('strong', {}, t('rule-' + r.rule)), ': ', t(r.code, r.details))))),
+      inside.length ? el('div', { class: 'form' },
+        el('h3', { style: 'margin-top: 0' }, t('ready-drives')),
+        el('div', { class: 'hint' }, t('ready-drives-intro')),
+        el('div', { class: 'group-rows' }, inside.map(d => {
+          const box = el('input', { type: 'checkbox', checked: d.wiped, disabled: d.system, 'aria-label': `${d.letter}:` });
+          box.onchange = () => { box.disabled = true; send('/api/ready/drive', { letter: d.letter, wiped: box.checked }); };
+          return el('label', { class: 'group-row' }, box,
+            el('div', { class: 'body' }, el('div', {}, `${d.letter}:${d.label ? ' ' + d.label : ''}`),
+              el('div', { class: 'hint' }, d.system ? t('ready-drive-windows') : t('ready-drive-wiped'))),
+            d.sizeBytes ? el('span', { class: 'size' }, size(d.sizeBytes)) : null);
+        }))) : null,
+      c.confirm.length ? el('div', { class: 'form' },
+        el('h3', { style: 'margin-top: 0' }, t('rule-confirm-yourself')),
+        el('div', { class: 'hint' }, t('ready-confirm-intro')),
+        el('div', { class: 'group-rows' }, c.confirm.map(i => {
+          const box = el('input', { type: 'checkbox', checked: i.done, 'aria-label': t(i.code, i.details) });
+          box.onchange = () => { box.disabled = true; send('/api/ready/confirm', { id: i.id, done: box.checked }); };
+          return el('label', { class: 'group-row' + (i.done ? ' done' : '') }, box, el('div', { class: 'body' }, t(i.code, i.details)));
+        }))) : null);
+  };
+  const load = async () => {
+    try { R = await (await api('/api/ready')).json(); }
+    catch (e) { result.replaceChildren(el('div', { class: 'error' }, e.message)); return; }
+    drawResult();
+  };
+
+  renderHome(
+    el('h2', {}, t('kind-ready')),
+    el('div', { class: 'sub' }, t('ready-intro')),
+    el('div', { class: 'form' },
+      el('div', { class: 'field' }, el('label', {}, 'Backup'), el('div', { class: 'hint' }, t('ready-pick')), list,
+        el('div', { class: 'row', style: 'margin-top: 8px' }, choose, el('button', { class: 'btn small', onclick: look }, 'Look again'))),
+      el('div', { class: 'field' }, el('label', {}, 'Password'), el('div', { class: 'row' }, pw, show),
+        el('div', { class: 'hint' }, t('ready-password'))),
+      msg,
+      el('div', { class: 'buttons' }, go, el('button', { class: 'btn', onclick: () => { if (poll) clearTimeout(poll); startHome(); } }, 'Back to the start'))),
+    result);
+  (async () => {
+    await load();
+    picked = R && R.check ? [...R.check.copies] : R && R.lastBackup ? [R.lastBackup.path] : [];
+    drawList();
+    look();
+    if (job) follow(job);
+  })();
+  pw.focus();
 }
 
 // A passphrase of four words, picked with the browser's cryptographic random numbers.

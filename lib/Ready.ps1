@@ -37,15 +37,47 @@ function Get-SyncedFolder([string]$Path, $Probe) {
     return $null
 }
 
+# Tests each copy where it is saved with the password typed again, and reads its hopover.json:
+# { path, result (Test-Backup's: ok, wrong-password, password-needed, missing, damaged), message,
+# and, when its hopover.json could be read, created (UTC, ISO 8601), groups and identity }. A check
+# saves these, so it can be judged again (other drives marked wiped, a later time) without the
+# password and without 7-Zip.
+function Test-ReadyCopies {
+    [CmdletBinding(PositionalBinding = $false)]
+    param(
+        [Parameter(Mandatory)][string[]]$Copies,
+        [securestring]$Password,
+        [string]$SevenZip
+    )
+    # 7-Zip only when there is a file to test: a missing copy needs none.
+    if (-not $SevenZip -and @($Copies | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }).Count) { $SevenZip = Get-SevenZip }
+    foreach ($c in $Copies) {
+        $t = Test-Backup -Path $c -Password $Password -SevenZip $SevenZip
+        $copy = [ordered]@{ path = $c; result = $t.Result; message = $t.Message; created = $null; groups = @(); identity = $null }
+        if ($t.Result -eq 'ok') {
+            $m = Read-BackupManifest -Path $c -Password $Password -SevenZip $SevenZip
+            if ($m.Result -eq 'ok') {
+                $created = ConvertTo-UtcTime $m.Manifest.created
+                $copy.created = if ($created) { $created.ToString('o') } else { $null }
+                $copy.groups = @($m.Manifest.groups | Where-Object { $_ })
+                $copy.identity = Get-BackupIdentity $m.Raw
+            }
+        }
+        [pscustomobject]$copy
+    }
+}
+
 # Runs every rule of the Ready check on the copies of one Backup. $Copies are the paths of its
 # copies (a split Backup's first piece), $Password the password the user typed again, $Probe the
-# system probe, $Now the time to judge its age by. Returns { ready, wiped (the drive letters judged
-# wiped), results, confirm }.
+# system probe, $Now the time to judge its age by. $Tested holds copies Test-ReadyCopies already
+# tested, which aren't tested again. Returns { ready, wiped (the drive letters judged wiped),
+# results, confirm }.
 function Test-ReadyCheck {
     [CmdletBinding(PositionalBinding = $false)]
     param(
         [Parameter(Mandatory)][string[]]$Copies,
         [securestring]$Password,
+        [object[]]$Tested,
         [Parameter(Mandatory)]$Options,
         [Parameter(Mandatory)]$Probe,
         [datetime]$Now = (Get-Date),
@@ -76,26 +108,29 @@ function Test-ReadyCheck {
 
     # The Backup opens with the password typed again, where it is saved: every copy that survives,
     # or every copy when none does, since the password is worth knowing either way.
-    if (-not $SevenZip) { $SevenZip = Get-SevenZip }
+    $toTest = @(if ($surviving.Count) { $surviving } else { $Copies })
+    $byPath = @{}
+    foreach ($t in @($Tested | Where-Object { $_ })) { $byPath[[string]$t.path] = $t }
+    $untested = @($toTest | Where-Object { -not $byPath.ContainsKey($_) })
+    if ($untested.Count) { foreach ($t in @(Test-ReadyCopies -Copies $untested -Password $Password -SevenZip $SevenZip)) { $byPath[[string]$t.path] = $t } }
     $opened = @()
-    foreach ($c in @(if ($surviving.Count) { $surviving } else { $Copies })) {
-        $t = Test-Backup -Path $c -Password $Password -SevenZip $SevenZip
-        if ($t.Result -eq 'ok') {
+    foreach ($c in $toTest) {
+        $t = $byPath[$c]
+        if ($t.result -eq 'ok') {
             $results.Add((New-ReadyResult 'pass' 'opens' 'copy-opens' @{ path = $c }))
-            $m = Read-BackupManifest -Path $c -Password $Password -SevenZip $SevenZip
-            if ($m.Result -eq 'ok') { $opened += [pscustomobject]@{ path = $c; manifest = $m.Manifest; identity = (Get-BackupIdentity $m.Raw) } }
+            if ($t.identity) { $opened += $t }
         } else {
-            $results.Add((New-ReadyResult 'fail' 'opens' "copy-$($t.Result)" @{ path = $c; message = $t.Message }))
+            $results.Add((New-ReadyResult 'fail' 'opens' "copy-$($t.result)" @{ path = $c; message = [string]$t.message }))
         }
     }
     # Copies of one Backup: a copy of an older one would pass for the Backup just made.
     if (@($opened | ForEach-Object identity | Select-Object -Unique).Count -gt 1) {
         $results.Add((New-ReadyResult 'fail' 'same-backup' 'copies-differ' @{ copies = @($opened | ForEach-Object path) }))
     }
-    $manifest = if ($opened.Count) { $opened[0].manifest } else { $null }
+    $first = if ($opened.Count) { $opened[0] } else { $null }
 
     # The Backup is recent, going by when it was made (a copied file can carry any date).
-    $created = if ($manifest) { ConvertTo-UtcTime $manifest.created } else { $null }
+    $created = if ($first) { ConvertTo-UtcTime $first.created } else { $null }
     if ($null -eq $created) {
         $results.Add((New-ReadyResult 'info' 'recent' 'backup-age-unknown'))
     } else {
@@ -108,7 +143,7 @@ function Test-ReadyCheck {
     # Your files are kept: in the Backup, or by a cloud backup service that has caught up. A
     # Backup that can't be read counts as leaving them out.
     $cloud = $Probe.cloudBackup
-    if ($manifest -and @($manifest.groups) -contains 'your-files') {
+    if ($first -and @($first.groups) -contains 'your-files') {
         $results.Add((New-ReadyResult 'pass' 'your-files' 'your-files-in-backup'))
     } elseif (-not $cloud) {
         $results.Add((New-ReadyResult 'fail' 'your-files' 'no-cloud-backup'))
@@ -175,5 +210,72 @@ function Test-ReadyCheck {
         wiped   = $wiped
         results = $results.ToArray()
         confirm = $confirm.ToArray()
+    }
+}
+
+# ---------------------------------------------------------------------------
+# The Ready check on Hopover's page. A check from the page runs as a job (Test-WipeReady.ps1
+# -ResultFile), which saves the probe it took and the copies it tested in the job's ready.json:
+#
+#     { copies, checked (UTC), maxAgeHours, probe, tested (Test-ReadyCopies' results) }
+#
+# The page's server judges that record again whenever it's asked, with the Options as they are
+# then (a drive just marked wiped) and the time then, and without the password. The ticks of the
+# "confirm yourself" items are kept by id in %LOCALAPPDATA%\Hopover\ready-confirmed.json, so they
+# are remembered between visits. An item's id comes from its code and details (Get-TodoId in
+# lib\Todo.ps1, which the server dot-sources).
+# ---------------------------------------------------------------------------
+
+function Get-ReadyConfirmedPath { Join-Path (Split-Path -Parent (Get-OptionsPath)) 'ready-confirmed.json' }
+
+# The ids of the items the user ticked.
+function Read-ReadyConfirmed {
+    $file = Get-ReadyConfirmedPath
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return @() }
+    try { $saved = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return @() }
+    return @($saved.done | Where-Object { $_ } | ForEach-Object { [string]$_ })
+}
+
+# Ticks or unticks the item $Id.
+function Set-ReadyConfirmed([string]$Id, [bool]$Done) {
+    $ids = @(Read-ReadyConfirmed | Where-Object { $_ -ne $Id })
+    if ($Done) { $ids += $Id }
+    $file = Get-ReadyConfirmedPath
+    New-Item -ItemType Directory -Path (Split-Path -Parent $file) -Force | Out-Null
+    $tmp = "$file.tmp"
+    [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject ([ordered]@{ done = @($ids) }) -Depth 3), $Utf8)
+    Move-Item -LiteralPath $tmp -Destination $file -Force
+}
+
+# Marks a drive as wiped or not in the wipedDrives Option. The Windows drive isn't in the Option:
+# it is always wiped.
+function Set-WipedDrive($Options, [string]$Letter, [bool]$Wiped) {
+    $letter = $Letter.Trim().TrimEnd('\', '/', ':').ToUpper()
+    $listed = @(Get-WipedDrives $Options @() | Where-Object { $_ -ne $letter })
+    if ($Wiped) { $listed += $letter }
+    Set-OptionsValue 'wipedDrives' @($listed)
+}
+
+# What the page shows for a check's record $Record (ready.json, with the job's id and name added),
+# judged with $Options at $Now: { check, drives }. check is $null before a check has run; else it
+# has the check's results, and its confirm items each with an id and done. drives are the probe's,
+# each with whether it is judged wiped.
+function Get-ReadyView($Record, $Options, [datetime]$Now = (Get-Date)) {
+    if (-not $Record) { return [ordered]@{ check = $null; drives = @() } }
+    $maxAge = if ($Record.maxAgeHours) { [int]$Record.maxAgeHours } else { 24 }
+    $check = Test-ReadyCheck -Copies @($Record.copies) -Tested @($Record.tested) -Options $Options -Probe $Record.probe -Now $Now -MaxAgeHours $maxAge
+    $ticked = @(Read-ReadyConfirmed)
+    $confirm = @(foreach ($c in $check.confirm) {
+        $id = Get-TodoId $c.code $c.details
+        [ordered]@{ id = $id; status = $c.status; rule = $c.rule; code = $c.code; details = $c.details; done = $ticked -contains $id }
+    })
+    $drives = @(foreach ($d in @($Record.probe.drives | Where-Object { $_ })) {
+        [ordered]@{ letter = [string]$d.letter; label = [string]$d.label; sizeBytes = [long]$d.sizeBytes; system = [bool]$d.system; removable = [bool]$d.removable
+            wiped = @($check.wiped) -contains ([string]$d.letter).ToUpper() }
+    })
+    return [ordered]@{
+        check  = [ordered]@{ job = $Record.job; name = $Record.name; checked = $Record.checked; copies = @($Record.copies)
+            ready = $check.ready; wiped = @($check.wiped); results = @($check.results); confirm = $confirm }
+        drives = $drives
     }
 }

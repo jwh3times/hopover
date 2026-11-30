@@ -6,7 +6,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 
 | Script | Run | What it does |
 | --- | --- | --- |
-| `Hopover.cmd` | both | Double-click it: Hopover's page in your browser. **Back up** there shows the groups it found on this PC to turn off, and **Customize…** every item, then runs `New-Backup.ps1` in the background. **Restore** there restores a Backup it finds on this PC (or one you choose) with `Restore-Backup.ps1`, and keeps the to-do list it leaves; **Check I'm ready** comes later. |
+| `Hopover.cmd` | both | Double-click it: Hopover's page in your browser. **Back up** there shows the groups it found on this PC to turn off, and **Customize…** every item, then runs `New-Backup.ps1` in the background. **Restore** there restores a Backup it finds on this PC (or one you choose) with `Restore-Backup.ps1`, and keeps the to-do list it leaves. **Check I'm ready** there runs `Test-WipeReady.ps1` on the Backup you tick, with a switch for each drive the reinstall wipes and the "confirm yourself" items as tick boxes it remembers. |
 | `New-Backup.ps1` | old PC | Runs the four capture scripts below and packs everything into one encrypted file, `<name>.hopover.7z`, leaving out what the plan turns off. On the new Windows PC, `Restore.ps1 -Backup <file>` restores from it; the steps below still work without one. |
 | `Catalog-InstalledApps.ps1` | old PC | Lists installed, Store and portable apps and runs `winget export`. |
 | `Export-Settings.ps1` | old PC | Writes `settings\`: PATH, env vars (secrets withheld), Windows preferences, drive layout, hardware, dev config and package lists, VS Code, Terminal, Claude Code, Codex, startup apps, and `settings\dev\repos.md` (work not in git). |
@@ -23,7 +23,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 
 ## Days before
 
-- [ ] **Set up the data folder and config.** `config.json` needs at least `migrationRoot` (on a drive you'll keep), and `wipedDrives` if you'll wipe drives besides the Windows one. See the README.
+- [ ] **Set up the data folder and config.** `config.json` needs at least `migrationRoot` (on a drive you'll keep), and `wipedDrives` if you'll wipe drives besides the Windows one (or switch them on in **Check I'm ready** in `Hopover.cmd`, which saves them to your Options). See the README.
 - [ ] **Let your cloud backup finish.** Exclude folders that simply redownload (game libraries) so it finishes sooner.
 - [ ] **Check the backup's version history** is long enough that files deleted by the wipe aren't purged before you've restored them (Backblaze defaults to 30 days; 1 year is safer).
 - [ ] **Make an installer USB** (Windows Media Creation Tool, or your Linux distro's ISO), on a stick that doesn't hold the Backup.
@@ -44,7 +44,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 7. Commit and push the data folder (and the tool, if you changed it).
 8. Wait for the cloud backup to upload the new archives on the migration drive.
 9. Make a Backup (`New-Backup.ps1 -Destination <a drive you keep>`, or **Back up** in `Hopover.cmd`, where you can also turn groups off or **Customize…** the plan), and copy it anywhere else you want a copy.
-10. `Test-WipeReady.ps1 -Backup <file>[,<copy>]` must print **READY**. Then tick off its "confirm yourself" list.
+10. **Check I'm ready** in `Hopover.cmd` (tick every copy, and switch on each drive the reinstall wipes) must say **Ready to wipe**, which it does once its "confirm yourself" boxes are ticked too. From the command line, `Test-WipeReady.ps1 -Backup <file>[,<copy>]` must print **READY**; then tick off its "confirm yourself" list.
 11. Shut down. **Unplug the drives you're keeping.**
 
 ## Installing
