@@ -190,17 +190,17 @@ Makes a **Backup**: one file, `<name>.hopover.7z`, holding what the scripts belo
 - **Encrypted by default:** AES-256 with the file names hidden too. It asks for a password (at least 8 characters) twice; a forgotten password can't be recovered. A program can pipe the password in instead: `... | powershell -File .\New-Backup.ps1 ...`. The password reaches 7-Zip only on its standard input, never a command line. `-NoEncryption` makes a Backup anyone can open, so it leaves out the extras that hold passwords and keys (`dev-local-files`, your local `.env` and secret files, and `app-ssh`, your `.ssh` folder) and says so.
 - **Passwords and keys:** an encrypted Backup includes them, so the restore puts them back and they don't land on its to-do list: the values of your secret environment variables, the tokens the settings export redacts from settings files (an `.npmrc` auth token, a password in a git URL, ...), your local `.env` and secret files, and your `.ssh` folder. They sit in a part of their own (`secrets`, beside `data`, which stays redacted, and the extras `dev-local-files` and `app-ssh`). `-NoPasswordsAndKeys` (on the page, unticking **Include passwords and keys**) leaves them out; an unencrypted Backup never holds them. Sign-in sessions, credential stores (Windows Credential Manager) and browser cookies are never in a Backup: sign in again on the new PC.
 - **Administrator rights, asked for once.** Saving the drivers needs them. From a normal prompt, Windows asks for them as the Back up starts, and the drivers are saved first, in a window of their own (`Invoke-AdminSteps.ps1`), which keeps what it printed in `%TEMP%\hopover-admin-steps-<time>.log`; everything else runs as you. Say No and the Backup is made without the drivers. From PowerShell opened as administrator nothing is asked.
-- **Inside it:** the exports as a data folder (`data\`, with the Options it was made with as `data\config.json`, and your `restore-plan.json` and `NOTES.md` if you have them), the extras (`extras\`), the drivers (`drivers\`, with their device list in `drivers\README.md` and, for the restore plan, `data\settings\windows\drivers.md`) and `hopover.json`, which records the format version, when and where the Backup was made, whether it's encrypted, and every app by its catalog key with its winget or Chocolatey id. Any 7-Zip opens it with the password.
+- **Inside it:** the exports as a data folder (`data\`, with the Options it was made with as `data\config.json`, and your `restore-plan.json` and `NOTES.md` if you have them), the extras (`extras\`), the drivers (`drivers\`, with their device list in `drivers\README.md` and, for the restore plan, `data\settings\windows\drivers.md`), with passwords and keys their own part (`secrets\`), and `hopover.json`, which records the format version, when and where the Backup was made, whether it's encrypted and whether it holds passwords and keys, and every app by its catalog key with its winget or Chocolatey id. Any 7-Zip opens it with the password.
 - **What the plan turns off is left out.** With `drivers` in the plan's `SkipSteps` it saves no drivers and says so, and `Backup-Extras.ps1` leaves out the app data, dev folders and Docker volumes the plan turns off ([Backup-Extras.ps1](#backup-extrasps1-old-pc)), since no restore would put them back. A restore from that Backup can't bring them back either.
 - **7-Zip:** 7-Zip's `7zr.exe`, pinned by version and SHA-256 in `lib\7zip.json`. It's downloaded to `%LOCALAPPDATA%\Hopover\bin` on first use, and a file whose hash differs is refused.
 - **Your data folder is only read.** The staging folder (under `%TEMP%`, or `-StagingDir`) is removed afterwards, and an existing Backup with the same name is never overwritten.
-- **Options:** `-Destination` (default: the `migrationRoot` option), `-Name` (default `<PC name> <yyyy-mm-dd>`), `-NoEncryption`, `-Steps catalog,settings,extras,drivers` (default: all), `-SplitMB` (write pieces of that size, `.001`, `.002`, ...), `-StagingDir`, `-DataDir`, `-EventLog <file>` (also append progress events to that file, one JSON object per line; Hopover's page runs it this way).
+- **Options:** `-Destination` (default: the `migrationRoot` option), `-Name` (default `<PC name> <yyyy-mm-dd>`), `-NoEncryption`, `-NoPasswordsAndKeys`, `-Steps catalog,settings,extras,drivers` (default: all), `-SplitMB` (write pieces of that size, `.001`, `.002`, ...), `-StagingDir`, `-DataDir`, `-EventLog <file>` (also append progress events to that file, one JSON object per line; Hopover's page runs it this way).
 
 To restore on a new Windows PC: **Restore** on Hopover's page (see [Hopover.cmd](#hopovercmd-and-hopoverps1-both)), or `.\Restore.ps1 -Backup "E:\<name>.hopover.7z"` (see [Restore.ps1](#restoreps1-new-windows-pc)). On Linux: **Restore** on Hopover's page (see [hopover.sh](#hopoversh-linux)), or `linux/restore-linux.sh --backup <file>` (see [Linux restore](#linux-restore)).
 
 ### Measure-Backup.ps1 (old PC)
 
-Looks through this PC for what a Back up would hold, and archives nothing: the scan Hopover's page runs for Back up, so it can show the groups found here and list every item, with its size, in Customize. It runs `Catalog-InstalledApps.ps1` and `Export-Settings.ps1` into `<Destination>\data`, as `New-Backup.ps1` does into its staging folder, and `Backup-Extras.ps1 -ListOnly` into `<Destination>\extras`. Only a Back up saves the drivers.
+Looks through this PC for what a Back up would hold, and archives nothing: the scan Hopover's page runs for Back up, so it can show the groups found here and list every item, with its size, in Customize. It runs `Catalog-InstalledApps.ps1` and `Export-Settings.ps1` into `<Destination>\data`, as `New-Backup.ps1` does into its staging folder, and `Backup-Extras.ps1 -ListOnly` into `<Destination>\extras`, with `.ssh` among its items, since a Back up from the page includes passwords and keys unless you untick them. Only a Back up saves the drivers.
 
 ```powershell
 .\Measure-Backup.ps1 -Destination "$env:TEMP\scan"
@@ -229,7 +229,7 @@ Writes a snapshot to `<data>\settings\`. It rebuilds the folder each run, but on
 
 **Secrets:** values that look like secrets (by name or token shape) are replaced with `<redacted>`; secret environment variables are listed by name only; a final leak scan checks every output file against the real secret values and must report clean. For an encrypted Backup that includes passwords and keys, `New-Backup.ps1` also passes `-SecretsDir`, a folder outside the output: the export saves the secret variables' values there, and the original of every file it redacted, which the restores copy in place of the redacted one.
 
-**Options:** `-OutDir`, `-DevRoot`, `-RepoDepth`, `-UseOnlyRepos`.
+**Options:** `-OutDir`, `-DevRoot`, `-RepoDepth`, `-UseOnlyRepos`, `-SecretsDir` (above; a folder of its own, outside the output), `-EnvFile` (for tests: read the environment variables from a JSON file instead of Windows).
 
 ### Set-WindowsPreferences.ps1 (both)
 
@@ -251,7 +251,7 @@ Archives what neither git nor a cloud backup usually keeps to `<migrationRoot>\e
 
 **The plan.** It leaves out what the data folder's `restore-plan.json` turns off, since no restore would put it back: the items it unticks (app data, skipped file types and dev items under `extras` in `Skip`, volumes under `docker-volumes`), and everything of a step it turns off (`app-data`, `dev-extras`, `docker-volumes`). A step the Linux restore has too (`dev-extras`, `docker-volumes`) stays in until `LinuxSkipSteps` turns it off as well. The manifest lists each item it leaves out as skipped, "left out by the plan".
 
-**Options:** `-Only` (wildcards, e.g. `-Only docker-volumes,dev-*`), `-Include` (optional items), `-Destination`, `-ExcludedTypeRoots`, `-MaxFileMB`, `-ListOnly` (list each item with its file count and size, as `listed` in the manifest, and archive nothing; it lists what the plan turns off too, and Docker volumes by name only, without sizes). The summary must list nothing under "Needs attention".
+**Options:** `-Only` (wildcards, e.g. `-Only docker-volumes,dev-*`), `-Include` (optional items), `-Destination`, `-ExcludedTypeRoots`, `-MaxFileMB`, `-NoPasswordsAndKeys` (leave out `dev-local-files` and `app-ssh`), `-ListOnly` (list each item with its file count and size, as `listed` in the manifest, and archive nothing; it lists what the plan turns off too, and Docker volumes by name only, without sizes). The summary must list nothing under "Needs attention".
 
 ### Save-Drivers.ps1 (old PC, elevated)
 
@@ -335,7 +335,7 @@ List the steps with `-List`, which also names the group each one belongs to ([ca
 | `prefs` | both | Windows preferences |
 | `winget` | normal | Install apps from `winget-packages.json` |
 | `choco` | elevated | Install Chocolatey packages |
-| `env-machine` / `env-user` | elevated / normal | Environment variables and PATH |
+| `env-machine` / `env-user` | elevated / normal | Environment variables and PATH (the secret ones only from a Backup that holds their values; it prints their names, never the values) |
 | `hosts` | elevated | Custom hosts file lines |
 | `git-config` | normal | Git and npm config (`.npmrc` only from a Backup that holds its token) |
 | `repos` | normal | Clone repos into the dev root |
@@ -394,7 +394,7 @@ bash "/media/$USER/USB/Hopover/hopover.sh"
 | --- | --- |
 | `packages` | Translates every winget and Chocolatey app with [catalog/linux-packages.json](catalog/linux-packages.json): adds vendor repos, installs packages, vendor `.deb`/`.rpm` files, installer scripts, AppImages, tarballs and Flatpaks; installs Claude Code if its config was exported |
 | `dev-packages` | npm, .NET, Go, Cargo, uv and PowerShell packages from the Windows lists |
-| `git-config` | `~/.gitconfig`, with Windows-only settings dropped (credential manager, `.exe` editors, Windows paths, `autocrlf` set to `input`); from a Backup that includes passwords and keys, also `~/.npmrc` with its token and `~/.ssh` (readable by you alone, without overwriting what's there) |
+| `git-config` | `~/.gitconfig`, with Windows-only settings dropped (credential manager, `.exe` editors, Windows paths, `autocrlf` set to `input`); from a Backup that includes passwords and keys, also `~/.npmrc` with its token and `~/.ssh` (without overwriting what's there; each private key it adds readable by you alone) |
 | `repos` | Clones every repo into `linux.devRoot` |
 | `dev-extras` | Untracked dev folders, `.env` files and patches from the extras archive |
 | `vscode` | VS Code settings and extensions |
@@ -436,7 +436,7 @@ powershell -File linux\tests\Test-LinuxRestore.ps1 -Install -Only <id>   # reall
 
 ## What isn't covered
 
-Secrets (from your password manager), sign-ins, mail stores, video editor projects, cloud-synced apps, and apps winget can't install. These are listed under "Not covered by the scripts" in [CHECKLIST.md](CHECKLIST.md) and in the "Still to do by hand" lists both restores print (and on the to-do list a Restore from Hopover's page leaves). Keep notes specific to your own PC in `NOTES.md` in your data folder; the restore page shows it.
+Secrets a Backup doesn't hold (from your password manager), sign-ins, mail stores, video editor projects, cloud-synced apps, and apps winget can't install. These are listed under "Not covered by the scripts" in [CHECKLIST.md](CHECKLIST.md) and in the "Still to do by hand" lists both restores print (and on the to-do list a Restore from Hopover's page leaves). Keep notes specific to your own PC in `NOTES.md` in your data folder; the restore page shows it.
 
 ## Keeping it current
 
