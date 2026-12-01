@@ -14,6 +14,14 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.15.3] - 2026-12-01
+
+### Fixed
+
+- For contributors, `docs/agents/test-proof.md`'s example of a Pester test's full name names a test
+  that exists, `Split-List.drops the empty string an unset list parameter passes`. The old example
+  had been renamed away, so copying it into the command ran no test.
+
 ## [0.15.2] - 2026-12-01
 
 ### Changed
