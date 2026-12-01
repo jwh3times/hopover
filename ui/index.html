@@ -764,6 +764,7 @@ const MSG = {
   'todo-patches': d => `Apply the uncommitted changes from the old PC, saved as patches in ${d.path}: git -C <repo> apply <file>.patch`,
   'todo-dev-tools': d => `Install ${(d.tools || []).join(', ')}${d.finish ? '' : ', then restore again'}, for their packages.`,
   'todo-claude': () => 'Claude Code: sign in, reinstall your skills and plugins, and add back your projects\' MCP servers.',
+  'todo-mcp-servers': d => `Claude Code: add these MCP servers by hand, since Hopover couldn't add them for you: ${(d.names || []).join(', ')}.`,
   'todo-codex': () => 'Codex: sign in, and reinstall your skills.',
   'todo-app-data-waiting': d => `Install the apps these belong to (or open them once)${d.finish ? '' : ', then restore again'}: ${(d.items || []).join(', ')}.`,
   'todo-open-terminal': d => `Open Windows Terminal once, so it makes its settings folder for yours to go in${d.finish ? '' : ', then restore again'}.`,

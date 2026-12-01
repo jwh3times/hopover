@@ -105,6 +105,26 @@ Describe 'The items Customize lists' {
         $note | Should -Not -Match $name
     }
 
+    It 'lists an MCP server with secrets as an item when the Backup keeps them, and leaves it to do when it does not' {
+        $pc = New-FixturePc
+        New-Item -ItemType Directory -Path (Join-Path $pc.Data 'settings\claude') | Out-Null
+        $servers = '{ "user": { "planted-http": { "type": "http", "url": "https://example.invalid/mcp", "headers": { "Authorization": "VALUE" } } } }'
+        [IO.File]::WriteAllText((Join-Path $pc.Data 'settings\claude\mcp-servers.json'), $servers.Replace('VALUE', '<redacted>'), $Utf8)
+        $mcpNote = { param($c) @($c.steps | Where-Object name -EQ 'claude')[0].note }
+        $without = Get-FixtureCatalog $pc
+        Find-PlanItem $without 'claude' 'planted-http' | Should -BeNullOrEmpty
+        & $mcpNote $without | Should -Match 'add by hand: planted-http'
+
+        New-Item -ItemType Directory -Path (Join-Path $pc.Root 'secrets\settings\claude') | Out-Null
+        [IO.File]::WriteAllText((Join-Path $pc.Root 'hopover.json'), '{ "formatVersion": 1 }', $Utf8)
+        [IO.File]::WriteAllText((Join-Path $pc.Root 'secrets\settings\claude\mcp-servers.json'), $servers.Replace('VALUE', 'Bearer a planted token'), $Utf8)
+        $with = Get-FixtureCatalog $pc
+        $item = Find-PlanItem $with 'claude' 'planted-http'
+        $item.detail | Should -Match 'kept in this Backup'
+        $item.detail | Should -Not -Match 'planted token'
+        & $mcpNote $with | Should -Not -Match 'planted-http'
+    }
+
     It 'adds up the size of each group''s items' {
         $catalog = Get-FixtureCatalog (New-FixturePc -Games)
         (Find-Group $catalog.groups 'games').size | Should -Be 60GB

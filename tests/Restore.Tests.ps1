@@ -119,6 +119,33 @@ Describe 'Restore.ps1 -Backup holding passwords and keys' {
             Set-Content -LiteralPath (Join-Path $s "data\settings\windows\env-$scope.json") -Encoding ASCII -Value "{ ""Variables"": {}, ""SecretNames"": [""$VarName"", ""HOPOVER_TEST_NOT_KEPT""] }"
             Set-Content -LiteralPath (Join-Path $s "secrets\env-$scope.json") -Encoding ASCII -Value "{ ""Variables"": { ""$VarName"": ""$Value"" } }"
         }
+        # User MCP servers: one with a header value, one started by a command with an env value,
+        # one with neither, and one whose value cmd.exe would rewrite.
+        $McpHeader = 'PlantedMcpHeaderValue0123456789'
+        $McpEnv = 'PlantedMcpEnvValue0123456789'
+        New-Item -ItemType Directory -Path (Join-Path $s 'data\settings\claude'), (Join-Path $s 'secrets\settings\claude') | Out-Null
+        $servers = { param($header, $value, $rewritten) [ordered]@{ user = [ordered]@{
+            'planted-http'  = [ordered]@{ type = 'http'; url = 'https://example.invalid/mcp'; headers = [ordered]@{ Authorization = $header } }
+            'planted-stdio' = [ordered]@{ type = 'stdio'; command = 'npx'; args = @('-y', 'planted-server'); env = [ordered]@{ PLANTED_KEY = $value } }
+            'plain-http'    = [ordered]@{ type = 'http'; url = 'https://example.invalid/plain' }
+            'percent-http'  = [ordered]@{ type = 'http'; url = 'https://example.invalid/percent'; headers = [ordered]@{ Authorization = $rewritten } }
+            'percent-stdio' = [ordered]@{ type = 'stdio'; command = 'npx'; args = @('planted%server') } }; projects = @{} } }
+        Set-Content -LiteralPath (Join-Path $s 'data\settings\claude\mcp-servers.json') -Encoding ASCII -Value (ConvertTo-Json -Depth 6 -InputObject (& $servers '<redacted>' '<redacted>' '<redacted>'))
+        Set-Content -LiteralPath (Join-Path $s 'secrets\settings\claude\mcp-servers.json') -Encoding ASCII -Value (ConvertTo-Json -Depth 6 -InputObject (& $servers "Bearer $McpHeader" $McpEnv 'Bearer 100%planted'))
+        # A stand-in claude that lists no servers and records each command it is given, and the
+        # to-do items the step left.
+        function Invoke-WithClaude($Where, [string]$File) {
+            $bin = Join-Path $Where.Home 'claude-bin'
+            New-Item -ItemType Directory -Path $bin -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $bin 'claude.cmd') -Encoding ASCII -Value "@echo off`r`nif ""%1 %2""==""mcp list"" exit /b 0`r`necho %*>>""%~dp0calls.txt""`r`n"
+            $savedPath = $env:Path
+            $env:Path = "$bin;$env:Path"
+            $todo = Join-Path $Where.Home 'todo.json'
+            try { $run = Invoke-Restore $Where -File $File -Arguments @('-Steps', 'claude', '-TodoFile', $todo) } finally { $env:Path = $savedPath }
+            $calls = Join-Path $bin 'calls.txt'
+            return [pscustomobject]@{ Output = $run.Output; ExitCode = $run.ExitCode; Calls = $(if (Test-Path -LiteralPath $calls) { [IO.File]::ReadAllText($calls) } else { '' })
+                ByHand = @(Read-JsonList $todo | Where-Object code -EQ 'todo-mcp-servers' | ForEach-Object { $_.details.names }) }
+        }
         $SecretBackup = Join-Path $TestDrive 'Secret PC.hopover.7z'
         Push-Location $s
         try { & $SevenZip a -t7z '-pcorrect horse battery' -mhe=on $SecretBackup * | Out-Null } finally { Pop-Location }
@@ -162,6 +189,32 @@ Describe 'Restore.ps1 -Backup holding passwords and keys' {
         $envRun = Invoke-Restore $p -File $RedactedBackup -Arguments @('-DryRun', '-Steps', $EnvStep, '-TodoFile', $todo)
         $envRun.Output | Should -Not -Match "would: set (User|Machine) env $VarName"
         @(@(Read-JsonList $todo | Where-Object code -EQ 'todo-secrets')[0].details.names) | Should -Be @($VarName, 'HOPOVER_TEST_NOT_KEPT')
+    }
+
+    It 'adds each MCP server with its header and env values, printing neither' -Skip:$ElevatedAtDiscovery {
+        # claude is a step of the normal pass, which an elevated prompt (GitHub's runners) defers.
+        $run = Invoke-WithClaude (New-Profile) $SecretBackup
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        $run.Calls | Should -Match ([regex]::Escape("add planted-http https://example.invalid/mcp --transport http --header ""Authorization: Bearer $McpHeader"" --scope user"))
+        $run.Calls | Should -Match ([regex]::Escape("add planted-stdio --transport stdio --env PLANTED_KEY=$McpEnv --scope user -- npx -y planted-server"))
+        $run.Calls | Should -Match 'add plain-http https://example\.invalid/plain --transport http --scope user'
+        $run.Output | Should -Match ([regex]::Escape('claude mcp add planted-http https://example.invalid/mcp --transport http --scope user (with 1 header and env value(s), not shown)'))
+        $run.Output | Should -Match ([regex]::Escape('claude mcp add planted-stdio --transport stdio --scope user -- npx (2 argument(s) not shown) (with 1 header and env value(s), not shown)'))
+        foreach ($hidden in $McpHeader, $McpEnv, 'planted-server') { $run.Output | Should -Not -Match $hidden }
+    }
+
+    It 'leaves an MCP server whose value or command cmd.exe would rewrite to do by hand' -Skip:$ElevatedAtDiscovery {
+        $run = Invoke-WithClaude (New-Profile) $SecretBackup
+        $run.Calls | Should -Not -Match 'percent-'
+        $run.ByHand | Should -Be @('percent-http', 'percent-stdio')
+    }
+
+    It 'adds only the MCP servers with no values withheld when the Backup holds only the redacted copy, and lists the rest to do' -Skip:$ElevatedAtDiscovery {
+        $run = Invoke-WithClaude (New-Profile) $RedactedBackup
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        $run.Calls | Should -Match 'plain-http'
+        $run.Calls | Should -Not -Match 'planted-'
+        $run.ByHand | Should -Be @('planted-http', 'planted-stdio', 'percent-http', 'percent-stdio')
     }
 }
 

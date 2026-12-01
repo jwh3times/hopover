@@ -343,7 +343,7 @@ List the steps with `-List`, which also names the group each one belongs to ([ca
 | `dev-packages` | normal | npm, .NET, Go, Cargo, uv and PowerShell packages |
 | `vscode` | normal | VS Code extensions and settings |
 | `terminal` | normal | Windows Terminal settings |
-| `claude` / `codex` | normal | Claude Code and Codex config, memory, MCP servers |
+| `claude` / `codex` | normal | Claude Code and Codex config, memory, user MCP servers (one with header or env values is added with them only from a Backup that holds them, and it prints how many, never the values; one it can't add goes on the to-do list) |
 | `app-data` | both | App data and the files from the extras archive |
 | `docker-volumes` | normal | Docker named volumes |
 
@@ -393,12 +393,13 @@ bash "/media/$USER/USB/Hopover/hopover.sh"
 | Step | Does |
 | --- | --- |
 | `packages` | Translates every winget and Chocolatey app with [catalog/linux-packages.json](catalog/linux-packages.json): adds vendor repos, installs packages, vendor `.deb`/`.rpm` files, installer scripts, AppImages, tarballs and Flatpaks; installs Claude Code if its config was exported |
+| `env-user` | From a Backup that includes passwords and keys, the secret user environment variables it holds, in `~/.config/hopover/secret-env.sh` (readable by you alone), which a block in `~/.profile` reads; it prints their names, never the values. The secret ones the Backup doesn't hold go on the to-do list. The other Windows variables stay behind |
 | `dev-packages` | npm, .NET, Go, Cargo, uv and PowerShell packages from the Windows lists |
 | `git-config` | `~/.gitconfig`, with Windows-only settings dropped (credential manager, `.exe` editors, Windows paths, `autocrlf` set to `input`); from a Backup that includes passwords and keys, also `~/.npmrc` with its token and `~/.ssh` (without overwriting what's there; each private key it adds readable by you alone) |
 | `repos` | Clones every repo into `linux.devRoot` |
 | `dev-extras` | Untracked dev folders, `.env` files and patches from the extras archive |
 | `vscode` | VS Code settings and extensions |
-| `claude` | Claude Code config and memory (memory folders are renamed from the Windows dev root to the Linux one) and MCP servers |
+| `claude` | Claude Code config and memory (memory folders are renamed from the Windows dev root to the Linux one) and user MCP servers, with their header and env values from a Backup that includes passwords and keys (one started through `cmd /c` runs its command directly; one whose command is written for Windows, or whose values the Backup doesn't hold, goes on the to-do list) |
 | `codex` | Codex config |
 | `docker-volumes` | Docker named volumes from the extras archive |
 

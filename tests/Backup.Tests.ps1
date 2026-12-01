@@ -455,6 +455,8 @@ Describe 'Passwords and keys from this PC' {
             git        = 'PlantedGitPassw0rd'
             ssh        = 'PLANTEDSSHKEYMATERIAL0123456789'
             dotenv     = 'PlantedDotEnvValue0123456789'
+            mcpEnv     = 'PlantedMcpEnvValue0123456789'
+            mcpHeader  = 'PlantedMcpHeaderValue0123456789'
         }
         # Sign-in sessions, credential stores and cookies: never in any Backup.
         $Never = [ordered]@{
@@ -470,6 +472,12 @@ Describe 'Passwords and keys from this PC' {
         Set-Content -LiteralPath (Join-Path $homeDir '.npmrc') -Value "registry=https://registry.npmjs.org/`n//registry.npmjs.org/:_authToken=$($Planted.npm)" -Encoding ASCII
         Set-Content -LiteralPath (Join-Path $homeDir '.gitconfig') -Value "[user]`n`tname = Planted User`n[url ""https://planted-user:$($Planted.git)@example.invalid/""]`n`tinsteadOf = https://example.invalid/" -Encoding ASCII
         Set-Content -LiteralPath (Join-Path $homeDir '.ssh\id_ed25519') -Value "-----BEGIN OPENSSH PRIVATE KEY-----`n$($Planted.ssh)`n-----END OPENSSH PRIVATE KEY-----" -Encoding ASCII
+        # MCP servers in ~\.claude.json: one with an env value, one with a header value.
+        Set-Content -LiteralPath (Join-Path $homeDir '.claude.json') -Encoding ASCII -Value (ConvertTo-Json -Depth 6 -InputObject ([ordered]@{
+            mcpServers = [ordered]@{
+                'planted-stdio' = [ordered]@{ type = 'stdio'; command = 'npx'; args = @('planted-server'); env = [ordered]@{ PLANTED_API_KEY = $Planted.mcpEnv } }
+                'planted-http'  = [ordered]@{ type = 'http'; url = 'https://example.invalid/mcp'; headers = [ordered]@{ Authorization = "Bearer $($Planted.mcpHeader)" } }
+            } }))
         Set-Content -LiteralPath (Join-Path $homeDir '.claude\.credentials.json') -Value "{ ""claudeAiOauth"": { ""accessToken"": ""$($Never.claude)"" } }" -Encoding ASCII
         Set-Content -LiteralPath (Join-Path $homeDir '.codex\auth.json') -Value "{ ""tokens"": { ""access_token"": ""$($Never.codex)"" } }" -Encoding ASCII
         Set-Content -LiteralPath (Join-Path $p 'local\Google\Chrome\User Data\Default\Cookies') -Value $Never.cookies -Encoding ASCII
@@ -535,6 +543,7 @@ Describe 'Passwords and keys from this PC' {
     It 'captures each kind of password and key for an encrypted Backup that includes them' {
         Join-Path $Staging 'secrets\env-user.json' | Should -Exist -Because $Captured
         Join-Path $Staging 'secrets\settings\dev\npmrc' | Should -Exist -Because $Captured
+        Join-Path $Staging 'secrets\settings\claude\mcp-servers.json' | Should -Exist -Because $Captured
         Join-Path $Staging 'extras\app-ssh.zip' | Should -Exist -Because $Captured
         Join-Path $Staging 'extras\dev-local-files.zip' | Should -Exist -Because $Captured
     }

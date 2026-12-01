@@ -553,17 +553,23 @@ $StepList = @(
     }
     $r = Copy-Config (Join-Path $S 'claude\claude_desktop_config.json') (Join-Path $env:APPDATA 'Claude\claude_desktop_config.json')
 
-    # User-scope MCP servers without secrets can be re-added directly.
-    $mcp = Read-Json (Join-Path $S 'claude\mcp-servers.json')
-    $added = 0
+    # User MCP servers, with their header and env values from the original a Backup with
+    # passwords and keys keeps (Read-McpServers); one Get-McpAdd can't add is left to you.
+    $mcp = Read-McpServers $S $Secrets
+    $added = 0; $byHand = @()
     if ($mcp -and (Test-Tool claude)) {
         $existing = (claude mcp list 2>$null) -join "`n"
         foreach ($prop in @($mcp.user.PSObject.Properties)) {
-            $cfg = $prop.Value
-            if ($existing -match [regex]::Escape($prop.Name) -or -not $cfg.url -or $cfg.headers -or $cfg.env) { continue }
-            if (-not (Test-Planned 'mcp' $prop.Name)) { continue }
-            if (Invoke-Change "claude mcp add --transport $($cfg.type) $($prop.Name) $($cfg.url) --scope user" { claude mcp add --transport $cfg.type $prop.Name $cfg.url --scope user | Out-Null }) { $added++ }
+            if ($existing -match [regex]::Escape($prop.Name) -or -not (Test-Planned 'mcp' $prop.Name)) { continue }
+            $add = Get-McpAdd $prop.Name $prop.Value
+            if ($null -eq $add) { $byHand += $prop.Name; continue }
+            $addArgs = @('mcp', 'add') + $add.Arguments
+            # What claude prints may hold the values too.
+            if (Invoke-Change $add.Shown { claude @addArgs 2>&1 | Out-Null }) { $added++ }
         }
+    }
+    if ($byHand.Count) {
+        Add-Todo 'todo-mcp-servers' @{ names = @($byHand) } "Claude Code: add these MCP servers by hand (see settings\claude\mcp-servers.json): $($byHand -join ', ')"
     }
     if (Test-Path -LiteralPath (Join-Path $S 'claude')) {
         Add-Todo 'todo-claude' @{} 'Claude Code: sign in, reinstall skills (settings\claude\skills.md) and plugins (settings\claude\plugins), and re-add project MCP servers from settings\claude\mcp-servers.json.'

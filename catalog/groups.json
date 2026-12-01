@@ -3,7 +3,7 @@
   "groups": [
     { "id": "apps", "windows": ["winget", "choco"], "linux": ["packages"] },
     { "id": "your-files", "windows": [], "linux": [] },
-    { "id": "settings", "windows": ["drivers", "drive-letters", "prefs", "env-machine", "env-user", "hosts", "terminal", "app-data"], "linux": [] },
+    { "id": "settings", "windows": ["drivers", "drive-letters", "prefs", "env-machine", "env-user", "hosts", "terminal", "app-data"], "linux": ["env-user"] },
     { "id": "games", "windows": [], "linux": [] },
     {
       "id": "developer-tools",
