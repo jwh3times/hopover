@@ -55,6 +55,17 @@ public static class PickerDesktop
         return Ok(dialog);
     }
 
+    // Whether the dialog shows the folder: its address bar reads "Address: <path>" once it's there.
+    public static bool Shows(IntPtr dialog, string path)
+    {
+        bool found = false;
+        EnumChildWindows(dialog, (w, d) => {
+            if (TextOf(w).EndsWith(path, StringComparison.OrdinalIgnoreCase)) { found = true; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
     public static bool Ok(IntPtr dialog) { return PostMessage(dialog, 0x0111, (IntPtr)1, IntPtr.Zero); } // WM_COMMAND IDOK
     public static bool Cancel(IntPtr dialog) { return PostMessage(dialog, 0x0111, (IntPtr)2, IntPtr.Zero); } // IDCANCEL
 }
