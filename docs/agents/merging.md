@@ -15,6 +15,12 @@ the steps around a merge.
   `gh api "repos/jwh3times/hopover/code-scanning/alerts?ref=refs/pull/<N>/head&state=open"`. A job
   with no `permissions:` of its own, in a workflow with no top-level block, raises
   `actions/missing-workflow-permissions`; both workflows set one, so a new workflow needs it too.
+- **CodeQL judges data by its key's name, test fixtures included.** A Python test fixture that
+  read a list from a JSON key named `SecretNames` and wrote it back to a file raised a high
+  `py/clear-text-storage-sensitive-data` alert, though the values were only variable names, and
+  the PR stayed blocked until the fixture wrote its JSON from a literal list. In tests, build
+  fixture JSON from literals; don't read a value out of a `Secret*`, `password` or `token`-named
+  key and write it to a file.
 
 ## Merging several PRs
 

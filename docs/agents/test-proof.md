@@ -15,6 +15,12 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   Its POSIX-only tests (permissions, sessions, finding `7z`/`7zz`/`7za` on `PATH`) skip on
   Windows: prove them in a Linux container, such as `docker run` of `ubuntu:22.04` with the
   worktree mounted, after `apt-get install -y python3 7zip`.
+  `linux/tests/test_restore_linux.py`'s POSIX-only tests (file modes, a bash read-back) skip on
+  Windows too, and need no 7-Zip: run them in Docker from the checkout or worktree with
+  `MSYS_NO_PATHCONV=1 docker run --rm -v "$(cygpath -w "$PWD"):/src:ro" -w /src python:3.10-slim python -m unittest linux/tests/test_restore_linux.py`
+  (add `-k <name> -v` for one test). The mount is read-only, and the tests write only in their
+  temporary folders. `test_api.py`'s server tests and `test_backup.py` still skip in that image,
+  which has no 7-Zip.
   `linux/tests/test_api.py` is the Linux page server's: its `ApiCases` (each case of
   `tests/api-cases.json` for Linux as its own method, `test_` and the case's name, lowercased,
   with each run of characters other than `a-z0-9` as `_`) and `ServerOwnTests` start a real
