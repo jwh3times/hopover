@@ -417,10 +417,12 @@ class SecretEnvironmentTests(UnpackedCopyCase):
     def test_leaves_a_name_a_shell_cant_export_and_a_value_of_two_lines_to_do(self):
         root = self.make_copy("with")
         odd = {"HOPOVER_TEST_TWO_LINES": "first\nsecond", "HOPOVER-TEST-DASHED": "a value"}
-        windows = root / "data" / "settings" / "windows" / "env-user.json"
-        exported = json.loads(windows.read_text(encoding="utf-8"))
-        exported["SecretNames"] += list(odd)
-        windows.write_text(json.dumps(exported), encoding="utf-8")
+        # The export, written afresh from its names: CodeQL reads a value taken back out of
+        # SecretNames and written to a file as a secret stored in clear text.
+        names = [self.HELD, self.NOT_KEPT, *odd]
+        (root / "data" / "settings" / "windows" / "env-user.json").write_text(
+            json.dumps({"Variables": {"EDITOR": "notepad"}, "SecretNames": names}), encoding="utf-8"
+        )
         (root / "secrets" / "env-user.json").write_text(
             json.dumps({"Variables": {self.HELD: self.VALUE, **odd}}), encoding="utf-8"
         )
