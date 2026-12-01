@@ -5,11 +5,10 @@ and in the scheduled review. These facts apply to this repository only.
 
 ## Stack
 
-Hopover itself has one runtime dependency, 7-Zip. On Windows it is 7-Zip's `7zr.exe`, which the Windows scripts
-that make, check or restore a Backup (`New-Backup.ps1`, `Test-WipeReady.ps1`, `Restore-Backup.ps1` and
-`Restore.ps1 -Backup`) download on first use, pinned by version, URL and SHA-256 in `lib/7zip.json`. Dependabot does
-not track it: it moves by hand, with the new release asset's digest. On Linux it is the distro's own `7zip` (or
-`p7zip`) package, which `linux/bootstrap.sh` installs (for `hopover.sh` and `restore-linux.sh`) and nothing pins. Otherwise the Windows scripts are Windows
+Hopover itself has one runtime dependency, 7-Zip. On Windows it is 7-Zip's `7zr.exe`, which every Windows script
+that makes, checks or restores a Backup downloads on first use (`Get-SevenZip` in `lib/Backup.ps1`), pinned by
+version, URL and SHA-256 in `lib/7zip.json`. Dependabot does not track it: it moves by hand, with the new release
+asset's digest. On Linux it is the distro's own `7zip` (or `p7zip`) package, which `linux/bootstrap.sh` installs (for `hopover.sh` and `restore-linux.sh`) and nothing pins. Otherwise the Windows scripts are Windows
 PowerShell 5.1 and PowerShell 7 with built-in modules only, and the Python in `linux/` uses
 Python's standard library on whatever `python3` the distro ships (3.10 and up). Dependabot updates
 only the development tools and the workflows' actions.
