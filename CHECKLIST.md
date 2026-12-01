@@ -76,7 +76,7 @@ With a Backup, Hopover's page does steps 2 to 4 in one go, after step 1: get Hop
 
 ## On Linux
 
-With a Backup, Hopover's page does steps 3 and 4 in one go, after steps 1 and 2: get Hopover (the release zip, or `git clone` it), mount the drive with your Backup, and paste `bash "<Hopover folder>/hopover.sh"` into a terminal as your normal user. Type your sudo password once when it asks, then on the page click **Restore**, pick the Backup (or **Choose file…**), type its password, and leave the terminal open until it's done. Its start page then keeps the to-do list for step 5; tick each item as you go. Click **I'm done** once the restore is finished, which deletes the unpacked copy, and log out and back in so PATH and group changes (docker) apply. The steps below are the same by hand.
+With a Backup, Hopover's page does steps 3 and 4 in one go, after steps 1 and 2: get Hopover (the release zip, or `git clone` it), mount the drive with your Backup, and paste `bash "<Hopover folder>/hopover.sh"` into a terminal as your normal user. Type your sudo password once when it asks, then on the page click **Restore**, pick the Backup (or **Choose file…**), type its password, and leave the terminal open until it's done. Its start page then keeps the to-do list for step 5; tick each item as you go. Click **I'm done** once the restore is finished, which deletes the unpacked copy, and log out and back in so PATH, secret environment variables and group changes (docker) apply. The steps below are the same by hand.
 
 1. Install updates, then get the tool and your data:
    ```bash
@@ -87,7 +87,7 @@ With a Backup, Hopover's page does steps 3 and 4 in one go, after steps 1 and 2:
    ```
 2. On Arch or CachyOS, install `paru` or `yay` first if you want AUR packages (CachyOS ships paru). On Arch, enable `[multilib]` in `/etc/pacman.conf` if you'll use Steam.
 3. Mount the drive with your Backup, then `linux/restore-linux.sh --backup "<path>/<name>.hopover.7z" --dry-run` and read the plan. It asks for the Backup's password (if it has one). Without a Backup, clone your companion repo to `~/hopover/data`, mount the migration drive, and leave out `--backup`.
-4. The same without `--dry-run` (as your user; it asks for sudo). Once the restore is finished, delete the unpacked copy it names: it holds your files unencrypted. Log out and back in afterwards so PATH and group changes (docker) apply.
+4. The same without `--dry-run` (as your user; it asks for sudo). Once the restore is finished, delete the unpacked copy it names: it holds your files unencrypted. Log out and back in afterwards so PATH, secret environment variables and group changes (docker) apply.
 5. Work through the report's "Still to do by hand" and "No Linux version" lists. Merge any `*.windows.*` config files it set aside.
 6. Games: launch Steam once and enable Proton; install Battle.net, the EA app and others through Lutris, and Epic/GOG games through Heroic. Copy game settings and addons from the extras archive into the Wine prefix if you want them.
 
