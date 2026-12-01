@@ -14,6 +14,17 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.14.1] - 2026-11-30
+
+### Fixed
+
+- Back up's **Choose…** and Restore's **Choose file…** open Windows' dialog in front of the
+  browser. Before, it opened behind the browser, so the page looked as if nothing happened until
+  the dialog was found with Alt+Tab.
+- The folder dialog behind **Choose…** is titled "Where to save the Backup" rather than "Browse For
+  Folder", and it's Windows' current folder dialog, with the address bar and a search box, in place
+  of the old folder tree.
+
 ## [0.14.0] - 2026-11-30
 
 ### Added
