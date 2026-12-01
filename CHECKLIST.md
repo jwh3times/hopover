@@ -7,7 +7,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 | Script | Run | What it does |
 | --- | --- | --- |
 | `Hopover.cmd` | both | Double-click it: Hopover's page in your browser. **Back up** there shows the groups it found on this PC to turn off, and **Customize…** every item, then runs `New-Backup.ps1` in the background. **Restore** there restores a Backup it finds on this PC (or one you choose) with `Restore-Backup.ps1`, and keeps the to-do list it leaves. **Check I'm ready** there runs `Test-WipeReady.ps1` on the Backup you tick, with a switch for each drive the reinstall wipes and the "confirm yourself" items as tick boxes it remembers. |
-| `New-Backup.ps1` | old PC | Runs the four capture scripts below and packs everything into one encrypted file, `<name>.hopover.7z`, leaving out what the plan turns off. On the new Windows PC, `Restore.ps1 -Backup <file>` restores from it; the steps below still work without one. |
+| `New-Backup.ps1` | old PC | Runs the four capture scripts below and packs everything into one encrypted file, `<name>.hopover.7z`, leaving out what the plan turns off. On the new Windows PC, **Restore** on Hopover's page (`Hopover.cmd`) or `Restore.ps1 -Backup <file>` restores from it; the steps below still work without one. |
 | `Catalog-InstalledApps.ps1` | old PC | Lists installed, Store and portable apps and runs `winget export`. |
 | `Export-Settings.ps1` | old PC | Writes `settings\`: PATH, env vars (secrets withheld), Windows preferences, drive layout, hardware, dev config and package lists, VS Code, Terminal, Claude Code, Codex, startup apps, and `settings\dev\repos.md` (work not in git). |
 | `Set-WindowsPreferences.ps1` | both | Captures and applies Explorer, taskbar, theme, input, Game Bar, power plan, time zone, long paths, Developer Mode and optional features. |
@@ -55,7 +55,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 
 ## On a new Windows PC
 
-With a Backup, Hopover's page does steps 2 to 4 in one go, after step 1: get Hopover (the release zip, or `git clone` it), double-click `Hopover.cmd`, click **Restore**, pick the Backup (or **Choose file…**), type its password, and choose Yes when Windows asks for administrator rights. When a step needs Windows to restart, the page says so, and once you sign in again Hopover opens and carries on by itself. Its start page then keeps the to-do list for step 5; tick each item as you go. Carry on from step 6, and click **I'm done** once the restore is finished, which deletes the unpacked copy. The steps below are the same by hand.
+With a Backup, Hopover's page does steps 2 to 4 in one go, after step 1: get Hopover (the release zip, or `git clone` it), double-click `Hopover.cmd`, click **Restore**, pick the Backup (or **Choose file…**), type its password, and choose Yes when Windows asks for administrator rights. When a step needs Windows to restart, the page says so, and once you sign in again Hopover opens and carries on by itself. Its start page then keeps the to-do list for step 5; tick each item as you go. Carry on from step 6, rerunning with **Restore** on the page (or `.\Restore.ps1 -Backup "<path>\<name>.hopover.7z" -Steps …`, since a Backup has no data folder for a bare `.\Restore.ps1` to read), and click **I'm done** once the restore is finished, which deletes the unpacked copy. The steps below are the same by hand.
 
 1. Run Windows Update. Plug the migration drive back in.
 2. Get the tool and your data:
