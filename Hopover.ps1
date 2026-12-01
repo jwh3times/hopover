@@ -539,29 +539,12 @@ function Send-JobEvents($Ctx, [string]$Dir) {
     Send-Text $Ctx 200 'application/json; charset=utf-8' $json
 }
 
-# A folder chosen in Windows' own dialog, shown in front of the browser. It runs in a separate
-# Windows PowerShell, since the dialog needs a single-threaded apartment.
-function Get-PickedFolder([string]$Start) {
-    $picker = @'
-Add-Type -AssemblyName System.Windows.Forms
-$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }
-$dialog = New-Object System.Windows.Forms.FolderBrowserDialog -Property @{ Description = 'Where to save the Backup'; ShowNewFolderButton = $true }
-if ($env:HOPOVER_PICK_START -and (Test-Path -LiteralPath $env:HOPOVER_PICK_START)) { $dialog.SelectedPath = $env:HOPOVER_PICK_START }
-if ($dialog.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($dialog.SelectedPath) }
-'@
-    Invoke-Picker $picker $Start
-}
+# A folder chosen in Windows' own dialog, in front of the browser, or $null.
+function Get-PickedFolder([string]$Start) { Invoke-Picker 'folder' $Start }
 
 # A Backup chosen in Windows' own file dialog, whatever it's called, or $null.
 function Get-PickedFile([string]$Start) {
-    $picker = @'
-Add-Type -AssemblyName System.Windows.Forms
-$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }
-$dialog = New-Object System.Windows.Forms.OpenFileDialog -Property @{ Title = 'Choose the Backup to restore'; Filter = 'Hopover Backups|*.hopover.7z;*.hopover.7z.001|7-Zip files|*.7z;*.7z.001|All files|*.*'; CheckFileExists = $true }
-if ($env:HOPOVER_PICK_START -and (Test-Path -LiteralPath $env:HOPOVER_PICK_START)) { $dialog.InitialDirectory = $env:HOPOVER_PICK_START }
-if ($dialog.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($dialog.FileName) }
-'@
-    $path = Invoke-Picker $picker $Start
+    $path = Invoke-Picker 'file' $Start
     if (-not $path) { return $null }
     $f = Get-Item -LiteralPath $path
     $split = $f.Name -match '\.001$'
@@ -570,13 +553,13 @@ if ($dialog.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($dialog.FileName
     ConvertTo-BackupEntry ([pscustomobject]@{ Name = (Get-BackupName $path); Path = $f.FullName; Size = $size; Split = $split; Modified = $f.LastWriteTime })
 }
 
-# Runs a dialog script in a Windows PowerShell of its own, starting at $Start: what it wrote, or $null.
-function Invoke-Picker([string]$Picker, [string]$Start) {
+# Runs lib\Picker.ps1's dialog (folder or file) in a Windows PowerShell of its own, since the
+# dialogs need a single-threaded apartment, starting at $Start: what it picked, or $null.
+function Invoke-Picker([string]$Kind, [string]$Start) {
     $env:HOPOVER_PICK_START = $Start
     try {
         $exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Picker))
-        $out = & $exe -NoProfile -STA -ExecutionPolicy Bypass -EncodedCommand $encoded
+        $out = & $exe -NoProfile -STA -ExecutionPolicy Bypass -File (Join-Path $scriptDir 'lib\Picker.ps1') -Kind $Kind
     } finally { Remove-Item Env:\HOPOVER_PICK_START -ErrorAction SilentlyContinue }
     $path = (@($out) -join '').Trim()
     if ($path) { return $path }
