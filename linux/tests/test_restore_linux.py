@@ -145,7 +145,7 @@ class LoadOptionsTests(unittest.TestCase):
             self.assertEqual(restore_linux.load_options(self.data)["repoDepth"], 4)
 
 
-class PasswordsAndKeysTests(unittest.TestCase):
+class UnpackedCopyCase(unittest.TestCase):
     """A Backup's unpacked copy that holds passwords and keys, restored into a scratch home: the
     exports redacted under data/settings, their originals under secrets/settings, and the .ssh
     folder as the extras item app-ssh, beside Windows app data."""
@@ -189,11 +189,11 @@ class PasswordsAndKeysTests(unittest.TestCase):
         (extras / "manifest.json").write_text(json.dumps({"Items": items}), encoding="utf-8")
         return root
 
-    def ctx(self, root):
+    def ctx(self, root, dry_run=False):
         args = SimpleNamespace(
             data=str(root / "data"),
             extras=str(root),
-            dry_run=False,
+            dry_run=dry_run,
             event_log=None,
             prefer=None,
             no_flatpak=False,
@@ -212,6 +212,8 @@ class PasswordsAndKeysTests(unittest.TestCase):
     def codes(self, ctx):
         return [i["code"] for i in ctx.items]
 
+
+class PasswordsAndKeysTests(UnpackedCopyCase):
     def test_finds_the_part_beside_a_backups_data_folder_only(self):
         root = self.make_copy("with")
         self.assertEqual(restore_linux.secrets_dir(root / "data"), (root / "secrets").resolve())
@@ -304,6 +306,267 @@ class PasswordsAndKeysTests(unittest.TestCase):
         self.assertEqual(ssh.stat().st_mode & 0o777, 0o755)
         self.assertEqual(hosts.stat().st_mode & 0o777, 0o664)
         self.assertEqual((ssh / "id_ed25519").stat().st_mode & 0o777, 0o600)
+
+
+class SecretEnvironmentTests(UnpackedCopyCase):
+    """The env-user step: the secret user environment variables an encrypted Backup with
+    passwords and keys holds, set for the user on Linux, by name only on screen."""
+
+    VALUE = "PlantedEnvTokenValue0123456789 with 'quotes'"
+    HELD = "HOPOVER_TEST_HELD_TOKEN"
+    NOT_KEPT = "HOPOVER_TEST_NOT_KEPT"
+
+    def make_copy(self, name, secrets=True):
+        root = super().make_copy(name, secrets)
+        windows = root / "data" / "settings" / "windows"
+        windows.mkdir()
+        (windows / "env-user.json").write_text(
+            json.dumps(
+                {"Variables": {"EDITOR": "notepad"}, "SecretNames": [self.HELD, self.NOT_KEPT]}
+            ),
+            encoding="utf-8",
+        )
+        if secrets:
+            (root / "secrets" / "env-user.json").write_text(
+                json.dumps({"Variables": {self.HELD: self.VALUE}}), encoding="utf-8"
+            )
+        return root
+
+    def env_step(self, ctx):
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out), mock.patch.dict(os.environ, {}, clear=False):
+            for n in (self.HELD, self.NOT_KEPT):
+                os.environ.pop(n, None)
+            status = restore_linux.step_env_user(ctx)
+        return status, out.getvalue()
+
+    def secret_names(self, ctx):
+        return [n for i in ctx.items if i["code"] == "todo-secrets" for n in i["details"]["names"]]
+
+    def sourced(self):
+        """What a login shell gets from ~/.profile: the variables it exports."""
+        env_file = self.home / ".config" / "hopover" / "secret-env.sh"
+        profile = (self.home / ".profile").read_text(encoding="utf-8")
+        self.assertIn(restore_linux.SECRET_ENV_START, profile)
+        self.assertIn("$HOME/.config/hopover/secret-env.sh", profile)
+        return env_file
+
+    def test_sets_the_secret_variables_the_backup_holds_and_prints_their_names_only(self):
+        ctx = self.ctx(self.make_copy("with"))
+        status, out = self.env_step(ctx)
+        env_file = self.sourced()
+        text = env_file.read_text(encoding="utf-8")
+        self.assertIn(f"export {self.HELD}=", text)
+        self.assertNotIn("EDITOR", text, "the other variables are Windows' own")
+        self.assertIn(self.HELD, out)
+        self.assertNotIn("PlantedEnvTokenValue", out + status)
+        self.assertEqual(self.secret_names(ctx), [self.NOT_KEPT])
+
+    @unittest.skipUnless(os.name == "posix", "bash and file modes are Linux's")
+    def test_writes_each_value_so_a_shell_reads_it_back_exactly_and_only_you_can(self):
+        import subprocess
+
+        self.env_step(self.ctx(self.make_copy("with")))
+        env_file = self.sourced()
+        self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
+        got = subprocess.run(
+            ["bash", "-c", f'. "{env_file}"; printf %s "${self.HELD}"'],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertEqual(got, self.VALUE)
+
+    def test_lists_every_secret_variable_to_do_when_the_backup_holds_none(self):
+        ctx = self.ctx(self.make_copy("without", secrets=False))
+        self.env_step(ctx)
+        self.assertFalse((self.home / ".config" / "hopover" / "secret-env.sh").exists())
+        self.assertEqual(self.secret_names(ctx), [self.HELD, self.NOT_KEPT])
+
+    def test_keeps_what_an_earlier_restore_set_and_writes_one_block_in_the_profile(self):
+        root = self.make_copy("with")
+        self.env_step(self.ctx(root))
+        env_file = self.sourced()
+        env_file.write_text(
+            env_file.read_text(encoding="utf-8") + "export HOPOVER_TEST_EARLIER='kept'\n",
+            encoding="utf-8",
+        )
+        self.env_step(self.ctx(root))
+        text = env_file.read_text(encoding="utf-8")
+        self.assertIn("HOPOVER_TEST_EARLIER='kept'", text)
+        self.assertEqual(text.count(f"export {self.HELD}="), 1)
+        profile = (self.home / ".profile").read_text(encoding="utf-8")
+        self.assertEqual(profile.count(restore_linux.SECRET_ENV_START), 1)
+
+    def test_changes_nothing_in_a_dry_run_and_prints_no_value(self):
+        ctx = self.ctx(self.make_copy("with"), dry_run=True)
+        status, out = self.env_step(ctx)
+        self.assertFalse((self.home / ".profile").exists())
+        self.assertFalse((self.home / ".config").exists())
+        self.assertIn(self.HELD, out)
+        self.assertNotIn("PlantedEnvTokenValue", out + status)
+
+    def test_leaves_out_a_variable_the_plan_unticks(self):
+        root = self.make_copy("with")
+        (root / "data" / "restore-plan.json").write_text(
+            json.dumps({"Skip": {"env-user": [self.HELD]}}), encoding="utf-8"
+        )
+        self.env_step(self.ctx(root))
+        self.assertFalse((self.home / ".config" / "hopover" / "secret-env.sh").exists())
+
+    def test_leaves_a_name_a_shell_cant_export_and_a_value_of_two_lines_to_do(self):
+        root = self.make_copy("with")
+        odd = {"HOPOVER_TEST_TWO_LINES": "first\nsecond", "HOPOVER-TEST-DASHED": "a value"}
+        # The export, written afresh from its names: CodeQL reads a value taken back out of
+        # SecretNames and written to a file as a secret stored in clear text.
+        names = [self.HELD, self.NOT_KEPT, *odd]
+        (root / "data" / "settings" / "windows" / "env-user.json").write_text(
+            json.dumps({"Variables": {"EDITOR": "notepad"}, "SecretNames": names}), encoding="utf-8"
+        )
+        (root / "secrets" / "env-user.json").write_text(
+            json.dumps({"Variables": {self.HELD: self.VALUE, **odd}}), encoding="utf-8"
+        )
+        ctx = self.ctx(root)
+        self.env_step(ctx)
+        text = self.sourced().read_text(encoding="utf-8")
+        for name in odd:
+            self.assertNotIn(name, text)
+        self.assertEqual(self.secret_names(ctx), [self.NOT_KEPT, *odd])
+
+    @unittest.skipUnless(os.name == "posix", "file modes are Linux's")
+    def test_narrows_a_file_an_earlier_restore_left_readable_by_others(self):
+        env_file = self.home / ".config" / "hopover" / "secret-env.sh"
+        env_file.parent.mkdir(parents=True)
+        env_file.write_text("export HOPOVER_TEST_EARLIER='kept'\n", encoding="utf-8")
+        env_file.chmod(0o644)
+        self.env_step(self.ctx(self.make_copy("with")))
+        self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
+
+
+class McpServerTests(UnpackedCopyCase):
+    """The claude step adding the user MCP servers, with the header and env values a Backup with
+    passwords and keys keeps, and leaving the ones it can't add on the to-do list."""
+
+    HEADER = "PlantedMcpHeaderValue0123456789"
+    ENV = "PlantedMcpEnvValue0123456789"
+
+    def make_copy(self, name, secrets=True):
+        root = super().make_copy(name, secrets)
+
+        def servers(header, value):
+            return {
+                "user": {
+                    "planted-http": {
+                        "type": "http",
+                        "url": "https://example.invalid/mcp",
+                        "headers": {"Authorization": header},
+                    },
+                    # As Claude Code on Windows writes one: started through cmd /c.
+                    "planted-stdio": {
+                        "type": "stdio",
+                        "command": "cmd",
+                        "args": ["/c", "npx", "-y", "planted-server"],
+                        "env": {"PLANTED_KEY": value},
+                    },
+                    "plain-http": {"type": "http", "url": "https://example.invalid/plain"},
+                    # Commands written for Windows, each in one way only.
+                    "windows-shell": {"command": "powershell", "args": ["-NoProfile"]},
+                    "windows-script": {"command": "planted.ps1"},
+                    "windows-drive": {"command": "C:/Tools/planted"},
+                    "windows-path": {"command": "Tools\\planted"},
+                },
+                "projects": {},
+            }
+
+        claude = root / "data" / "settings" / "claude"
+        claude.mkdir()
+        (claude / "mcp-servers.json").write_text(
+            json.dumps(servers("<redacted>", "<redacted>")), encoding="utf-8"
+        )
+        if secrets:
+            whole = root / "secrets" / "settings" / "claude"
+            whole.mkdir(parents=True)
+            (whole / "mcp-servers.json").write_text(
+                json.dumps(servers(f"Bearer {self.HEADER}", self.ENV)), encoding="utf-8"
+            )
+        return root
+
+    def claude_step(self, ctx):
+        """The step with claude installed and listing no servers; what it ran, and printed."""
+        calls = []
+        ctx.tool = lambda name: name == "claude"
+        ctx.run.query = lambda cmd, cwd=None: restore_linux.Proc(0, "")
+        real = ctx.run.run
+
+        def run(cmd, **kw):
+            if not ctx.dry:
+                # What claude prints may hold the values: it is captured, never shown.
+                self.assertTrue(kw.get("capture"), cmd[:4])
+                calls.append(cmd)
+                return restore_linux.Proc(0, "")
+            return real(cmd, **kw)
+
+        ctx.run.run = run
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            status = restore_linux.step_claude(ctx)
+        return calls, out.getvalue(), status
+
+    def by_hand(self, ctx):
+        return [
+            n for i in ctx.items if i["code"] == "todo-mcp-servers" for n in i["details"]["names"]
+        ]
+
+    def test_adds_each_server_with_its_header_and_env_values(self):
+        ctx = self.ctx(self.make_copy("with"))
+        calls, _, status = self.claude_step(ctx)
+        add = ["claude", "mcp", "add"]
+        self.assertIn(
+            add
+            + ["planted-http", "https://example.invalid/mcp", "--transport", "http"]
+            + ["--header", f"Authorization: Bearer {self.HEADER}", "--scope", "user"],
+            calls,
+        )
+        self.assertIn(
+            add
+            + ["planted-stdio", "--transport", "stdio", "--env", f"PLANTED_KEY={self.ENV}"]
+            + ["--scope", "user", "--", "npx", "-y", "planted-server"],
+            calls,
+        )
+        self.assertIn("plain-http", [c[3] for c in calls])
+        self.assertIn("3 MCP server(s) added", status)
+
+    WINDOWS_ONLY = ["windows-shell", "windows-script", "windows-drive", "windows-path"]
+
+    def test_leaves_each_server_written_for_windows_to_do_by_hand(self):
+        ctx = self.ctx(self.make_copy("with"))
+        calls, _, _ = self.claude_step(ctx)
+        self.assertEqual([c[3] for c in calls if c[3] in self.WINDOWS_ONLY], [])
+        self.assertEqual(self.by_hand(ctx), self.WINDOWS_ONLY)
+
+    def test_prints_neither_value_nor_a_commands_arguments_even_in_a_dry_run(self):
+        _, out, _ = self.claude_step(self.ctx(self.make_copy("with"), dry_run=True))
+        self.assertIn("planted-http", out)
+        self.assertIn("planted-stdio", out)
+        self.assertNotIn(self.HEADER, out)
+        self.assertNotIn(self.ENV, out)
+        self.assertNotIn("planted-server", out)
+
+    def test_adds_only_the_servers_with_no_values_withheld_from_the_redacted_copy(self):
+        ctx = self.ctx(self.make_copy("without", secrets=False))
+        calls, _, _ = self.claude_step(ctx)
+        self.assertEqual([c[3] for c in calls], ["plain-http"])
+        self.assertEqual(self.by_hand(ctx), ["planted-http", "planted-stdio", *self.WINDOWS_ONLY])
+
+
+class RunnerTests(unittest.TestCase):
+    def test_prints_the_label_in_place_of_a_command_that_carries_a_secret(self):
+        runner = restore_linux.Runner(SimpleNamespace(is_root=False), dry=True)
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            runner.run(["tool", "--token", "a planted secret"], label="tool (token not shown)")
+        self.assertIn("tool (token not shown)", out.getvalue())
+        self.assertNotIn("planted", out.getvalue())
 
 
 if __name__ == "__main__":

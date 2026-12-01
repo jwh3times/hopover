@@ -57,6 +57,7 @@ USER_AGENT = "hopover-restore-linux"
 
 STEPS = [
     ("packages", "Apps: vendor repos, packages, AppImages, Flatpaks"),
+    ("env-user", "Secret user environment variables from the Backup's passwords and keys"),
     ("dev-packages", "npm, .NET, Go, Cargo, uv and PowerShell packages"),
     ("git-config", "Git config, translated from Windows"),
     ("repos", "Clone repos into the Linux dev root"),
@@ -397,11 +398,14 @@ class Runner:
         self.dry = dry
         self.batch = batch
 
-    def run(self, cmd, root=False, env=None, cwd=None, capture=False, change=True, show=True):
+    def run(
+        self, cmd, root=False, env=None, cwd=None, capture=False, change=True, show=True, label=None
+    ):
         """Run cmd (a list, or a string for bash -c). root: via sudo unless already root.
-        change=False marks a read-only command that also runs in a dry run."""
+        change=False marks a read-only command that also runs in a dry run. label: what to print
+        in place of a command that carries a password or key, since the job's log keeps it."""
         shell = isinstance(cmd, str)
-        shown = cmd if shell else " ".join(shlex.quote(str(a)) for a in cmd)
+        shown = label or (cmd if shell else " ".join(shlex.quote(str(a)) for a in cmd))
         prefix = "sudo " if root and not self.sys.is_root else ""
         if self.dry and change:
             print(color("36", f"  would: {prefix}{shown}"))
@@ -1419,6 +1423,86 @@ def describe(c, family):
 
 
 # ---------------------------------------------------------------------------
+# Step: secret user environment variables
+# ---------------------------------------------------------------------------
+SECRET_ENV_START = "# >>> hopover secret environment >>>"
+SECRET_ENV_END = "# <<< hopover secret environment <<<"
+SECRET_ENV_LINE = re.compile(r"(?m)^export ([A-Za-z_][A-Za-z0-9_]*)=.*$")
+
+
+def step_env_user(ctx):
+    """The secret user environment variables (passwords and keys, GLOSSARY.md): the values an
+    encrypted Backup with passwords and keys holds are set for the user, and what's printed names
+    them, never their values. The secret ones it doesn't hold go on the to-do list, as Restore.ps1's
+    Restore-Env leaves them. The other variables are Windows' own (its paths and tools), so they
+    stay behind."""
+    exported = load_json(ctx.settings / "windows" / "env-user.json")
+    if exported is None:
+        return "skipped: no settings/windows/env-user.json"
+    held = (load_json(ctx.secrets / "env-user.json", {}) or {}) if ctx.secrets else {}
+    values = {
+        name: str(value)
+        for name, value in (held.get("Variables") or {}).items()
+        # A shell can only export a plain name, and only a one-line value keeps its line here.
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
+        and not re.search(r"[\n\r\0]", str(value))
+        and ctx.planned("env-user", name)
+    }
+    missing = [
+        n
+        for n in exported.get("SecretNames") or []
+        if n and n not in values and not os.environ.get(n)
+    ]
+    if values:
+        write_secret_env(ctx, values)
+    if missing:
+        ctx.todo(
+            "todo-secrets",
+            {"scope": "user", "names": missing},
+            f"Secrets: set user env vars from your password manager: {', '.join(missing)}",
+        )
+    return f"{len(values)} secret variable(s) set" + (
+        f"; {len(missing)} secret(s) to set" if missing else ""
+    )
+
+
+def write_secret_env(ctx, values):
+    """Set secret variables for the user: in ~/.config/hopover/secret-env.sh, which only the user
+    can read (a ~/.profile anyone may read is no place for them), kept with what an earlier restore
+    set there, and read by one block in ~/.profile."""
+    home = ctx.sys.home
+    env_file = home / ".config" / "hopover" / "secret-env.sh"
+    shown = "~/" + env_file.relative_to(home).as_posix()
+    names = ", ".join(values)
+    if ctx.dry:
+        print(color("36", f"  would: set {names} (secret, values not shown) in {shown}"))
+        return
+    old = env_file.read_text(encoding="utf-8") if env_file.exists() else ""
+    lines = {m.group(1): m.group(0) for m in SECRET_ENV_LINE.finditer(old)}
+    lines.update({n: f"export {n}={shlex.quote(v)}" for n, v in values.items()})
+    text = (
+        "# Written by Hopover's restore: secret environment variables from a Backup's passwords\n"
+        "# and keys. ~/.profile reads this file; only you can read it.\n"
+        + "".join(f"{line}\n" for line in lines.values())
+    )
+    env_file.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # A file an earlier run left keeps its own mode through os.open: narrow it before writing.
+    os.chmod(env_file, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    rel = "$HOME/" + env_file.relative_to(home).as_posix()
+    profile = home / ".profile"
+    ptext = profile.read_text(encoding="utf-8") if profile.exists() else ""
+    if SECRET_ENV_START not in ptext:
+        block = f'{SECRET_ENV_START}\nif [ -r "{rel}" ]; then . "{rel}"; fi\n{SECRET_ENV_END}\n'
+        profile.write_text(
+            ptext.rstrip("\n") + "\n\n" + block if ptext else block, encoding="utf-8"
+        )
+    info(f"secret user environment variables set: {names} (log out and in, or: . ~/.profile)")
+
+
+# ---------------------------------------------------------------------------
 # Step: dev packages
 # ---------------------------------------------------------------------------
 def step_dev_packages(ctx):
@@ -2063,36 +2147,31 @@ def step_claude(ctx):
                 skip_windows=False,
             )
             mem += k
-    mcp = load_json(src / "mcp-servers.json", {}) or {}
-    added = 0
+    # User MCP servers, with their header and env values from the original a Backup with
+    # passwords and keys keeps; one mcp_add can't add is left to the user.
+    mcp = load_json(ctx.source("claude/mcp-servers.json"), {}) or {}
+    added, by_hand = 0, []
     if mcp.get("user") and ctx.tool("claude"):
         existing = ctx.run.query(["claude", "mcp", "list"]).out
         for name, cfg in mcp["user"].items():
-            if (
-                name in existing
-                or not cfg.get("url")
-                or cfg.get("headers")
-                or cfg.get("env")
-                or not ctx.planned("mcp", name)
-            ):
+            if name in existing or not ctx.planned("mcp", name):
                 continue
-            if (
-                ctx.run.run(
-                    [
-                        "claude",
-                        "mcp",
-                        "add",
-                        "--transport",
-                        cfg.get("type", "http"),
-                        name,
-                        cfg["url"],
-                        "--scope",
-                        "user",
-                    ]
-                ).code
-                == 0
-            ):
+            add = mcp_add(name, cfg)
+            if add is None:
+                by_hand.append(name)
+                continue
+            arguments, shown = add
+            # Captured, since what claude prints may hold the values too.
+            cmd = ["claude", "mcp", "add", *arguments]
+            if ctx.run.run(cmd, label=shown, capture=True).code == 0:
                 added += 1
+        if by_hand:
+            ctx.todo(
+                "todo-mcp-servers",
+                {"names": by_hand},
+                "Claude Code: add these MCP servers by hand (see settings/claude/mcp-servers.json): "
+                + ", ".join(by_hand),
+            )
     elif mcp.get("user"):
         ctx.todo(
             "todo-linux-claude-mcp",
@@ -2108,6 +2187,47 @@ def step_claude(ctx):
         "; ".join(res)
         + f"; {n} agent/command/theme/hook file(s); {mem} memory file(s); {added} MCP server(s) added"
     )
+
+
+# A command, or an argument of one, that only Windows runs: its shells and scripts, and paths.
+WINDOWS_ONLY_COMMAND = re.compile(
+    r"(?i)^(cmd|powershell|pwsh)(\.exe)?$|\.(exe|cmd|bat|ps1)$|\\|^[a-z]:"
+)
+
+
+def mcp_add(name, cfg):
+    """How the claude step adds the user MCP server name: what follows `claude mcp add`, and what
+    it prints instead, which says how many header and env values it passes, never what they are,
+    nor a command's arguments. None when it can't add it: a value the export withheld (a Backup
+    without passwords and keys), a command written for Windows, or neither a URL nor a command.
+    Get-McpAdd in lib/Common.ps1 builds the same for Windows."""
+    values = []
+    for key, flag, sep in (("headers", "--header", ": "), ("env", "--env", "=")):
+        for k, v in (cfg.get(key) or {}).items():
+            if "<redacted" in str(v):
+                return None
+            values += [flag, f"{k}{sep}{v}"]
+    if cfg.get("url"):
+        kind, target, command = cfg.get("type") or "http", [str(cfg["url"])], []
+    elif cfg.get("command"):
+        kind, target = "stdio", []
+        command = [str(cfg["command"]), *(str(a) for a in cfg.get("args") or [])]
+        # Windows starts npx and the like through cmd /c; Linux runs them as they are.
+        if command[0].lower() in ("cmd", "cmd.exe") and command[1:2] in (["/c"], ["/C"]):
+            command = command[2:]
+        if not command or any(WINDOWS_ONLY_COMMAND.search(a) for a in command):
+            return None
+    else:
+        return None
+    shown = f"claude mcp add {' '.join([name, *target])} --transport {kind} --scope user"
+    if command:
+        shown += f" -- {command[0]}"
+        if len(command) > 1:
+            shown += f" ({len(command) - 1} argument(s) not shown)"
+    if values:
+        shown += f" (with {len(values) // 2} header and env value(s), not shown)"
+    tail = ["--", *command] if command else []
+    return [name, *target, "--transport", kind, *values, "--scope", "user", *tail], shown
 
 
 def step_codex(ctx):
@@ -2138,6 +2258,7 @@ def step_codex(ctx):
 
 STEP_FUNCS = {
     "packages": step_packages,
+    "env-user": step_env_user,
     "dev-packages": step_dev_packages,
     "git-config": step_git_config,
     "repos": step_repos,

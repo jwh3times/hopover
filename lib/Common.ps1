@@ -182,6 +182,48 @@ function Get-SecretsDir([string]$DataDir) {
     return $null
 }
 
+# The MCP servers the settings export found (claude\mcp-servers.json, { user, projects }): whole,
+# as a Backup with passwords and keys keeps them in $Secrets (Get-SecretsDir), or as the export
+# under $Settings (a data folder's settings\) wrote them, their header and env values redacted.
+function Read-McpServers([string]$Settings, $Secrets) {
+    $whole = if ($Secrets) { Join-Path $Secrets 'settings\claude\mcp-servers.json' } else { $null }
+    if ($whole -and (Test-Path -LiteralPath $whole -PathType Leaf)) { return (Read-JsonFile $whole) }
+    return (Read-JsonFile (Join-Path $Settings 'claude\mcp-servers.json'))
+}
+
+# How Restore.ps1 adds the user MCP server $Name, read by Read-McpServers: what follows
+# `claude mcp add` (Arguments); what it prints instead (Shown), which says how many header and env
+# values it passes, never what they are, nor a command's arguments; and what Customize lists
+# (Detail). $null when it can't add it: a value the export withheld (a Backup without passwords
+# and keys), a value or command cmd.exe would rewrite (the npm claude is claude.cmd), or neither a
+# URL nor a command. restore_linux.py's mcp_add builds the same for Linux.
+function Get-McpAdd([string]$Name, $Server) {
+    $rewritten = '["%^&|<>!]'
+    $values = @(); $count = 0
+    foreach ($kind in @(@{ Key = 'headers'; Flag = '--header'; Join = ': ' }, @{ Key = 'env'; Flag = '--env'; Join = '=' })) {
+        $set = $Server.($kind.Key)
+        if ($null -eq $set) { continue }
+        foreach ($p in @($set.PSObject.Properties)) {
+            $value = [string]$p.Value
+            if ($value -match '<redacted' -or $value -match $rewritten) { return $null }
+            $values += @($kind.Flag, "$($p.Name)$($kind.Join)$value"); $count++
+        }
+    }
+    if ($Server.url) {
+        $type = if ($Server.type) { [string]$Server.type } else { 'http' }
+        $target = @([string]$Server.url); $command = @(); $detail = "$type $($Server.url)"
+    } elseif ($Server.command) {
+        $type = 'stdio'; $target = @(); $detail = "stdio $($Server.command)"
+        $command = @([string]$Server.command) + @($Server.args | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
+        if (@($command | Where-Object { $_ -match $rewritten }).Count) { return $null }
+    } else { return $null }
+    $shown = "claude mcp add $(@(@($Name) + $target) -join ' ') --transport $type --scope user"
+    if ($command.Count) { $shown += " -- $($command[0])" + $(if ($command.Count -gt 1) { " ($($command.Count - 1) argument(s) not shown)" } else { '' }) }
+    if ($count) { $shown += " (with $count header and env value(s), not shown)"; $detail += ' (with its passwords and keys, kept in this Backup)' }
+    $arguments = @($Name) + $target + @('--transport', $type) + $values + @('--scope', 'user') + $(if ($command.Count) { @('--') + $command } else { @() })
+    return [pscustomobject]@{ Arguments = $arguments; Shown = $shown; Detail = $detail }
+}
+
 # The groups of a Backup (catalog\groups.json), in the order the page shows them: each with its id
 # and the restore steps it owns on Windows and on Linux.
 $script:GroupsCache = $null

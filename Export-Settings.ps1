@@ -197,14 +197,16 @@ function Write-SecretOut([string]$Rel, [string]$Content) {
 }
 
 # Every file this script writes goes through here, so everything is redacted. With -SecretsDir,
-# a file that lost anything to redaction is also kept whole there, under settings\.
-function Write-Out([string]$Rel, [string]$Content) {
+# a file that lost anything to redaction is also kept whole there, under settings\. -Original is
+# that whole file when the caller has already taken values out of $Content.
+function Write-Out([string]$Rel, [string]$Content, [string]$Original) {
     $path = Join-Path $OutDir $Rel
     $dir  = Split-Path -Parent $path
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $safe = Protect-Text $Content
     [IO.File]::WriteAllText($path, $safe, $Utf8)
-    if ($SecretsDir -and $safe -cne $Content) { Write-SecretOut (Join-Path 'settings' $Rel) $Content }
+    $whole = if ($PSBoundParameters.ContainsKey('Original')) { $Original } else { $Content }
+    if ($SecretsDir -and $safe -cne $whole) { Write-SecretOut (Join-Path 'settings' $Rel) $whole }
 }
 
 function Copy-Protected([string]$Src, [string]$Rel, [string]$Section, [switch]$Optional) {
@@ -669,14 +671,16 @@ $claudeJson = Join-Path $H '.claude.json'
 if (Test-Path -LiteralPath $claudeJson) {
     try {
         $j = ConvertFrom-JsonLoose ([IO.File]::ReadAllText($claudeJson))
-        function Hide-McpSecrets($servers) {
+        # The servers as the export writes them: their env and header values taken out with -Hide,
+        # or whole, for the passwords and keys part.
+        function Copy-McpServers($servers, [switch]$Hide) {
             $out = [ordered]@{}
             foreach ($name in @($servers.Keys)) {
                 $cfg  = $servers[$name]
                 $copy = [ordered]@{}
                 foreach ($k in @($cfg.Keys)) {
                     $v = $cfg[$k]
-                    if ($k -in 'env', 'headers' -and $v -is [System.Collections.IDictionary]) {
+                    if ($Hide -and $k -in 'env', 'headers' -and $v -is [System.Collections.IDictionary]) {
                         $hidden = [ordered]@{}
                         foreach ($ek in @($v.Keys)) { Add-Secret ([string]$v[$ek]); $hidden[$ek] = '<redacted>' }
                         $v = $hidden
@@ -688,19 +692,25 @@ if (Test-Path -LiteralPath $claudeJson) {
             return $out
         }
         $mcp      = [ordered]@{ user = @{}; projects = (New-Object 'System.Collections.Generic.Dictionary[string,object]') }
+        $whole    = [ordered]@{ user = @{}; projects = (New-Object 'System.Collections.Generic.Dictionary[string,object]') }
         $nServers = 0
         if ($j.ContainsKey('mcpServers') -and $j['mcpServers'].Count) {
-            $mcp.user = Hide-McpSecrets $j['mcpServers']; $nServers += $j['mcpServers'].Count
+            $mcp.user   = Copy-McpServers $j['mcpServers'] -Hide
+            $whole.user = Copy-McpServers $j['mcpServers']
+            $nServers  += $j['mcpServers'].Count
         }
         if ($j.ContainsKey('projects')) {
             foreach ($pp in @($j['projects'].Keys)) {
                 $proj = $j['projects'][$pp]
                 if ($proj -is [System.Collections.IDictionary] -and $proj.ContainsKey('mcpServers') -and $proj['mcpServers'].Count) {
-                    $mcp.projects[$pp] = Hide-McpSecrets $proj['mcpServers']; $nServers += $proj['mcpServers'].Count
+                    $mcp.projects[$pp]   = Copy-McpServers $proj['mcpServers'] -Hide
+                    $whole.projects[$pp] = Copy-McpServers $proj['mcpServers']
+                    $nServers += $proj['mcpServers'].Count
                 }
             }
         }
-        Write-Out 'claude\mcp-servers.json' ($mcp | ConvertTo-Json -Depth 20)
+        # A Backup with passwords and keys keeps the servers whole, so the restore adds them with their values.
+        Write-Out 'claude\mcp-servers.json' ($mcp | ConvertTo-Json -Depth 20) -Original ($whole | ConvertTo-Json -Depth 20)
         Add-Note 'Claude Code' 'claude\mcp-servers.json' "$nServers server(s) from ~\.claude.json; env/header values redacted"
     } catch {
         Add-Note 'Claude Code' 'claude\mcp-servers.json' "skipped: couldn't parse ~\.claude.json ($($_.Exception.Message))"

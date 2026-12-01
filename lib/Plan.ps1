@@ -281,15 +281,16 @@ $PlanBuilders = @{
         $mem = foreach ($proj in @(Get-ChildItem -LiteralPath (Join-Path $S 'claude\memory') -Directory -ErrorAction SilentlyContinue)) {
             Get-FileItems "claude\memory\$($proj.Name)" (Join-Path $c "projects\$($proj.Name)\memory")
         }
-        $mcp = Read-JsonFile (Join-Path $S 'claude\mcp-servers.json')
+        # The servers Restore.ps1 adds (Get-McpAdd in lib\Common.ps1), and those it leaves to you.
+        $mcp = Read-McpServers $S $Secrets
         $servers = @(); $manual = @()
         foreach ($prop in @($mcp.user.PSObject.Properties)) {
-            $cfg = $prop.Value
-            if (-not $cfg.url -or $cfg.headers -or $cfg.env) { $manual += $prop.Name; continue }
-            $servers += New-PlanItem -Key $prop.Name -Label $prop.Name -Detail "$($cfg.type) $($cfg.url)"
+            $add = Get-McpAdd $prop.Name $prop.Value
+            if ($null -eq $add) { $manual += $prop.Name; continue }
+            $servers += New-PlanItem -Key $prop.Name -Label $prop.Name -Detail $add.Detail
         }
         $note = 'Skills, plugins and sign-in are done by hand (see the list Restore.ps1 prints).'
-        if ($manual.Count) { $note += " MCP servers with secrets to add by hand: $($manual -join ', ')." }
+        if ($manual.Count) { $note += " MCP servers to add by hand: $($manual -join ', ')." }
         New-StepInfo -Groups @((New-Group 'files' 'Config files' $files), (New-Group 'files' 'Memory' $mem), (New-Group 'mcp' 'User MCP servers' $servers)) `
             -Views @((New-View 'Skills' 'settings\claude\skills.md'), (New-View 'Plugins' 'settings\claude\plugins\installed_plugins.json'), (New-View 'All MCP servers' 'settings\claude\mcp-servers.json')) -Note $note
     }
