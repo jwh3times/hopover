@@ -166,6 +166,22 @@ function Read-JsonFile([string]$Path) {
 # PS 5.1 returns a top-level JSON array as one object; this always yields the elements.
 function Read-JsonList([string]$Path) { $p = Read-JsonFile $Path; if ($null -eq $p) { return @() }; return @($p | ForEach-Object { $_ }) }
 
+# A Backup's passwords and keys (GLOSSARY.md) sit in its own part, secrets\, beside data\: the
+# values of the secret environment variables (env-user.json, env-machine.json, as { Variables })
+# and, under settings\, the original of each exported file the settings export redacted, at the
+# same path as its redacted copy under data\settings\. Only an encrypted Backup that includes
+# passwords and keys has one. The folder of the data folder $DataDir's Backup, or $null when
+# $DataDir isn't a Backup's (a data folder kept in git never has one) or the Backup has none.
+# restore_linux.py's secrets_dir follows the same rule.
+function Get-SecretsDir([string]$DataDir) {
+    if (-not $DataDir) { return $null }
+    $root = Split-Path -Parent ([IO.Path]::GetFullPath($DataDir))
+    if (-not $root -or -not (Test-Path -LiteralPath (Join-Path $root 'hopover.json') -PathType Leaf)) { return $null }
+    $dir = Join-Path $root 'secrets'
+    if (Test-Path -LiteralPath $dir -PathType Container) { return $dir }
+    return $null
+}
+
 # The groups of a Backup (catalog\groups.json), in the order the page shows them: each with its id
 # and the restore steps it owns on Windows and on Linux.
 $script:GroupsCache = $null

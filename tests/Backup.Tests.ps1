@@ -376,15 +376,19 @@ Describe 'A Backup that 7-Zip fails to make' {
     }
 }
 
-Describe 'Passwords and keys in the extras' {
-    # Backup-Extras archives gitignored .env files as dev-local-files, and .ssh as app-ssh when
-    # asked: they hold secrets, which an unprotected Backup must never carry.
+Describe 'Passwords and keys in a staging tree' {
+    # Backup-Extras archives gitignored .env files as dev-local-files, and .ssh as app-ssh, and the
+    # settings export puts the secret environment variables' values and the originals of the files
+    # it redacted in secrets\: an unprotected Backup must never carry them, nor one made without.
     BeforeAll {
         function New-SecretStaging {
             $s = New-TestStaging
             foreach ($n in 'dev-local-files', 'app-ssh', 'app-obs') { [IO.File]::WriteAllText((Join-Path $s "extras\$n.zip"), "contents of $n") }
             $items = @('dev-local-files', 'app-ssh', 'app-obs') | ForEach-Object { @{ Name = $_; File = "$_.zip"; Status = 'ok' } }
             Set-Content -LiteralPath (Join-Path $s 'extras\manifest.json') -Value (ConvertTo-Json @{ Items = $items } -Depth 4) -Encoding UTF8
+            New-Item -ItemType Directory -Path (Join-Path $s 'secrets\settings\dev') | Out-Null
+            Set-Content -LiteralPath (Join-Path $s 'secrets\env-user.json') -Value '{ "Variables": { "API_TOKEN": "a planted secret value" } }' -Encoding UTF8
+            Set-Content -LiteralPath (Join-Path $s 'secrets\settings\dev\npmrc') -Value '//registry.npmjs.org/:_authToken=a planted token' -Encoding UTF8
             return $s
         }
         function Get-Unpacked($Made, [string]$Phrase) {
@@ -399,17 +403,185 @@ Describe 'Passwords and keys in the extras' {
         $dir = Get-Unpacked $made
         Join-Path $dir 'extras\dev-local-files.zip' | Should -Not -Exist
         Join-Path $dir 'extras\app-ssh.zip' | Should -Not -Exist
+        Join-Path $dir 'secrets' | Should -Not -Exist
         Join-Path $dir 'extras\app-obs.zip' | Should -Exist
         @((Get-Content -LiteralPath (Join-Path $dir 'extras\manifest.json') -Raw | ConvertFrom-Json).Items | ForEach-Object Name) | Should -Be @('app-obs')
         (Get-Content -LiteralPath (Join-Path $dir 'hopover.json') -Raw | ConvertFrom-Json).includesPasswordsAndKeys | Should -BeFalse
-        @($made.LeftOut) | Should -Be @('dev-local-files', 'app-ssh')
+        @($made.LeftOut) | Should -Be @('dev-local-files', 'app-ssh', 'secrets')
+    }
+
+    It 'leaves them out of an encrypted Backup made without them' {
+        $made = New-Backup -Source (New-SecretStaging) -Destination (New-TestDestination) -Name 'locked, without' -Password (New-TestPassword 'correct horse battery') `
+            -NoPasswordsAndKeys -SevenZip $SevenZip
+        $dir = Get-Unpacked $made 'correct horse battery'
+        Join-Path $dir 'extras\dev-local-files.zip' | Should -Not -Exist
+        Join-Path $dir 'extras\app-ssh.zip' | Should -Not -Exist
+        Join-Path $dir 'secrets' | Should -Not -Exist
+        Join-Path $dir 'extras\app-obs.zip' | Should -Exist
+        $manifest = Get-Content -LiteralPath (Join-Path $dir 'hopover.json') -Raw | ConvertFrom-Json
+        $manifest.encrypted | Should -BeTrue
+        $manifest.includesPasswordsAndKeys | Should -BeFalse
     }
 
     It 'keeps them in an encrypted Backup, whose hopover.json says it holds passwords and keys' {
         $made = New-Backup -Source (New-SecretStaging) -Destination (New-TestDestination) -Name 'locked' -Password (New-TestPassword 'correct horse battery') -SevenZip $SevenZip
         $dir = Get-Unpacked $made 'correct horse battery'
         Join-Path $dir 'extras\dev-local-files.zip' | Should -Exist
+        Join-Path $dir 'secrets\settings\dev\npmrc' | Should -Exist
         (Get-Content -LiteralPath (Join-Path $dir 'hopover.json') -Raw | ConvertFrom-Json).includesPasswordsAndKeys | Should -BeTrue
+        @($made.LeftOut).Count | Should -Be 0
+    }
+
+    It 'says an encrypted Backup holds passwords and keys when only its secrets part has any' {
+        $s = New-TestStaging
+        New-Item -ItemType Directory -Path (Join-Path $s 'secrets') | Out-Null
+        Set-Content -LiteralPath (Join-Path $s 'secrets\env-user.json') -Value '{ "Variables": { "API_TOKEN": "a planted secret value" } }' -Encoding UTF8
+        $made = New-Backup -Source $s -Destination (New-TestDestination) -Name 'env only' -Password (New-TestPassword 'correct horse battery') -SevenZip $SevenZip
+        $dir = Get-Unpacked $made 'correct horse battery'
+        (Get-Content -LiteralPath (Join-Path $dir 'hopover.json') -Raw | ConvertFrom-Json).includesPasswordsAndKeys | Should -BeTrue
+    }
+}
+
+Describe 'Passwords and keys from this PC' {
+    # The settings export and the extras, run for real in a child PowerShell whose profile (the
+    # per-user folders, the environment variables, a dev root with one repo) holds known secret
+    # values, captured once as New-Backup.ps1 captures an encrypted Backup that includes them.
+    # Each Backup is then made from a copy of that staging tree, and every file of it, each file
+    # inside its zip archives included, is searched for the values.
+    BeforeAll {
+        $Planted = [ordered]@{
+            env        = 'PlantedEnvTokenValue0123456789abcdef'
+            npm        = 'npm_PlantedNpmToken0123456789abcdefghij'
+            git        = 'PlantedGitPassw0rd'
+            ssh        = 'PLANTEDSSHKEYMATERIAL0123456789'
+            dotenv     = 'PlantedDotEnvValue0123456789'
+        }
+        # Sign-in sessions, credential stores and cookies: never in any Backup.
+        $Never = [ordered]@{
+            claude  = 'PlantedClaudeSession0123456789'
+            codex   = 'PlantedCodexAuth0123456789'
+            cookies = 'PlantedChromeCookie0123456789'
+        }
+        $p = Join-Path $TestDrive 'secret-profile'
+        foreach ($sub in 'home\.ssh', 'home\.claude', 'home\.codex', 'roaming', 'local\Google\Chrome\User Data\Default', 'temp', 'dev\proj', 'staging\data') {
+            New-Item -ItemType Directory -Path (Join-Path $p $sub) -Force | Out-Null
+        }
+        $homeDir = Join-Path $p 'home'
+        Set-Content -LiteralPath (Join-Path $homeDir '.npmrc') -Value "registry=https://registry.npmjs.org/`n//registry.npmjs.org/:_authToken=$($Planted.npm)" -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $homeDir '.gitconfig') -Value "[user]`n`tname = Planted User`n[url ""https://planted-user:$($Planted.git)@example.invalid/""]`n`tinsteadOf = https://example.invalid/" -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $homeDir '.ssh\id_ed25519') -Value "-----BEGIN OPENSSH PRIVATE KEY-----`n$($Planted.ssh)`n-----END OPENSSH PRIVATE KEY-----" -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $homeDir '.claude\.credentials.json') -Value "{ ""claudeAiOauth"": { ""accessToken"": ""$($Never.claude)"" } }" -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $homeDir '.codex\auth.json') -Value "{ ""tokens"": { ""access_token"": ""$($Never.codex)"" } }" -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $p 'local\Google\Chrome\User Data\Default\Cookies') -Value $Never.cookies -Encoding ASCII
+        # A secret the redaction can't see (a bare value, no key or token shape), which only the
+        # leak scan catches: it takes the file out of the exports, and a Backup with passwords and
+        # keys keeps it with them.
+        Set-Content -LiteralPath (Join-Path $homeDir '.wslconfig') -Value "[wsl2]`n# $($Planted.env)`nmemory=8GB" -Encoding ASCII
+        # A file of the dev root's own, an extras item that holds no secret.
+        Set-Content -LiteralPath (Join-Path $p 'dev\notes.txt') -Value 'not a secret' -Encoding ASCII
+        $repo = Join-Path $p 'dev\proj'
+        git -C $repo init -q 2>$null | Out-Null
+        Set-Content -LiteralPath (Join-Path $repo '.gitignore') -Value '.env' -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $repo '.env') -Value "API_KEY=$($Planted.dotenv)" -Encoding ASCII
+        $envFile = Join-Path $p 'environment.json'
+        Set-Content -LiteralPath $envFile -Encoding ASCII -Value (ConvertTo-Json -Depth 4 -InputObject ([ordered]@{
+            User = [ordered]@{ HOPOVER_API_TOKEN = $Planted.env; EDITOR = 'notepad'; Path = 'C:\Tools' }; Machine = [ordered]@{} }))
+
+        $Staging = Join-Path $p 'staging'
+        $data = Join-Path $Staging 'data'
+        Set-Content -LiteralPath (Join-Path $data 'config.json') -Encoding ASCII -Value (ConvertTo-Json -InputObject ([ordered]@{
+            devRoot = (Join-Path $p 'dev'); repoDepth = 1; excludedTypeRoots = @(); appData = @{ include = @() } }))
+        $saved = @{}
+        $names = 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'HOPOVER_OPTIONS', 'HOPOVER_DATA'
+        foreach ($k in $names) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+        $env:USERPROFILE = $homeDir; $env:HOME = $homeDir; $env:APPDATA = Join-Path $p 'roaming'; $env:LOCALAPPDATA = Join-Path $p 'local'
+        $env:TEMP = Join-Path $p 'temp'; $env:TMP = $env:TEMP; $env:HOPOVER_OPTIONS = $null; $env:HOPOVER_DATA = $null
+        $shell = (Get-Process -Id $PID).Path
+        $ErrorActionPreference = 'Continue'
+        try {
+            $Captured = & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Export-Settings.ps1') -DataDir $data -SecretsDir (Join-Path $Staging 'secrets') -EnvFile $envFile 2>&1 | Out-String
+            $Captured += & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination (Join-Path $Staging 'extras') `
+                -Only 'app-ssh,dev-local-files' -Include 'app-ssh' 2>&1 | Out-String
+            # As New-Backup.ps1 runs the extras for a Backup made without passwords and keys.
+            $WithoutExtras = Join-Path $p 'extras-without'
+            $Captured += & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination $WithoutExtras `
+                -Only 'app-ssh,dev-local-files,dev-root-files' -Include 'app-ssh' -NoPasswordsAndKeys 2>&1 | Out-String
+        } finally {
+            foreach ($k in $names) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+        }
+
+        # Every value of $Values that is anywhere in the Backup, read whole: the files, and the
+        # files inside each zip archive.
+        function Get-Unpacked($Made, [string]$Phrase) {
+            $dir = New-TestDestination
+            if ($Phrase) { & $SevenZip x "-p$Phrase" "-o$dir" $Made.Path | Out-Null } else { & $SevenZip x "-o$dir" $Made.Path | Out-Null }
+            return $dir
+        }
+        function Find-PlantedIn([string]$Dir, $Values) {
+            $copy = New-TestDestination
+            Copy-Item -Path (Join-Path $Dir '*') -Destination $copy -Recurse -Force
+            foreach ($zip in @(Get-ChildItem -LiteralPath $copy -Recurse -File -Filter *.zip)) {
+                $into = "$($zip.FullName).contents"
+                New-Item -ItemType Directory -Path $into | Out-Null
+                & (Join-Path $env:SystemRoot 'System32\tar.exe') -x -f $zip.FullName -C $into
+            }
+            $texts = @(Get-ChildItem -LiteralPath $copy -Recurse -File -Force | Where-Object Extension -NE '.zip' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) })
+            return @(foreach ($k in @($Values.Keys)) { if (@($texts | Where-Object { $_.Contains($Values[$k]) }).Count) { $k } })
+        }
+        function Find-Planted($Made, [string]$Phrase, $Values) { Find-PlantedIn (Get-Unpacked $Made $Phrase) $Values }
+        function Copy-Staging { $d = New-TestDestination; Copy-Item -Path (Join-Path $Staging '*') -Destination $d -Recurse; return $d }
+    }
+
+    It 'captures each kind of password and key for an encrypted Backup that includes them' {
+        Join-Path $Staging 'secrets\env-user.json' | Should -Exist -Because $Captured
+        Join-Path $Staging 'secrets\settings\dev\npmrc' | Should -Exist -Because $Captured
+        Join-Path $Staging 'extras\app-ssh.zip' | Should -Exist -Because $Captured
+        Join-Path $Staging 'extras\dev-local-files.zip' | Should -Exist -Because $Captured
+    }
+
+    It 'keeps a file only the leak scan caught with them, and out of the exports' {
+        Join-Path $Staging 'data\settings\dev\wslconfig' | Should -Not -Exist -Because $Captured
+        (Get-Content -LiteralPath (Join-Path $Staging 'secrets\settings\dev\wslconfig') -Raw) | Should -Match ([regex]::Escape($Planted.env))
+    }
+
+    It 'archives none of the extras that hold them when told to leave them out, and the rest as before' {
+        @(Get-ChildItem -LiteralPath $WithoutExtras -Filter *.zip | ForEach-Object Name) | Should -Be @('dev-root-files.zip') -Because $Captured
+        $items = @((Get-Content -LiteralPath (Join-Path $WithoutExtras 'manifest.json') -Raw | ConvertFrom-Json).Items)
+        @($items | Where-Object { $_.File } | ForEach-Object Name) | Should -Be @('dev-root-files')
+        @($items | Where-Object { -not $_.File } | ForEach-Object Name | Sort-Object) | Should -Be @('app-ssh', 'dev-local-files')
+    }
+
+    It 'puts them in an encrypted Backup, apart from the exports, which stay redacted' {
+        $made = New-Backup -Source (Copy-Staging) -Destination (New-TestDestination) -Name 'with' -Password (New-TestPassword 'correct horse battery') -SevenZip $SevenZip
+        Find-Planted $made 'correct horse battery' $Planted | Should -Be @($Planted.Keys)
+        $exports = Join-Path $Staging 'data'
+        $texts = @(Get-ChildItem -LiteralPath $exports -Recurse -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) })
+        foreach ($k in @($Planted.Keys)) { @($texts | Where-Object { $_.Contains($Planted[$k]) }).Count | Should -Be 0 -Because "the exports never hold $k" }
+        (Get-Content -LiteralPath (Join-Path $exports 'settings\dev\npmrc') -Raw) | Should -Match '<redacted>'
+    }
+
+    It 'never puts any of them in an unprotected Backup' {
+        # Made from a staging tree that holds every one of them.
+        $source = Copy-Staging
+        @(Find-PlantedIn $source $Planted) | Should -Be @($Planted.Keys) -Because $Captured
+        $made = New-Backup -Source $source -Destination (New-TestDestination) -Name 'open' -NoEncryption -SevenZip $SevenZip
+        @(Find-Planted $made $null $Planted) | Should -Be @()
+        Join-Path (Get-Unpacked $made) 'data\settings\dev\npmrc' | Should -Exist -Because 'the redacted exports still go in'
+    }
+
+    It 'leaves them out of an encrypted Backup made without them' {
+        $source = Copy-Staging
+        @(Find-PlantedIn $source $Planted) | Should -Be @($Planted.Keys) -Because $Captured
+        $made = New-Backup -Source $source -Destination (New-TestDestination) -Name 'without' -Password (New-TestPassword 'correct horse battery') `
+            -NoPasswordsAndKeys -SevenZip $SevenZip
+        @(Find-Planted $made 'correct horse battery' $Planted) | Should -Be @()
+    }
+
+    It 'never captures sign-in sessions, credential stores or browser cookies, even then' {
+        $made = New-Backup -Source (Copy-Staging) -Destination (New-TestDestination) -Name 'sessions' -Password (New-TestPassword 'correct horse battery') -SevenZip $SevenZip
+        # The same Backup holds every password and key planted: capture ran, and left these out.
+        @(Find-Planted $made 'correct horse battery' $Planted) | Should -Be @($Planted.Keys)
+        @(Find-Planted $made 'correct horse battery' $Never) | Should -Be @()
     }
 }
 

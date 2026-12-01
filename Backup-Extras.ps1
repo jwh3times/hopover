@@ -49,13 +49,18 @@ param(
 
     # List each item with what it would archive (its files and their size) and archive nothing:
     # the scan Hopover's page runs before a Back up. It lists what the plan turns off as well.
-    [switch]$ListOnly
+    [switch]$ListOnly,
+
+    # Leave out the items that hold passwords and keys ($SecretExtras in lib\Backup.ps1:
+    # dev-local-files, app-ssh), as New-Backup.ps1 does for a Backup made without them.
+    [switch]$NoPasswordsAndKeys
 )
 
 $ErrorActionPreference = 'Continue'
 $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 . (Join-Path $scriptDir 'lib\Common.ps1')
 . (Join-Path $scriptDir 'lib\Plan.ps1')
+. (Join-Path $scriptDir 'lib\Backup.ps1')
 $DataDir = Resolve-DataDir $DataDir
 $Config  = Get-Options $DataDir
 # What the plan turns off isn't archived: a restore wouldn't put it back.
@@ -100,6 +105,10 @@ function Get-ExtrasStep([string]$Name) { if ($Name -like 'dev-*') { 'dev-extras'
 
 # True, with the item recorded as skipped, when the plan unticks it or turns its step off.
 function Test-LeftOut([string]$Name, [string]$Kind, [string]$RestoreTo, [bool]$Admin) {
+    if ($NoPasswordsAndKeys -and $SecretExtras -contains $Name) {
+        Save-Entry $Name $Kind $null $RestoreTo $Admin 0 'skipped' 'left out: passwords and keys'
+        return $true
+    }
     if ($ListOnly -or -not (Test-PlanLeavesOut $Plan (Get-ExtrasStep $Name) 'extras' $Name)) { return $false }
     Save-Entry $Name $Kind $null $RestoreTo $Admin 0 'skipped' 'left out by the plan'
     return $true

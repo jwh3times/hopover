@@ -89,6 +89,22 @@ Describe 'The items Customize lists' {
         @($catalog.groups | Where-Object found | ForEach-Object id) | Should -Be @('apps', 'settings', 'games', 'developer-tools')
     }
 
+    It 'lists the secret environment variables a Backup holds as items, without their values, and leaves the rest to do' {
+        $pc = New-FixturePc
+        New-Item -ItemType Directory -Path (Join-Path $pc.Data 'settings\windows'), (Join-Path $pc.Root 'secrets') | Out-Null
+        [IO.File]::WriteAllText((Join-Path $pc.Root 'hopover.json'), '{ "formatVersion": 1 }', $Utf8)
+        $name = "HOPOVER_PLAN_TOKEN_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+        [IO.File]::WriteAllText((Join-Path $pc.Data 'settings\windows\env-user.json'), "{ ""Variables"": {}, ""SecretNames"": [""$name"", ""HOPOVER_PLAN_NOT_KEPT""] }", $Utf8)
+        [IO.File]::WriteAllText((Join-Path $pc.Root 'secrets\env-user.json'), "{ ""Variables"": { ""$name"": ""a planted secret value"" } }", $Utf8)
+        $catalog = Get-FixtureCatalog $pc
+        $item = Find-PlanItem $catalog 'env-user' $name
+        $item.status | Should -Be 'new'
+        $item.detail | Should -Not -Match 'planted'
+        $note = @($catalog.steps | Where-Object name -EQ 'env-user')[0].note
+        $note | Should -Match 'HOPOVER_PLAN_NOT_KEPT'
+        $note | Should -Not -Match $name
+    }
+
     It 'adds up the size of each group''s items' {
         $catalog = Get-FixtureCatalog (New-FixturePc -Games)
         (Find-Group $catalog.groups 'games').size | Should -Be 60GB

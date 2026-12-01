@@ -130,6 +130,9 @@ if (-not $MigrationRoot) { $MigrationRoot = Expand-ConfigPath $Config.migrationR
 if (-not $MigrationRoot) { $MigrationRoot = '(migrationRoot not set in the Options)' }
 if (-not $DevRoot) { $DevRoot = Expand-ConfigPath $Config.devRoot }
 $S        = Join-Path $DataDir 'settings'
+# A Backup's passwords and keys, when it holds them: the secret environment variables' values,
+# and the originals of the exports that were redacted (Get-SecretsDir in lib\Common.ps1).
+$Secrets  = Get-SecretsDir $DataDir
 $Extras   = Join-Path $MigrationRoot 'extras'
 $Tar      = Join-Path $env:windir 'System32\tar.exe'
 $Stamp    = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -211,12 +214,26 @@ function Read-Json([string]$Path) {
 }
 function Read-JsonArray([string]$Path) { $p = Read-Json $Path; if ($null -eq $p) { return @() }; return @($p | ForEach-Object { $_ }) }
 
+# The original of an export the settings export redacted, kept with the Backup's passwords and
+# keys at the same path under settings\, or $null.
+function Get-SecretCopy([string]$Rel) {
+    if (-not $Secrets) { return $null }
+    $copy = Join-Path $Secrets "settings\$Rel"
+    if (Test-Path -LiteralPath $copy -PathType Leaf) { return $copy }
+    return $null
+}
+
 # Copies one config file: identical -> nothing; existing -> backed up then replaced (or kept with -NoOverwrite).
+# An export the Backup also holds whole, with its passwords and keys, is copied from that original.
 function Copy-Config([string]$Src, [string]$Dst) {
-    if (-not (Test-Path -LiteralPath $Src -PathType Leaf)) { return 'missing' }
-    # Plan keys for files are paths under settings\ with forward slashes.
-    if ($Src.StartsWith($S + '\', [StringComparison]::OrdinalIgnoreCase)) {
-        if (-not (Test-Planned 'files' $Src.Substring($S.Length + 1).Replace('\', '/'))) { return 'skipped by plan' }
+    # Plan keys for files are paths under settings\ with forward slashes. The original is there
+    # even when the leak scan took the redacted copy out.
+    $rel = if ($Src.StartsWith($S + '\', [StringComparison]::OrdinalIgnoreCase)) { $Src.Substring($S.Length + 1) } else { $null }
+    $whole = if ($rel) { Get-SecretCopy $rel } else { $null }
+    if (-not $whole -and -not (Test-Path -LiteralPath $Src -PathType Leaf)) { return 'missing' }
+    if ($rel) {
+        if (-not (Test-Planned 'files' $rel.Replace('\', '/'))) { return 'skipped by plan' }
+        if ($whole) { $Src = $whole }
     }
     $note = ''
     if ((Get-Content -LiteralPath $Src -Raw -ErrorAction SilentlyContinue) -match '<redacted') { $note = ' (has <redacted> values to fill in)' }
@@ -383,12 +400,18 @@ $StepList = @(
     $r1 = Copy-Config (Join-Path $S 'dev\gitconfig') (Join-Path $env:USERPROFILE '.gitconfig')
     $r2 = Copy-Config (Join-Path $S 'dev\gitignore_global') (Join-Path $env:USERPROFILE '.gitignore_global')
     $npm = Join-Path $S 'dev\npmrc'
-    if (Test-Path -LiteralPath $npm) { Add-Todo 'todo-npm-login' @{} 'npm: run "npm login" (the auth token was not exported).' }
+    $npmrc = 'missing'
+    if ((Test-Path -LiteralPath $npm) -or (Get-SecretCopy 'dev\npmrc')) {
+        # A Backup that holds its auth token puts .npmrc back whole; without it, a redacted .npmrc
+        # would only break npm, so it stays a to-do.
+        if (Get-SecretCopy 'dev\npmrc') { $npmrc = Copy-Config $npm (Join-Path $env:USERPROFILE '.npmrc') }
+        else { Add-Todo 'todo-npm-login' @{} 'npm: run "npm login" (the auth token was not exported).' }
+    }
     if (Test-Tool gh) {
         gh auth status 2>$null | Out-Null
         if ($LASTEXITCODE -ne 0) { Add-Todo 'todo-gh-login' @{} 'GitHub: run "gh auth login" before the repos step if cloning prompts for credentials.' }
     }
-    "gitconfig $r1; gitignore_global $r2" } }
+    "gitconfig $r1; gitignore_global $r2" + $(if ($npmrc -ne 'missing') { "; npmrc $npmrc" } else { '' }) } }
 
 @{ Name = 'repos'; Admin = $false; Text = "Clone repos into $DevRoot"; Run = {
     if (-not (Test-Tool git)) { return 'FAILED: git missing (winget step installs it)' }
@@ -625,7 +648,17 @@ function Restore-Env([string]$Scope) {
         })
         Update-SessionPath
     }
-    $missingSecrets = @(@($data.SecretNames) | Where-Object { $_ -and -not [Environment]::GetEnvironmentVariable($_, $Scope) })
+    # The secret ones, from the Backup's passwords and keys when it holds them; the rest go on the
+    # to-do list, to set from your password manager.
+    $secretValues = if ($Secrets) { Read-Json (Join-Path $Secrets "env-$lower.json") } else { $null }
+    $setSecrets = @()
+    foreach ($prop in @($secretValues.Variables.PSObject.Properties)) {
+        if (-not (Test-Planned "env-$lower" $prop.Name)) { continue }
+        if ([Environment]::GetEnvironmentVariable($prop.Name, $Scope) -ceq [string]$prop.Value) { $setSecrets += $prop.Name; continue }
+        # The name only: the value is a secret, and the console and the job's log keep what's printed.
+        if (Invoke-Change "set $Scope env $($prop.Name) (secret)" { [Environment]::SetEnvironmentVariable($prop.Name, [string]$prop.Value, $Scope) }) { $set++; $setSecrets += $prop.Name }
+    }
+    $missingSecrets = @(@($data.SecretNames) | Where-Object { $_ -and $setSecrets -notcontains $_ -and -not [Environment]::GetEnvironmentVariable($_, $Scope) })
     if ($missingSecrets.Count) { Add-Todo 'todo-secrets' @{ scope = $lower; names = @($missingSecrets) } "Secrets: set $Scope env vars from your password manager: $($missingSecrets -join ', ')" }
     "$set var(s) set, $($add.Count) PATH entr(ies) added" + $(if ($missingSecrets.Count) { "; $($missingSecrets.Count) secret(s) to set" } else { '' })
 }

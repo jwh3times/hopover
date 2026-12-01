@@ -130,9 +130,14 @@ function Invoke-SevenZip([string]$SevenZip, [string[]]$Arguments, [securestring]
     }
 }
 
-# Extras items that hold secrets (Backup-Extras.ps1 names them; catalog\app-data.json marks app-ssh
-# optional): gitignored .env files and the like, and ~\.ssh. Only an encrypted Backup carries them.
+# Extras items that hold passwords and keys (Backup-Extras.ps1 and catalog\app-data.json name
+# them): gitignored .env files and the like, and ~\.ssh. Only an encrypted Backup that includes
+# passwords and keys carries them, with its secrets\ part (Get-SecretsDir in lib\Common.ps1).
 $SecretExtras = @('dev-local-files', 'app-ssh')
+# Of those, the optional app-data items (catalog\app-data.json) such a Backup adds of itself:
+# Backup-Extras.ps1 run on its own, onto a drive with nothing encrypted, archives them only when
+# asked (appData.include, -Include).
+$SecretAppData = @('app-ssh')
 
 # The files of the Backup called $Name in $Folder: <Name>.hopover.7z, or its pieces .001, .002, ...
 function Get-BackupFiles([string]$Folder, [string]$Name) {
@@ -141,24 +146,38 @@ function Get-BackupFiles([string]$Folder, [string]$Name) {
     } | Sort-Object Name)
 }
 
-# Keeps an unencrypted Backup free of secrets: deletes the secret extras items' archives from the
-# staging tree and drops them from its manifest. Returns the names left out.
-function Remove-SecretExtras([string]$Source) {
+# Keeps a Backup free of passwords and keys: deletes the staging tree's secrets\ part and the
+# secret extras items' archives, and drops those items from its manifest. Returns the names left
+# out: the items', and "secrets" for the part.
+function Remove-BackupSecrets([string]$Source) {
+    $out = @()
     $file = Join-Path $Source 'extras\manifest.json'
     $m = Read-JsonFile $file
-    if ($null -eq $m) { return @() }
-    $out = @(@($m.Items) | Where-Object { $SecretExtras -contains $_.Name })
-    if (-not $out.Count) { return @() }
-    foreach ($i in $out) { if ($i.File) { Remove-Item -LiteralPath (Join-Path $Source "extras\$($i.File)") -Force -ErrorAction SilentlyContinue } }
-    $m.Items = @(@($m.Items) | Where-Object { $SecretExtras -notcontains $_.Name })
-    [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $m -Depth 8), $Utf8)
-    return @($out | ForEach-Object Name)
+    if ($null -ne $m) {
+        $items = @(@($m.Items) | Where-Object { $SecretExtras -contains $_.Name })
+        foreach ($i in $items) { if ($i.File) { Remove-Item -LiteralPath (Join-Path $Source "extras\$($i.File)") -Force -ErrorAction SilentlyContinue } }
+        if ($items.Count) {
+            $m.Items = @(@($m.Items) | Where-Object { $SecretExtras -notcontains $_.Name })
+            [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $m -Depth 8), $Utf8)
+            $out += @($items | ForEach-Object Name)
+        }
+    }
+    $part = Join-Path $Source 'secrets'
+    if (Test-Path -LiteralPath $part) {
+        $held = @(Get-ChildItem -LiteralPath $part -Recurse -File -Force -ErrorAction SilentlyContinue).Count
+        Remove-Item -LiteralPath $part -Recurse -Force
+        # A Backup that can't be made without them is better than one that leaks them.
+        if (Test-Path -LiteralPath $part) { throw "Couldn't remove $part, which holds passwords and keys. Nothing was backed up." }
+        if ($held) { $out += 'secrets' }
+    }
+    return $out
 }
 
-# True when the staging tree's extras hold any secret item.
-function Test-SecretExtras([string]$Source) {
+# True when the staging tree holds any passwords and keys: a secret extras item or a secrets\ part.
+function Test-BackupSecrets([string]$Source) {
     $m = Read-JsonFile (Join-Path $Source 'extras\manifest.json')
-    return [bool](@(@($m.Items) | Where-Object { $SecretExtras -contains $_.Name -and $_.File }).Count)
+    if (@(@($m.Items) | Where-Object { $SecretExtras -contains $_.Name -and $_.File }).Count) { return $true }
+    return [bool](Get-ChildItem -LiteralPath (Join-Path $Source 'secrets') -Recurse -File -Force -ErrorAction SilentlyContinue | Select-Object -First 1)
 }
 
 # The version of Hopover running, in the form a tag has (v0.2.6). The release zip is `git archive`
@@ -254,7 +273,9 @@ function Write-BackupManifest([string]$Source, [bool]$Encrypted, [bool]$Password
 
 # Makes <Destination>\<Name>.hopover.7z from everything in the staging folder $Source. With a
 # password the archive is AES-256 and its file names are encrypted too (-mhe=on); -NoEncryption
-# makes an unprotected one, and leaves the secret extras items out of it (LeftOut names them).
+# makes an unprotected one. An unprotected Backup never holds passwords and keys, and
+# -NoPasswordsAndKeys leaves them out of an encrypted one too: the staging tree's secrets\ part and
+# its secret extras items (LeftOut names what was left out).
 # -SplitBytes > 0 writes pieces of that size (.001, .002, ...). Refuses to touch a Backup of that
 # name that already exists, and removes its own pieces when it fails.
 function New-Backup {
@@ -265,6 +286,7 @@ function New-Backup {
         [Parameter(Mandatory)][string]$Name,
         [securestring]$Password,
         [switch]$NoEncryption,
+        [switch]$NoPasswordsAndKeys,
         [long]$SplitBytes = 0,
         # What the staging tree holds, recorded in hopover.json (catalog, settings, extras, drivers).
         [string[]]$Captured = @(),
@@ -277,8 +299,8 @@ function New-Backup {
     $archive = Join-Path $Destination ($Name + $BackupSuffix)
     if ((Get-BackupFiles $Destination $Name).Count) { throw "There is already a Backup called ""$Name"" in $Destination. Choose another name." }
 
-    $leftOut = if ($NoEncryption) { @(Remove-SecretExtras $Source) } else { @() }
-    Write-BackupManifest -Source $Source -Encrypted (-not $NoEncryption) -PasswordsAndKeys ((-not $NoEncryption) -and (Test-SecretExtras $Source)) -Captured $Captured
+    $leftOut = if ($NoEncryption -or $NoPasswordsAndKeys) { @(Remove-BackupSecrets $Source) } else { @() }
+    Write-BackupManifest -Source $Source -Encrypted (-not $NoEncryption) -PasswordsAndKeys ((-not $NoEncryption) -and (Test-BackupSecrets $Source)) -Captured $Captured
     $arguments = @('a', '-t7z', '-sccUTF-8', '-bd', '-y')
     if (-not $NoEncryption) { $arguments += @('-p', '-mhe=on') }
     if ($SplitBytes -gt 0) { $arguments += "-v$($SplitBytes)b" }

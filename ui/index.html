@@ -137,6 +137,7 @@ table.summary tr.link:hover td { background: var(--hover); }
 .field { margin: 0 0 16px; }
 .field > label { display: block; font-weight: 600; margin-bottom: 4px; }
 .field .hint { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+.field > label.tick { display: inline-flex; gap: 6px; align-items: center; font-weight: 400; margin-bottom: 0; cursor: pointer; }
 .field input[type=text], .field input[type=password] { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row input[type=text], .row input[type=password] { flex: 1; min-width: 160px; }
@@ -1421,6 +1422,7 @@ function renderBackupForm(values) {
   const dest = el('input', { type: 'text', value: v.destination, placeholder: 'For example E:\\  (a USB drive)', 'aria-label': 'Where to save it' });
   const pw1 = el('input', { type: 'password', autocomplete: 'new-password', 'aria-label': 'Password' });
   const pw2 = el('input', { type: 'password', autocomplete: 'new-password', 'aria-label': 'The password again' });
+  const keys = el('input', { type: 'checkbox', checked: v.passwordsAndKeys !== false });
   const reveal = on => { pw1.type = pw2.type = on ? 'text' : 'password'; show.textContent = on ? 'Hide' : 'Show'; };
   const show = el('button', { class: 'btn', 'aria-label': 'Show or hide the password', onclick: () => reveal(pw1.type === 'password') }, 'Show');
   const msg = el('div');
@@ -1437,7 +1439,7 @@ function renderBackupForm(values) {
     go.disabled = true; say('');
     try {
       const r = await (await api('/api/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.value, destination: dest.value, password: pw1.value, passwordAgain: pw2.value }) })).json();
+        body: JSON.stringify({ name: name.value, destination: dest.value, password: pw1.value, passwordAgain: pw2.value, passwordsAndKeys: keys.checked }) })).json();
       pw1.value = pw2.value = '';
       followJob(r.job);
     } catch (e) { say(e.message); go.disabled = false; }
@@ -1455,6 +1457,8 @@ function renderBackupForm(values) {
         show, el('button', { class: 'btn', onclick: () => { pw1.value = pw2.value = suggestPassphrase(); reveal(true); } }, 'Suggest one')),
         el('div', { class: 'hint' }, 'At least 8 characters. Four random words are easy to type and hard to guess.')),
       el('div', { class: 'field' }, el('label', {}, 'The password again'), pw2),
+      el('div', { class: 'field' }, el('label', { class: 'tick' }, keys, 'Include passwords and keys'),
+        el('div', { class: 'hint' }, 'Your SSH keys, secret environment variables, tokens in settings files and local .env files, kept in the encrypted Backup so the restore puts them back. Sign-ins and browser cookies are never included.')),
       el('div', { class: 'warn' }, t('password-warning')),
       msg,
       el('div', { class: 'buttons' }, go, el('button', { class: 'btn', onclick: () => renderHomeStart() }, 'Cancel'))));

@@ -236,6 +236,8 @@ function Start-BackupJob($Ctx, $Body) {
     Add-JobEvent -Path $events -Type 'job-started' -Code 'backup-started' -Details @{ name = $name; destination = $destination }
 
     $arguments = @('-Destination', $destination, '-Name', $name, '-StagingDir', (Join-Path $dir 'staging'), '-EventLog', $events)
+    # "Include passwords and keys", ticked unless the page says false.
+    if ($Body.PSObject.Properties.Name -contains 'passwordsAndKeys' -and $Body.passwordsAndKeys -is [bool] -and -not $Body.passwordsAndKeys) { $arguments += '-NoPasswordsAndKeys' }
     if ($AdminHelper) { $arguments += @('-AdminHelper', $AdminHelper) }
     # The command line's -Steps, which the tests use to make a quick Backup; the page sends none,
     # so every step runs. A trailing comma keeps an empty list a list: New-Backup.ps1 runs no step.

@@ -150,6 +150,19 @@ def expand(path):
     return Path(os.path.expandvars(os.path.expanduser(str(path))))
 
 
+def secrets_dir(data):
+    """A Backup's passwords and keys (GLOSSARY.md): its own part, secrets/, beside data/, with the
+    secret environment variables' values and, under settings/, the original of each export the
+    settings export redacted, at the same path. Only an encrypted Backup that includes passwords
+    and keys has one. The folder of the data folder's Backup, or None when the data folder isn't
+    a Backup's or the Backup has none, as Get-SecretsDir in lib/Common.ps1 finds it."""
+    root = Path(data).resolve().parent
+    if not (root / "hopover.json").is_file():
+        return None
+    part = root / "secrets"
+    return part if part.is_dir() else None
+
+
 def load_groups():
     """The groups of a Backup (catalog/groups.json), shared with the page and Restore.ps1: each
     with its id and the restore steps it owns on Windows and on Linux."""
@@ -544,6 +557,7 @@ class Ctx:
         self.run = Runner(self.sys, self.dry, batch=bool(args.event_log))
         self.data = Path(args.data).expanduser().resolve()
         self.settings = self.data / "settings"
+        self.secrets = secrets_dir(self.data)
         cfg = load_options(self.data)
         self.config = cfg
         linux = dict(DEFAULT_LINUX)
@@ -581,6 +595,18 @@ class Ctx:
             "failed": [],
             "notes": [],
         }
+
+    def secret_copy(self, rel):
+        """The original of the export settings/<rel>, kept whole with the Backup's passwords and
+        keys, or None."""
+        if not self.secrets:
+            return None
+        whole = self.secrets / "settings" / rel
+        return whole if whole.is_file() else None
+
+    def source(self, rel):
+        """Where to copy the export settings/<rel> from: its original when the Backup keeps it."""
+        return self.secret_copy(rel) or self.settings / rel
 
     def planned(self, group, key):
         """False when restore-plan.json unticks this item (and counts it)."""
@@ -1516,8 +1542,9 @@ def step_dev_packages(ctx):
 # Config files
 # ---------------------------------------------------------------------------
 def copy_config(ctx, rel, dst, data=None, quiet=False):
-    """Copy settings/<rel> to dst: same -> nothing; existing -> backed up, then replaced."""
-    src = ctx.settings / rel
+    """Copy settings/<rel> to dst: same -> nothing; existing -> backed up, then replaced. An
+    export the Backup also keeps whole, with its passwords and keys, is copied from that."""
+    src = ctx.source(rel)
     if data is None:
         if not src.is_file():
             return "missing"
@@ -1638,26 +1665,73 @@ def translate_gitconfig(text):
     return "\n".join(out).rstrip("\n") + "\n", notes
 
 
+def restore_ssh(ctx):
+    """The .ssh folder an encrypted Backup that includes passwords and keys holds (the extras item
+    app-ssh), into ~/.ssh without overwriting a file there, readable by you alone as ssh needs.
+    Returns what it did, or None when the Backup holds none."""
+    root, items = extras_items(ctx, ["app-ssh"])
+    items = [i for i in items if i["Name"] == "app-ssh"]
+    if root is None or not items:
+        return None
+    if not ctx.planned("extras", "app-ssh"):
+        return "ssh skipped by plan"
+    # The archive holds the folder itself (.ssh/...), as Backup-Extras.ps1 makes it. Only the
+    # files it adds get their permissions set: the ones already there keep theirs.
+    zpath = root / items[0]["File"]
+    home = ctx.sys.home
+    with zipfile.ZipFile(zpath) as z:
+        names = [m.filename.replace("\\", "/") for m in z.infolist() if not m.is_dir()]
+    new = [home / n for n in names if n.startswith(".ssh/") and not (home / n).exists()]
+    had_dir = (home / ".ssh").is_dir()
+    n = extract_zip(ctx, zpath, home)
+    ssh = home / ".ssh"
+    if not ctx.dry and n and ssh.is_dir():
+        if not had_dir:
+            ssh.chmod(0o700)
+        for f in new:
+            if f.is_file():
+                f.chmod(0o644 if f.suffix == ".pub" else 0o600)
+        config = ssh / "config"
+        if config.is_file() and looks_windows(config.read_bytes()):
+            ctx.todo(
+                "todo-linux-review-windows-paths",
+                {"file": ".ssh/config", "path": str(config)},
+                f".ssh/config mentions Windows paths or programs; review {config} for anything that only applied on Windows.",
+            )
+    return f"ssh {n} file(s){' would be' if ctx.dry else ''} restored"
+
+
 def step_git_config(ctx):
-    src = ctx.settings / "dev" / "gitconfig"
-    if not src.is_file():
-        return "skipped: no settings/dev/gitconfig"
-    text, notes = translate_gitconfig(src.read_text(encoding="utf-8-sig", errors="replace"))
-    r1 = copy_config(ctx, "dev/gitconfig", ctx.sys.home / ".gitconfig", data=text.encode())
-    r2 = copy_config(ctx, "dev/gitignore_global", ctx.sys.home / ".gitignore_global")
+    # The npm config and the SSH keys come back whether or not the old PC had a .gitconfig.
+    src = ctx.source("dev/gitconfig")
+    notes, r1, r2 = [], None, None
+    if src.is_file():
+        text, notes = translate_gitconfig(src.read_text(encoding="utf-8-sig", errors="replace"))
+        r1 = copy_config(ctx, "dev/gitconfig", ctx.sys.home / ".gitconfig", data=text.encode())
+        r2 = copy_config(ctx, "dev/gitignore_global", ctx.sys.home / ".gitignore_global")
     for n in notes:
         info(n)
-    if (ctx.settings / "dev" / "npmrc").is_file():
-        ctx.todo("todo-npm-login", {}, "npm: run 'npm login' (the auth token wasn't exported).")
+    npmrc = None
+    if ctx.source("dev/npmrc").is_file():
+        # A Backup that holds its auth token puts .npmrc back whole; a redacted one would only
+        # break npm, so without the token it stays a to-do.
+        if ctx.secret_copy("dev/npmrc"):
+            npmrc = copy_config(ctx, "dev/npmrc", ctx.sys.home / ".npmrc")
+        else:
+            ctx.todo("todo-npm-login", {}, "npm: run 'npm login' (the auth token wasn't exported).")
+    ssh = restore_ssh(ctx)
     if ctx.tool("gh") and ctx.run.query(["gh", "auth", "status"]).code != 0:
         ctx.todo(
             "todo-gh-login",
             {},
             "GitHub: run 'gh auth login' and 'gh auth setup-git' (before the repos step if cloning asks for credentials).",
         )
-    return f"gitconfig {r1}; gitignore_global {r2}" + (
-        f"; {len(notes)} Windows-only setting(s) dropped" if notes else ""
-    )
+    parts = [f"gitconfig {r1}; gitignore_global {r2}"] if r1 else []
+    parts += [f"npmrc {npmrc}"] if npmrc else []
+    parts += [ssh] if ssh else []
+    if not parts:
+        return "skipped: no settings/dev/gitconfig"
+    return "; ".join(parts) + (f"; {len(notes)} Windows-only setting(s) dropped" if notes else "")
 
 
 # ---------------------------------------------------------------------------
@@ -1799,7 +1873,8 @@ def step_dev_extras(ctx):
                 {"path": str(into)},
                 f"Uncommitted changes from Windows are in {into}; apply with: git -C <repo> apply <file>.patch",
             )
-    others = [i["Name"] for i in extras_items(ctx, ["app-"])[1]]
+    # The git-config step restores app-ssh, the .ssh folder; the rest is Windows app data.
+    others = [i["Name"] for i in extras_items(ctx, ["app-"])[1] if i["Name"] != "app-ssh"]
     if others:
         ctx.todo(
             "todo-linux-app-data",
@@ -1925,7 +2000,7 @@ def claude_dir_name(path):
 
 def copy_or_park(ctx, rel, dst):
     """Copy a config file, or park it beside the target as *.windows.* when it's written for Windows."""
-    src = ctx.settings / rel
+    src = ctx.source(rel)
     if not src.is_file():
         return "missing"
     data = src.read_bytes()

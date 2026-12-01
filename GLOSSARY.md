@@ -31,7 +31,7 @@ The user's own folders (Desktop, Documents, Pictures, Music, Videos, Downloads) 
 _Avoid_: user data, personal data
 
 **Passwords and keys**:
-The secrets a user owns, such as SSH keys, Wi-Fi passwords and tokens in settings files. Only an encrypted Backup carries them. Sign-in sessions and browser cookies are never among them.
+The secrets a user owns, such as SSH keys, Wi-Fi passwords, secret environment variables, local `.env` files and tokens in settings files. Only an encrypted Backup carries them, in a part of its own, unless the user unticks "Include passwords and keys". Sign-in sessions, credential stores and browser cookies are never among them.
 _Avoid_: credentials, secrets
 
 **Wiped drive**:

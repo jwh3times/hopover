@@ -11,6 +11,7 @@ param(
     [string]$Destination,
     [string]$Name,
     [switch]$NoEncryption,
+    [switch]$NoPasswordsAndKeys,
     [string[]]$Steps = @('all'),
     [int]$SplitMB = 0,
     [string]$StagingDir,
@@ -25,7 +26,7 @@ $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $root 'lib\Jobs.ps1')
 
 $line = [Console]::In.ReadLine()
-$received = [ordered]@{ commandLine = [Environment]::CommandLine; stdin = $line; steps = @($Steps) }
+$received = [ordered]@{ commandLine = [Environment]::CommandLine; stdin = $line; steps = @($Steps); passwordsAndKeys = -not $NoPasswordsAndKeys }
 [IO.File]::WriteAllText((Join-Path (Split-Path -Parent $EventLog) 'received.json'), (ConvertTo-Json -InputObject $received), $Utf8)
 
 if ($env:HOPOVER_STUB -eq 'waits') {
