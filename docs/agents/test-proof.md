@@ -29,7 +29,7 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   `python3 -m unittest discover -s linux/tests -p test_api.py -k <name> -v` (they need only the
   standard library). Its `SearchPlacesTests` and `StringTableTests` run on any OS.
 - Repo root: `tests/*.Tests.ps1`, Pester 6. One test, by its full name (the `Describe` and `It`
-  names joined by a dot, `Split-List.returns an empty array for nothing`):
+  names joined by a dot, `Split-List.drops the empty string an unset list parameter passes`):
   `pwsh -NoProfile -Command 'Import-Module Pester -RequiredVersion 6.2.0; $r = Invoke-Pester -Configuration @{Run=@{Path="<file>"; PassThru=$true}; Filter=@{FullName="<name>"}; Output=@{Verbosity="Detailed"}}; "Pester ran {0} tests" -f ($r.PassedCount + $r.FailedCount); exit $r.FailedCount'`;
   one file: the same with `FullName="*"`. The single quotes keep bash from expanding `$r`. The name
   sits in a PowerShell double-quoted string, so a `"` or `$` in it is written as `*`
