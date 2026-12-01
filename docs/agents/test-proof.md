@@ -40,10 +40,14 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   `tests/Backup.Tests.ps1`, `tests/Restore.Tests.ps1`, `tests/Ready.Tests.ps1` and `tests/Api.Tests.ps1` download the
   pinned `7zr.exe` (`lib/7zip.json`) from GitHub on every run, so they need the network: offline,
   every test in them goes red in `BeforeAll`, which proves nothing about the guard.
+  `tests/Picker.Tests.ps1` opens real dialogs on the desktop, so it skips unless
+  `HOPOVER_DESKTOP_TESTS` is `1`, which proves nothing: set it, in a signed-in desktop session
+  (the tests open and close the dialogs themselves, with no clicks).
 - Repo root: `scripts/*.test.mjs`, node's runner. One file: `node --test <file>`; one test:
   `node --test --test-name-pattern="<name>" <file>`. Worktree: none (the scripts need no
   dependencies).
 - `linux/tests/Test-LinuxCatalog.ps1`, `Test-LinuxRestore.ps1` and `Test-HopoverSh.ps1` (with the
   `check-hopover-sh.sh` it runs in each container) are not unit suites: the first reaches vendor
   URLs over the network, the other two need Docker Desktop and the network (they restore a fixture
-  Backup they make), so `test-prover` reports them as not proven.
+  Backup they make), so `test-prover` reports them as not proven. So is
+  `tests/Test-PickerInFront.ps1`, a check by hand that needs a person's two clicks.
