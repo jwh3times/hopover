@@ -456,6 +456,7 @@ Hopover is free software under the [GNU Affero General Public License v3.0](LICE
 | `hopover.sh` | Hopover's launcher on Linux (see [hopover.sh](#hopoversh-linux)) |
 | `lib\Common.ps1` | Shared helpers (data folder, Options) |
 | `lib\Server.ps1`, `lib\Jobs.ps1` | The localhost page server, and the jobs (Back up and the scan before it, and Restore) it runs in the background with their progress events; a job's steps that need administrator rights run in `Invoke-AdminSteps.ps1`, behind one prompt |
+| `lib\Picker.ps1` | Windows' own dialogs behind **Choose…** and **Choose file…** on Hopover's page, opened in front of the browser |
 | `lib\Todo.ps1` | The to-do list a Restore leaves on Hopover's page, with the unpacked copy it deletes on **I'm done** |
 | `lib\Backup.ps1`, `lib\7zip.json` | The Backup module (make, test, find and unpack Backups) and the pinned 7-Zip it uses |
 | `lib\Plan.ps1` | The restore plan: every item a restore would put back, with its size and group, the groups found and turning them off, what a Back up leaves out, and the plan's part of the page API that both page servers share |
