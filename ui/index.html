@@ -271,7 +271,8 @@ function buildPlan() {
   };
 }
 const planJson = () => JSON.stringify(buildPlan());
-function markDirty() { document.getElementById('dirty').hidden = planJson() === savedSnapshot; }
+// Customize (home) keeps every choice as the group switches do, so it never says "Unsaved changes".
+function markDirty() { document.getElementById('dirty').hidden = START === 'home' || planJson() === savedSnapshot; }
 
 async function save() {
   const plan = buildPlan();
@@ -392,7 +393,7 @@ function renderOverview() {
       el('strong', {}, 'How this works'),
       el('ol', {},
         el('li', {}, 'Pick a step on the left to see every item Hopover found on this PC, with its size. Untick anything you don\'t want back, or turn a whole step off.'),
-        el('li', {}, 'Save plan keeps your choices. The Back up leaves out the app data, dev folders, Docker volumes and drivers you turned off, and the restore skips everything you turned off.'),
+        el('li', {}, 'Back to Back up keeps your choices, as the group switches keep theirs. The Back up leaves out the app data, dev folders, Docker volumes and drivers you turned off, and the restore skips everything you turned off.'),
         el('li', {}, 'Preview restore shows what a restore onto this PC would change, and changes nothing.')),
       'Items over 50 GB are marked in amber: check you have room for them.') :
     el('div', { class: 'note steps-help' },
@@ -404,7 +405,7 @@ function renderOverview() {
       'The pills compare each item with ', el('em', {}, 'this'), ' PC. On the old PC most things show "already here"; on the new PC they show what\'s still to do.'),
     el('div', { class: 'toolbar' },
       el('button', { class: 'btn', onclick: () => { skipSteps = new Set(); skip = new Map(); linuxSkipSteps = []; markDirty(); render(); } }, 'Tick everything'),
-      el('button', { class: 'btn', onclick: () => { loadPlan(D.planText); markDirty(); render(); } }, 'Undo unsaved changes')),
+      START === 'home' ? null : el('button', { class: 'btn', onclick: () => { loadPlan(D.planText); markDirty(); render(); } }, 'Undo unsaved changes')),
     el('table', { class: 'summary' },
       el('thead', {}, el('tr', {}, el('th', {}, 'Step'), el('th', {}, 'Prompt'), el('th', {}, 'Restoring'), el('th', {}, 'Compared with this PC'))),
       el('tbody', {}, rows))
@@ -966,7 +967,8 @@ let closeCustomizeThen = null;
 function setCustomizeShown(on) {
   document.getElementById('homeView').hidden = on;
   document.getElementById('planView').style.display = on ? '' : 'none';
-  for (const n of document.querySelectorAll('.plan-only')) n.hidden = !on || n.id === 'btnQuit';
+  // Not the standalone page's explicit-save controls: Customize keeps choices as they're made.
+  for (const n of document.querySelectorAll('.plan-only')) n.hidden = !on || ['btnQuit', 'btnSave', 'dirty'].includes(n.id);
   document.getElementById('btnBack').hidden = !on;
   document.getElementById('heading').textContent = on ? 'Customize' : 'Hopover';
 }
