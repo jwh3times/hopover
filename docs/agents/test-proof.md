@@ -28,6 +28,12 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   them in the same container, with `CI=1` so a missing 7-Zip fails instead, by
   `python3 -m unittest discover -s linux/tests -p test_api.py -k <name> -v` (they need only the
   standard library). Its `SearchPlacesTests` and `StringTableTests` run on any OS.
+  In a container run as a uid with no passwd entry (`docker run --user 1000:1000`), set `USER`
+  too (`-e USER=<name>`): `restore_linux.py`'s `System` reads `getpass.getuser()`, which fails
+  there (`KeyError: 'getpwuid(): uid not found'` before Python 3.13, `OSError: No username set
+  in the environment` from 3.13), and the restore cases then fail as if the code
+  were wrong. An orphan's zombie also stays listed in `/proc` there, since no init reaps it, which
+  `test_api.py`'s `still_running` allows for.
 - Repo root: `tests/*.Tests.ps1`, Pester 6. One test, by its full name (the `Describe` and `It`
   names joined by a dot, `Split-List.drops the empty string an unset list parameter passes`):
   `pwsh -NoProfile -Command 'Import-Module Pester -RequiredVersion 6.2.0; $r = Invoke-Pester -Configuration @{Run=@{Path="<file>"; PassThru=$true}; Filter=@{FullName="<name>"}; Output=@{Verbosity="Detailed"}}; "Pester ran {0} tests" -f ($r.PassedCount + $r.FailedCount); exit $r.FailedCount'`;

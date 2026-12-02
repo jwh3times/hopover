@@ -18,7 +18,9 @@
 - `CHECKLIST.md`: the step-by-step order for moving a PC, from capture to wipe to restore. Update
   when a script is added or removed, when what a Back up leaves out changes (`lib/Plan.ps1`), or
   when the Ready check (`lib/Ready.ps1`, read through `lib/Probe.ps1`, with `Test-WipeReady.ps1`
-  its command line) checks something new.
+  its command line) checks something new, or when what a restore asks of the user changes
+  (`Restore.ps1`'s steps and messages, `Restore-Backup.ps1`, the page's to-do list), such as a
+  step that stops for a restart or a to-do item the page finishes with a button.
 - `CHANGELOG.md`: one dated section per version a merge mints, stamped by the release workflow's
   `scripts/stamp-changelog.mjs` after the merge (`docs/agents/releases.md`). `frozen`: no branch
   writes its sections.
