@@ -10,17 +10,18 @@
 - Repo root: `uv run shellcheck hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh`,
   then `for f in hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh; do bash -n "$f"; done`,
   only when a `*.sh` file changed.
-- Repo root: `uv run python -m unittest discover -s linux/tests`, only when `linux/`,
+- Repo root: `uv run python -m unittest discover -s linux/tests`, only when `linux/`, `catalog/`,
   `tests/api-cases.json` or `ui/index.html` changed (`linux/tests/test_api.py` runs the API cases
   against the Linux page server and checks the page's string table; its server tests skip on
-  Windows, and CI's `linux` job runs them).
+  Windows, and CI's `linux` job runs them; `linux/tests/test_restore_linux.py` reads the catalog).
 - Repo root: `uv run --isolated --no-project --python 3.10 python -m unittest discover -s linux/tests`,
   with the same condition: the unit tests on the 3.10 floor, without touching the project's venv.
 - Repo root: `powershell -NoProfile -File tests/Invoke-PowerShellChecks.ps1`, only when a `*.ps1`
-  or `*.psd1` file, `linux/backup.py`, `tests/api-cases.json` or `ui/index.html` changed (parse,
+  or `*.psd1` file, `linux/backup.py`, `catalog/`, `tests/api-cases.json` or `ui/` changed (parse,
   PSScriptAnalyzer and Pester in Windows PowerShell 5.1; `tests/Backup.Tests.ps1` opens a Backup
-  with `linux/backup.py`, so it needs `uv` on `PATH`, and `tests/Api.Tests.ps1` runs the API cases
-  and checks the page's string table).
+  with `linux/backup.py`, so it needs `uv` on `PATH`, `tests/Api.Tests.ps1` runs the API cases
+  and checks the page's string table, `tests/Plan.Tests.ps1` reads the catalog, and
+  `tests/Icons.Tests.ps1` checks the mark in `ui/`).
 - Repo root: `pwsh -NoProfile -File tests/Invoke-PowerShellChecks.ps1`, with the same condition, in
   PowerShell 7.
 - Repo root: `node scripts/sync-agents.mjs --check`, fixed by `node scripts/sync-agents.mjs`,
