@@ -22,6 +22,26 @@ BeforeAll {
         return $dir
     }
     function New-TestDestination { $d = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d | Out-Null; $d }
+
+    # linux/backup.py, run with uv's Python and the pinned 7zr.exe, the password on its standard
+    # input the way Invoke-SevenZip gives one to any program; its last JSON line, parsed. On Linux
+    # the module runs the distro's 7-Zip; linux/tests/test_backup.py covers that.
+    function Invoke-LinuxModule([string[]]$Arguments, [securestring]$Password) {
+        $uv = (Get-Command uv -ErrorAction SilentlyContinue).Source
+        if (-not $uv) { throw 'These tests run linux/backup.py with uv; install uv (https://docs.astral.sh/uv/).' }
+        $module = Join-Path $root 'linux\backup.py'
+        $r = Invoke-SevenZip -SevenZip $uv -Arguments (@('run', '--no-project', '--isolated', 'python', $module, '--seven-zip', $SevenZip) + $Arguments) -Password $Password -WorkingDirectory $root
+        $last = @($r.Stdout -split "`r?`n" | Where-Object { $_.Trim() }) | Select-Object -Last 1
+        if (-not $last) { throw "linux/backup.py printed nothing (exit $($r.ExitCode)): $($r.Output)" }
+        return $last | ConvertFrom-Json
+    }
+
+    # Every file under a folder by its path relative to it, with its SHA-256.
+    function Get-TreeHashes([string]$Folder) {
+        $base = (Resolve-Path -LiteralPath $Folder).Path.TrimEnd('\') + '\'
+        Get-ChildItem -LiteralPath $Folder -Recurse -File | Where-Object Name -ne '.hopover-unpacked.json' | Sort-Object FullName |
+            ForEach-Object { '{0} {1}' -f $_.FullName.Substring($base.Length), (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+    }
 }
 
 Describe 'New-Backup and Test-Backup' {
@@ -707,33 +727,13 @@ Describe 'Get-BackupSearchPlaces' {
 }
 
 Describe 'A Backup made here, opened by the Linux Backup module' {
-    # linux/backup.py, run with uv's Python and the same pinned 7zr.exe, the password on its
-    # standard input the way Invoke-SevenZip gives one to any program. On Linux the module runs the
-    # distro's 7-Zip; linux/tests/test_backup.py covers that.
     BeforeAll {
-        $uv = (Get-Command uv -ErrorAction SilentlyContinue).Source
-        if (-not $uv) { throw 'These tests run linux/backup.py with uv; install uv (https://docs.astral.sh/uv/).' }
-        $module = Join-Path $root 'linux\backup.py'
-        function Invoke-LinuxModule([string[]]$Arguments, [securestring]$Password) {
-            $r = Invoke-SevenZip -SevenZip $uv -Arguments (@('run', '--no-project', '--isolated', 'python', $module, '--seven-zip', $SevenZip) + $Arguments) -Password $Password -WorkingDirectory $root
-            $last = @($r.Stdout -split "`r?`n" | Where-Object { $_.Trim() }) | Select-Object -Last 1
-            if (-not $last) { throw "linux/backup.py printed nothing (exit $($r.ExitCode)): $($r.Output)" }
-            return $last | ConvertFrom-Json
-        }
-
         $phrase = "p$([char]0x00E4)ssw$([char]0x00F6)rd-$([char]0x65E5)$([char]0x672C)"
         $staging = New-TestStaging
         [IO.File]::WriteAllText((Join-Path $staging "data\settings\windows\Caf$([char]0x00E9).txt"), 'accented file name', $Utf8)
         $made = New-Backup -Source $staging -Destination (New-TestDestination) -Name 'Cross PC' -Password (New-TestPassword $phrase) -SevenZip $SevenZip
         $restoreRoot = Join-Path $TestDrive 'linux-restore'
         $unpacked = Invoke-LinuxModule @('unpack', $made.Path, '--restore-root', $restoreRoot) (New-TestPassword $phrase)
-
-        # Every file under a folder by its path relative to it, with its SHA-256.
-        function Get-TreeHashes([string]$Folder) {
-            $base = (Resolve-Path -LiteralPath $Folder).Path.TrimEnd('\') + '\'
-            Get-ChildItem -LiteralPath $Folder -Recurse -File | Where-Object Name -ne '.hopover-unpacked.json' | Sort-Object FullName |
-                ForEach-Object { '{0} {1}' -f $_.FullName.Substring($base.Length), (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
-        }
     }
 
     It 'unpacks it with a non-ASCII password into a folder named after it' {
@@ -763,6 +763,46 @@ Describe 'A Backup made here, opened by the Linux Backup module' {
         $found = Invoke-LinuxModule @('find', (Split-Path -Parent $made.Path))
         $found.name | Should -Be 'Cross PC'
         $found.path | Should -Be $made.Path
+    }
+}
+
+Describe 'A Backup made by the Linux Backup module, opened here' {
+    BeforeAll {
+        $phrase = "p$([char]0x00E4)ssw$([char]0x00F6)rd-$([char]0x65E5)$([char]0x672C)"
+        $staging = New-TestStaging
+        New-Item -ItemType Directory -Path (Join-Path $staging 'data\settings\vscode'), (Join-Path $staging 'secrets') | Out-Null
+        [IO.File]::WriteAllText((Join-Path $staging "data\settings\vscode\Caf$([char]0x00E9).json"), '{ "editor.fontSize": 14 }', $Utf8)
+        [IO.File]::WriteAllText((Join-Path $staging 'secrets\env-user.json'), '{ "API_TOKEN": "planted-secret-value" }', $Utf8)
+        $destination = New-TestDestination
+        $made = Invoke-LinuxModule @('make', $staging, '--destination', $destination, '--name', 'Linux PC') (New-TestPassword $phrase)
+    }
+
+    It 'makes it with a non-ASCII password' {
+        $made.result | Should -Be 'ok' -Because ($made | ConvertTo-Json -Compress)
+        $made.path | Should -Be (Join-Path $destination 'Linux PC.hopover.7z')
+    }
+
+    It 'opens here with that password, and its hopover.json says it was made on Linux' {
+        $read = Read-BackupManifest -Path $made.path -Password (New-TestPassword $phrase) -SevenZip $SevenZip
+        $read.Result | Should -Be 'ok'
+        $read.Manifest.sourceOs | Should -Be 'linux'
+        $read.Manifest.formatVersion | Should -Be $BackupFormatVersion
+        $read.Manifest.includesPasswordsAndKeys | Should -BeTrue
+        @($read.Manifest.groups) | Should -Be @('settings')
+    }
+
+    It 'tests it, and refuses a wrong password' {
+        (Test-Backup -Path $made.path -Password (New-TestPassword $phrase) -SevenZip $SevenZip).Result | Should -Be 'ok'
+        (Test-Backup -Path $made.path -Password (New-TestPassword 'not the password') -SevenZip $SevenZip).Result | Should -Be 'wrong-password'
+    }
+
+    It 'unpacks here with the same file list, every file whole' {
+        $restoreRoot = Join-Path $TestDrive 'windows-restore'
+        $out = Expand-Backup -Path $made.path -Password (New-TestPassword $phrase) -RestoreRoot $restoreRoot -SevenZip $SevenZip
+        $files = @(Get-TreeHashes $out.Folder)
+        $files | Should -Be @(Get-TreeHashes $staging)
+        $files -match "Caf$([char]0x00E9)\.json" | Should -Not -BeNullOrEmpty
+        $files -match '^secrets\\env-user\.json ' | Should -Not -BeNullOrEmpty
     }
 }
 
