@@ -1,7 +1,7 @@
 ### Fixed
 
-- For contributors, `AGENTS.md` and `docs/agents/merging.md` say what
-  `node scripts/stamp-changelog.mjs --dry-run` shows on a branch. It is exact only on `main`: on a
-  branch it reads only committed fragments and counts each of the branch's commits as a merge of
-  its own, so its version numbers run ahead of what the merge mints. `docs/agents/merging.md` gives
-  a preview that is exact, from a scratch merge of the branch into `main`.
+- For contributors, `AGENTS.md` says `node scripts/stamp-changelog.mjs --dry-run` shows the
+  sections the release workflow would stamp only on `main`, and `docs/agents/merging.md` says how
+  a branch's dry run differs from the merge and how to preview a branch's release exactly. It used
+  to say the dry run shows those sections anywhere, but on a branch its versions run ahead of the
+  one the merge mints.

@@ -71,12 +71,11 @@ Release helpers:
 
 ```bash
 node scripts/next-version.mjs                # the version the next merge to main will mint
-node scripts/stamp-changelog.mjs --dry-run   # the sections the release workflow would stamp
+node scripts/stamp-changelog.mjs --dry-run   # on main, the sections the release workflow would stamp
 ```
 
-The dry run is exact on `main`. On a branch it reads only committed fragments and counts each of
-the branch's commits as a merge of its own, so it shows the sections' content but not the version
-they will get; [docs/agents/merging.md](docs/agents/merging.md) says how to preview a branch's.
+On a branch the dry run's sections and versions differ from the merge's: preview a branch's
+release as [docs/agents/merging.md](docs/agents/merging.md) says.
 
 Slower checks, run by hand when a change touches what they cover:
 
