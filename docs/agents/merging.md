@@ -36,6 +36,32 @@ refused). Once one PR merges, the next shows `BEHIND`: `gh pr update-branch <n>`
   `main` again. Run `gh pr update-branch` after that, or the branch needs a second update and a
   second CI run.
 
+## Previewing a branch's release
+
+`node scripts/stamp-changelog.mjs --dry-run` previews exactly only on `main`. It walks
+`git rev-list --first-parent HEAD` back to the newest tag and makes every commit on that walk a
+release of its own, and it reads each fragment from the commit that added it, never from the
+working tree. On a branch, then:
+
+- an uncommitted fragment shows nothing;
+- each of the branch's commits is a release, oldest first, each one build above the last, so only
+  the first line's version can be the one the merge mints, and a fragment committed after another
+  commit shows a version ahead of it;
+- a commit that added no fragment gets a `### Changed` bullet made from its subject, which the real
+  merge, whose one section holds every fragment the branch added, never shows.
+
+For an exact preview, stamp a scratch merge of the committed branch into `main`, as the release
+workflow will see it:
+
+```bash
+git worktree add --detach ../hopover-preview origin/main
+git -C ../hopover-preview merge --no-ff --no-edit <branch>
+node ../hopover-preview/scripts/stamp-changelog.mjs --dry-run
+git worktree remove --force ../hopover-preview
+```
+
+It prints one section, with the version the merge mints if no other PR merges first.
+
 ## After the merge
 
 **Find the release run by commit.** Select the `Release` run whose `headSha` is the merge commit
