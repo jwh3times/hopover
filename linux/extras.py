@@ -3,6 +3,7 @@
 archived as Backup-Extras.ps1 archives it on Windows. Python 3.10+, standard library only:
 
     python3 linux/extras.py --dest <folder> --settings <export folder> [--list-only] [--only dev-*]
+        [--include app-ssh]
 
   - dev-folder-<name>: each folder in the dev root that isn't a repo, without its build output
     and the repos inside it, which are re-cloned instead
@@ -12,9 +13,12 @@ archived as Backup-Extras.ps1 archives it on Windows. Python 3.10+, standard lib
     and keys keeps it (SECRET_EXTRAS in linux/backup.py)
   - dev-uncommitted: each repo's uncommitted changes, as a patch and a zip of its new files
   - docker-volumes: Docker's named volumes (Docker must be running)
+  - app-ssh: the ~/.ssh folder, only when --include names it, as a Backup that includes passwords
+    and keys does (OPTIONAL_APP_DATA)
 
-Each item is a zip whose paths are relative to the dev root, listed in manifest.json with the
-fields the Windows extras write, so both restores read a Linux Backup's extras as a Windows one's.
+Each item is a zip whose paths are relative to the dev root (app-ssh's to the home folder), listed
+in manifest.json with the fields the Windows extras write, so both restores read a Linux Backup's
+extras as a Windows one's.
 --list-only lists each item with what it would archive and its size, and archives nothing: the
 scan before a Back up."""
 

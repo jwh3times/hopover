@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """export_settings.py: the settings export of a Back up on Linux, the developer items of
 Export-Settings.ps1: git config, package-manager lists, Docker's volumes, VS Code, Claude Code
-and Codex config, and a report of the repos under the dev root and what isn't safely in git.
+and Codex config, a report of the repos under the dev root and what isn't safely in git, and the
+secret environment variables the user's environment.d files and shell startup files export, by
+name (windows/env-user.json).
 Python 3.10+, standard library only:
 
     python3 linux/export_settings.py --out <folder> [--secrets-dir <folder>]
@@ -13,8 +15,9 @@ Secrets are never written to the output: known secret keys and token shapes in c
 replaced with <redacted>, and a final scan deletes any output file that still holds a known secret
 value, as Export-Settings.ps1 does. With --secrets-dir, for an encrypted Backup that includes
 passwords and keys, the original of every file it redacted is saved there too, under settings/
-at its redacted copy's path. Sign-in sessions and credential stores (~/.claude/.credentials.json,
-~/.codex/auth.json, ~/.codex/secrets, browser profiles, the keyring) are never captured."""
+at its redacted copy's path, and the secret variables' values in its env-user.json. Sign-in
+sessions and credential stores (~/.claude/.credentials.json, ~/.codex/auth.json, ~/.codex/secrets,
+browser profiles, the keyring) are never captured."""
 
 import argparse
 import json
@@ -1049,7 +1052,7 @@ def write_readme(ex, leaks):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--out", required=True, help="the folder to export into (rebuilt each run)")
-    p.add_argument("--secrets-dir", help="also keep the originals of redacted files here")
+    p.add_argument("--secrets-dir", help="also keep secret values and redacted originals here")
     p.add_argument(
         "--dev-root", help="the folder of your git checkouts (default: the linux.devRoot option)"
     )
