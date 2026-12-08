@@ -507,7 +507,10 @@ Describe 'Passwords and keys from this PC' {
         $shell = (Get-Process -Id $PID).Path
         $ErrorActionPreference = 'Continue'
         try {
-            $Captured = & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Export-Settings.ps1') -DataDir $data -SecretsDir (Join-Path $Staging 'secrets') -EnvFile $envFile 2>&1 | Out-String
+            # The profile has no Startup folder, which .NET reports as an empty path.
+            $StartupSeen = & $shell -NoProfile -Command "[Environment]::GetFolderPath('Startup')"
+            $Exported = & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Export-Settings.ps1') -DataDir $data -SecretsDir (Join-Path $Staging 'secrets') -EnvFile $envFile 2>&1 | Out-String
+            $Captured = $Exported
             $Captured += & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination (Join-Path $Staging 'extras') `
                 -Only 'app-ssh,dev-local-files' -Include 'app-ssh' 2>&1 | Out-String
             # As New-Backup.ps1 runs the extras for a Backup made without passwords and keys.
@@ -546,6 +549,11 @@ Describe 'Passwords and keys from this PC' {
         Join-Path $Staging 'secrets\settings\claude\mcp-servers.json' | Should -Exist -Because $Captured
         Join-Path $Staging 'extras\app-ssh.zip' | Should -Exist -Because $Captured
         Join-Path $Staging 'extras\dev-local-files.zip' | Should -Exist -Because $Captured
+    }
+
+    It 'lists the startup folders without an error when the user has none' {
+        "$StartupSeen" | Should -BeNullOrEmpty -Because 'the scratch profile has no Startup folder'
+        ($Exported -replace '\s+', ' ') | Should -Not -Match "Cannot bind argument to parameter 'LiteralPath'"
     }
 
     It 'keeps a file only the leak scan caught with them, and out of the exports' {
