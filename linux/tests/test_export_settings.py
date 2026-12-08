@@ -1,0 +1,525 @@
+"""Tests for linux/export_settings.py, the Linux settings export of a Back up's developer items
+(#33): git config, package lists, the repos under the dev root, VS Code, Claude Code and Codex,
+redacted and leak-scanned as Export-Settings.ps1 does on Windows. Each test builds a scratch home
+and dev root, runs real git, and answers the other tools through a stand-in, so they run anywhere.
+Standard library only, like the module:
+
+    python3 -m unittest discover -s linux/tests
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import export_settings  # noqa: E402
+
+# Token shapes the export redacts; built from parts so no scanner takes this file for a leak.
+GH_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4"
+NPM_TOKEN = "npm_" + "Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4"
+
+
+def git(*args, cwd=None):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True, timeout=60)
+
+
+class Machine:
+    """A scratch home and dev root, and a stand-in for the tools the export asks: git runs for
+    real, every other tool answers from `tools` (its name to its output for each command), and a
+    tool not in it isn't installed."""
+
+    def __init__(self, test):
+        self.root = Path(tempfile.mkdtemp(prefix="hopover-export-"))
+        test.addCleanup(shutil.rmtree, self.root, True)
+        self.home = self.root / "home"
+        self.dev = self.root / "home" / "dev"
+        self.out = self.root / "out"
+        self.secrets = self.root / "secrets"
+        self.dev.mkdir(parents=True)
+        self.tools = {}
+
+    def git_env(self):
+        """git as the scratch home's user: its own global config, none of the system's."""
+        env = dict(os.environ)
+        env.update(
+            HOME=str(self.home),
+            XDG_CONFIG_HOME=str(self.home / ".config"),
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_AUTHOR_NAME="Test",
+            GIT_AUTHOR_EMAIL="test@example.invalid",
+            GIT_COMMITTER_NAME="Test",
+            GIT_COMMITTER_EMAIL="test@example.invalid",
+        )
+        env.pop("GIT_CONFIG_GLOBAL", None)
+        return env
+
+    def file(self, rel, text):
+        p = self.home / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8", newline="\n")
+        return p
+
+    def run(self, args):
+        if args[0] == "git":
+            try:
+                r = subprocess.run(
+                    args, capture_output=True, text=True, timeout=60, env=self.git_env()
+                )
+            except OSError:
+                return 127, ""
+            return r.returncode, r.stdout
+        answers = self.tools.get(args[0])
+        if answers is None:
+            return 127, ""
+        # A command the tool has no answer for fails, as `docker info` does with Docker stopped.
+        key = " ".join(args[1:])
+        return (0, answers[key]) if key in answers else (1, "")
+
+    def export(self, secrets=False, **kw):
+        return export_settings.export(
+            self.out,
+            home=self.home,
+            dev_root=self.dev,
+            secrets_dir=self.secrets if secrets else None,
+            run=self.run,
+            **kw,
+        )
+
+    def read(self, rel):
+        return (self.out / rel).read_text(encoding="utf-8")
+
+
+class OutputFolder(unittest.TestCase):
+    def test_rebuilds_its_own_output_on_every_run(self):
+        m = Machine(self)
+        m.file(".npmrc", "fund=false\n")
+        m.export()
+        (m.home / ".npmrc").unlink()
+        m.export()
+        self.assertFalse((m.out / "dev" / "npmrc").exists())
+
+    def test_refuses_to_overwrite_a_folder_it_did_not_make(self):
+        m = Machine(self)
+        m.out.mkdir()
+        (m.out / "mine.txt").write_text("keep\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            m.export()
+        self.assertEqual((m.out / "mine.txt").read_text(encoding="utf-8"), "keep\n")
+
+
+class GitConfig(unittest.TestCase):
+    def test_copies_the_git_config_with_its_tokens_redacted(self):
+        m = Machine(self)
+        m.file(
+            ".gitconfig",
+            "[user]\n\tname = Someone\n"
+            f'[url "https://someone:{GH_TOKEN}@github.com/"]\n\tinsteadOf = https://github.com/\n',
+        )
+        m.export()
+        text = m.read("dev/gitconfig")
+        self.assertIn("name = Someone", text)
+        self.assertNotIn(GH_TOKEN, text)
+        self.assertIn("https://someone:<redacted>@github.com/", text)
+
+    def test_leaves_a_reference_to_a_secret_as_it_is(self):
+        m = Machine(self)
+        npmrc = "//registry.npmjs.org/:_authToken=${NPM_TOKEN}\npassword=%NPM_PASS%\n"
+        m.file(".npmrc", npmrc)
+        m.export()
+        self.assertEqual(m.read("dev/npmrc"), npmrc)
+        self.assertIn("Values redacted from copied files: **0**", m.read("README.md"))
+
+    def test_copies_the_global_gitignore_and_npmrc(self):
+        m = Machine(self)
+        m.file(".gitconfig", "[core]\n\texcludesfile = ~/.config/git/ignore\n")
+        m.file(".config/git/ignore", "*.swp\n")
+        m.file(".npmrc", f"//registry.npmjs.org/:_authToken={NPM_TOKEN}\nfund=false\n")
+        m.export()
+        self.assertEqual(m.read("dev/gitignore_global"), "*.swp\n")
+        npmrc = m.read("dev/npmrc")
+        self.assertNotIn(NPM_TOKEN, npmrc)
+        self.assertIn("_authToken=<redacted>", npmrc)
+        self.assertIn("fund=false", npmrc)
+
+
+class PackageLists(unittest.TestCase):
+    def test_lists_the_global_packages_under_the_windows_keys(self):
+        m = Machine(self)
+        gobin = m.home / "go" / "bin"
+        gobin.mkdir(parents=True)
+        (gobin / "gopls").write_text("", encoding="utf-8")
+        m.file(".local/share/powershell/Modules/Pester/5.7.1/Pester.psd1", "@{}\n")
+        m.tools = {
+            "npm": {
+                "ls -g --depth=0 --json": json.dumps(
+                    {"dependencies": {"npm": {}, "corepack": {}, "typescript": {}, "pnpm": {}}}
+                )
+            },
+            "dotnet": {
+                "tool list -g": "Package Id      Version      Commands\n"
+                "-------------------------------------------\n"
+                "dotnet-ef       9.0.0        dotnet-ef\n"
+            },
+            "go": {
+                "env GOPATH": str(m.home / "go") + "\n",
+                f"version -m {gobin / 'gopls'}": f"{gobin / 'gopls'}: go1.23\n"
+                "\tpath\tgolang.org/x/tools/gopls\n\tmod\tgolang.org/x/tools/gopls\tv0.16.0\n",
+            },
+            "cargo": {"install --list": "ripgrep v14.1.0:\n    rg\nbat v0.24.0:\n    bat\n"},
+            "uv": {"tool list": "ruff v0.8.0\n- ruff\n"},
+        }
+        m.export()
+        self.assertEqual(
+            json.loads(m.read("dev/packages.json")),
+            {
+                "Choco": [],
+                "Npm": ["typescript", "pnpm"],
+                "Dotnet": ["dotnet-ef"],
+                "Go": ["golang.org/x/tools/gopls"],
+                "Cargo": ["ripgrep", "bat"],
+                "Uv": ["ruff"],
+                "PowerShell": ["Pester"],
+            },
+        )
+        md = m.read("dev/packages.md")
+        self.assertIn("npm install -g typescript pnpm", md)
+        self.assertIn("go install golang.org/x/tools/gopls@latest", md)
+
+    def test_lists_nothing_for_tools_that_are_not_installed(self):
+        m = Machine(self)
+        m.export()
+        packages = json.loads(m.read("dev/packages.json"))
+        self.assertEqual([v for v in packages.values() if v], [])
+        self.assertEqual(
+            list(packages), ["Choco", "Npm", "Dotnet", "Go", "Cargo", "Uv", "PowerShell"]
+        )
+
+
+class Docker(unittest.TestCase):
+    def test_lists_volumes_containers_and_images_when_docker_runs(self):
+        m = Machine(self)
+        m.tools = {
+            "docker": {
+                "info --format {{.ServerVersion}}": "27.3.1\n",
+                "volume ls --format {{.Name}}": "pgdata\nredis-cache\n",
+                "ps -a --format {{.Names}}  {{.Image}}  {{.Status}}": "db  postgres:16  Exited (0)\n",
+                "image ls --format {{.Repository}}:{{.Tag}}  {{.Size}}": "postgres:16  432MB\n",
+            }
+        }
+        m.export()
+        md = m.read("dev/wsl-docker.md")
+        self.assertIn("### Volumes (2)", md)
+        self.assertIn("- pgdata\n", md)
+        self.assertIn("- redis-cache\n", md)
+        self.assertIn("- db  postgres:16  Exited (0)\n", md)
+        self.assertIn("- postgres:16  432MB\n", md)
+
+    def test_says_when_docker_is_not_running(self):
+        m = Machine(self)
+        m.tools = {"docker": {}}
+        m.export()
+        self.assertIn("Docker isn't running", m.read("dev/wsl-docker.md"))
+
+
+class Editors(unittest.TestCase):
+    def test_copies_vs_code_settings_snippets_and_extensions(self):
+        m = Machine(self)
+        m.file(".config/Code/User/settings.json", '{ "editor.fontSize": 14 }\n')
+        m.file(".config/Code/User/keybindings.json", "[]\n")
+        m.file(".config/Code/User/snippets/python.json", "{}\n")
+        m.tools = {"code": {"--list-extensions": "ms-python.python\nnot an id\neamodio.gitlens\n"}}
+        m.export()
+        self.assertEqual(m.read("vscode/settings.json"), '{ "editor.fontSize": 14 }\n')
+        self.assertEqual(m.read("vscode/keybindings.json"), "[]\n")
+        self.assertEqual(m.read("vscode/snippets/python.json"), "{}\n")
+        self.assertEqual(m.read("vscode/extensions.txt"), "ms-python.python\neamodio.gitlens\n")
+        self.assertIn("code --install-extension eamodio.gitlens", m.read("vscode/extensions.md"))
+
+    def test_copies_claude_code_config_memory_and_skill_names(self):
+        m = Machine(self)
+        m.file(".claude/CLAUDE.md", "# Mine\n")
+        m.file(".claude/settings.json", '{ "theme": "dark" }\n')
+        m.file(".claude/agents/reviewer.md", "a reviewer\n")
+        m.file(".claude/plugins/installed_plugins.json", "{}\n")
+        m.file(".claude/projects/-home-me-dev-app/memory/MEMORY.md", "- a fact\n")
+        m.file(".claude/skills/tidy/SKILL.md", "tidy\n")
+        # Only Codex's .system folder is its own built-in skills; the Windows export lists this.
+        m.file(".claude/skills/.system/SKILL.md", "mine\n")
+        # Never captured: the sign-in session.
+        m.file(".claude/.credentials.json", '{ "token": "session" }\n')
+        m.export()
+        self.assertEqual(m.read("claude/CLAUDE.md"), "# Mine\n")
+        self.assertEqual(m.read("claude/settings.json"), '{ "theme": "dark" }\n')
+        self.assertEqual(m.read("claude/agents/reviewer.md"), "a reviewer\n")
+        self.assertEqual(m.read("claude/plugins/installed_plugins.json"), "{}\n")
+        self.assertEqual(m.read("claude/memory/-home-me-dev-app/MEMORY.md"), "- a fact\n")
+        self.assertIn("- tidy", m.read("claude/skills.md"))
+        self.assertIn("- .system", m.read("claude/skills.md"))
+        self.assertEqual([p for p in m.out.rglob("*credentials*")], [])
+
+    def test_copies_vs_code_from_another_build_the_restore_knows(self):
+        m = Machine(self)
+        m.file(".config/VSCodium/User/settings.json", '{ "a": 1 }\n')
+        # Code is installed too, but never opened: the settings are VSCodium's.
+        m.tools = {
+            "code": {"--version": "1.96.0\n"},
+            "codium": {"--list-extensions": "ms-python.python\n"},
+        }
+        m.export()
+        self.assertEqual(m.read("vscode/settings.json"), '{ "a": 1 }\n')
+        self.assertEqual(m.read("vscode/extensions.txt"), "ms-python.python\n")
+
+    def test_copies_vs_code_installed_from_flathub(self):
+        m = Machine(self)
+        m.file(".var/app/com.visualstudio.code/config/Code/User/settings.json", '{ "b": 2 }\n')
+        m.tools = {"flatpak": {"run com.visualstudio.code --list-extensions": "eamodio.gitlens\n"}}
+        m.export()
+        self.assertEqual(m.read("vscode/settings.json"), '{ "b": 2 }\n')
+        self.assertEqual(m.read("vscode/extensions.txt"), "eamodio.gitlens\n")
+
+    def test_skips_mcp_servers_when_claude_json_is_not_an_object(self):
+        m = Machine(self)
+        m.file(".claude.json", "[]\n")
+        m.file(".claude/CLAUDE.md", "# Mine\n")
+        m.export()
+        self.assertFalse((m.out / "claude" / "mcp-servers.json").exists())
+        self.assertIn("skipped: couldn't read ~/.claude.json", m.read("README.md"))
+        self.assertEqual(m.read("claude/CLAUDE.md"), "# Mine\n")
+
+    def test_exports_mcp_servers_with_env_and_header_values_hidden(self):
+        m = Machine(self)
+        servers = {
+            "mcpServers": {
+                "search": {
+                    "command": "npx",
+                    "args": ["search-mcp"],
+                    "env": {"SEARCH_KEY": "Hidden1Value2Here"},
+                }
+            },
+            "projects": {
+                "/home/me/dev/app": {
+                    "mcpServers": {
+                        "api": {"url": "https://x.example", "headers": {"X-Auth": "Header3Value4"}}
+                    },
+                    "history": ["machine state"],
+                },
+                "/home/me/dev/none": {"mcpServers": {}},
+            },
+            "numStartups": 12,
+        }
+        m.file(".claude.json", json.dumps(servers))
+        m.export(secrets=True)
+        mcp = json.loads(m.read("claude/mcp-servers.json"))
+        self.assertEqual(
+            mcp,
+            {
+                "user": {
+                    "search": {
+                        "command": "npx",
+                        "args": ["search-mcp"],
+                        "env": {"SEARCH_KEY": "<redacted>"},
+                    }
+                },
+                "projects": {
+                    "/home/me/dev/app": {
+                        "api": {"url": "https://x.example", "headers": {"X-Auth": "<redacted>"}}
+                    }
+                },
+            },
+        )
+        whole = json.loads(
+            (m.secrets / "settings" / "claude" / "mcp-servers.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(whole["user"]["search"]["env"], {"SEARCH_KEY": "Hidden1Value2Here"})
+        self.assertEqual(
+            whole["projects"]["/home/me/dev/app"]["api"]["headers"], {"X-Auth": "Header3Value4"}
+        )
+
+    def test_copies_codex_config_rules_and_scripts(self):
+        m = Machine(self)
+        m.file(".codex/config.toml", 'model = "gpt"\n')
+        m.file(".codex/AGENTS.md", "# Rules\n")
+        m.file(".codex/rules/default.rules", "allow\n")
+        m.file(".codex/notify.sh", "#!/bin/sh\n")
+        m.file(".codex/skills/plan/SKILL.md", "plan\n")
+        m.file(".codex/skills/.system/x/SKILL.md", "built in\n")
+        # Never captured: the sign-in.
+        m.file(".codex/auth.json", '{ "token": "session" }\n')
+        m.export()
+        self.assertEqual(m.read("codex/config.toml"), 'model = "gpt"\n')
+        self.assertEqual(m.read("codex/AGENTS.md"), "# Rules\n")
+        self.assertEqual(m.read("codex/rules/default.rules"), "allow\n")
+        self.assertEqual(m.read("codex/notify.sh"), "#!/bin/sh\n")
+        skills = m.read("codex/skills.md")
+        self.assertIn("- plan", skills)
+        self.assertNotIn(".system", skills)
+        self.assertFalse((m.out / "codex" / "auth.json").exists())
+
+
+class Repos(unittest.TestCase):
+    def repo(self, m, rel, url=None, ignore=""):
+        path = m.dev / rel
+        path.mkdir(parents=True)
+        run = lambda *a: git(*a, cwd=path)  # noqa: E731
+        subprocess.run(
+            ["git", "init", "-q", "-b", "main"], cwd=path, check=True, env=m.git_env(), timeout=60
+        )
+        (path / "README.md").write_text("hi\n", encoding="utf-8")
+        if ignore:
+            (path / ".gitignore").write_text(ignore, encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=path, check=True, env=m.git_env(), timeout=60)
+        subprocess.run(
+            ["git", "commit", "-q", "-m", "first"],
+            cwd=path,
+            check=True,
+            env=m.git_env(),
+            timeout=60,
+        )
+        if url:
+            run("remote", "add", "origin", url)
+        return path
+
+    def test_lists_each_repo_with_its_remote_branch_and_gitignored_local_files(self):
+        m = Machine(self)
+        app = self.repo(m, "app", url="https://example.invalid/app.git", ignore=".env\nbuild/\n")
+        (app / ".env").write_text("KEY=1\n", encoding="utf-8")
+        (app / "build").mkdir()
+        (app / "build" / "out.js").write_text("", encoding="utf-8")
+        self.repo(m, "group/lib", url="https://example.invalid/lib.git")
+        m.export()
+        repos = json.loads(m.read("dev/repos.json"))
+        self.assertEqual(
+            repos,
+            [
+                {
+                    "Path": "app",
+                    "Url": "https://example.invalid/app.git",
+                    "Branch": "main",
+                    "LocalFiles": [".env"],
+                },
+                {
+                    "Path": "group/lib",
+                    "Url": "https://example.invalid/lib.git",
+                    "Branch": "main",
+                    "LocalFiles": [],
+                },
+            ],
+        )
+        self.assertIn(
+            f'git clone https://example.invalid/app.git "{(m.dev / "app").as_posix()}"',
+            m.read("dev/repos.md"),
+        )
+
+    def test_does_not_count_its_own_output_inside_a_repo_as_a_change(self):
+        m = Machine(self)
+        self.repo(m, "app", url="https://example.invalid/app.git")
+        m.out = m.dev / "app" / "settings"
+        m.export()
+        self.assertIn("| app | 1 unpushed commit(s) |", m.read("dev/repos.md"))
+
+    def test_reports_work_a_fresh_clone_would_lose(self):
+        m = Machine(self)
+        dirty = self.repo(m, "dirty", url="https://example.invalid/dirty.git")
+        (dirty / "README.md").write_text("changed\n", encoding="utf-8")
+        self.repo(m, "local-only")
+        used = self.repo(m, "tools/upstream", url="https://example.invalid/up.git")
+        (used / "README.md").write_text("changed\n", encoding="utf-8")
+        loose = m.dev / "notes"
+        loose.mkdir()
+        (loose / "plan.txt").write_text("a plan\n", encoding="utf-8")
+        (m.dev / "todo.txt").write_text("x\n", encoding="utf-8")
+        m.export(use_only=["tools/upstream"])
+        md = m.read("dev/repos.md")
+        self.assertIn("| dirty | 1 unpushed commit(s); 1 uncommitted change(s) |", md)
+        self.assertIn("| local-only | no remote; 1 unpushed commit(s) |", md)
+        self.assertNotIn(
+            "| tools/upstream |", md.split("## Files not in any repo")[0].split("Not checked")[0]
+        )
+        self.assertIn("Not checked (use-only repos", md)
+        self.assertIn("| notes | 1 |", md)
+        self.assertIn("`todo.txt`", md)
+
+    def test_finds_repos_only_as_deep_as_the_repo_depth(self):
+        m = Machine(self)
+        self.repo(m, "a/b/c/deep", url="https://example.invalid/deep.git")
+        self.repo(m, "a/b/mid", url="https://example.invalid/mid.git")
+        self.repo(m, "a/near", url="https://example.invalid/near.git")
+        m.export(repo_depth=1)
+        self.assertEqual([r["Path"] for r in json.loads(m.read("dev/repos.json"))], ["a/near"])
+
+    @unittest.skipUnless(
+        os.name == "posix" and hasattr(os, "geteuid") and os.geteuid() != 0,
+        "needs a folder its user can't read: POSIX, not root",
+    )
+    def test_carries_on_past_a_folder_it_cannot_read(self):
+        m = Machine(self)
+        self.repo(m, "a/near", url="https://example.invalid/near.git")
+        locked = m.dev / "a" / "locked"
+        locked.mkdir()
+        (m.dev / "loose" / "locked").mkdir(parents=True)
+        for p in (locked, m.dev / "loose" / "locked"):
+            p.chmod(0)
+            self.addCleanup(p.chmod, 0o755)
+        m.export()
+        self.assertEqual([r["Path"] for r in json.loads(m.read("dev/repos.json"))], ["a/near"])
+
+
+class PasswordsAndKeys(unittest.TestCase):
+    def test_keeps_the_original_of_a_redacted_file_in_the_secrets_part(self):
+        m = Machine(self)
+        npmrc = f"//registry.npmjs.org/:_authToken={NPM_TOKEN}\n"
+        m.file(".npmrc", npmrc)
+        m.file(".gitconfig", "[user]\n\tname = Someone\n")
+        m.export(secrets=True)
+        self.assertEqual(
+            (m.secrets / "settings" / "dev" / "npmrc").read_text(encoding="utf-8"), npmrc
+        )
+        # A file that lost nothing to redaction has no copy there.
+        self.assertFalse((m.secrets / "settings" / "dev" / "gitconfig").exists())
+
+    def test_without_a_secrets_part_no_file_holds_a_secret(self):
+        m = Machine(self)
+        m.file(".npmrc", f"//registry.npmjs.org/:_authToken={NPM_TOKEN}\n")
+        m.export()
+        self.assertFalse(m.secrets.exists())
+        for f in m.out.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(NPM_TOKEN, f.read_text(encoding="utf-8"), f)
+
+    def test_refuses_a_secrets_part_inside_the_output_or_around_it(self):
+        m = Machine(self)
+        # An output folder it made itself, which it would otherwise rebuild.
+        m.export()
+        for out, part in ((m.out, m.out / "secrets"), (m.secrets / "out", m.secrets)):
+            with self.assertRaisesRegex(ValueError, "must be a folder of its own"):
+                export_settings.export(
+                    out, home=m.home, dev_root=m.dev, secrets_dir=part, run=m.run
+                )
+
+
+class LeakScan(unittest.TestCase):
+    def test_removes_a_file_that_still_holds_a_secret_value_and_names_it(self):
+        m = Machine(self)
+        value = "Plain1Value2Seen3Twice"
+        # Redacted in .npmrc, where its key names it a secret; left whole in the git config,
+        # where nothing marks it as one.
+        m.file(".npmrc", f"password={value}\n")
+        m.file(".gitconfig", f"[alias]\n\tsay = !echo {value}\n")
+        leaks = m.export(secrets=True)
+        self.assertEqual(leaks, ["dev/gitconfig"])
+        self.assertFalse((m.out / "dev" / "gitconfig").exists())
+        self.assertIn("- dev/gitconfig", m.read("README.md"))
+        # The secrets part keeps it, so a Backup with passwords and keys still restores it.
+        self.assertIn(
+            value, (m.secrets / "settings" / "dev" / "gitconfig").read_text(encoding="utf-8")
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

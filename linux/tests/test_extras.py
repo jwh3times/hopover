@@ -1,0 +1,292 @@
+"""Tests for linux/extras.py, the extras of a Back up on Linux (#33): the dev root's folders not in
+git, its loose files, the repos' gitignored local files and uncommitted changes, and Docker's named
+volumes, archived with a manifest.json as Backup-Extras.ps1 archives them on Windows. Each test
+builds a scratch dev root with real git repos and answers Docker through a stand-in. Standard
+library only, like the module:
+
+    python3 -m unittest discover -s linux/tests
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import extras  # noqa: E402
+
+
+def git_env(home):
+    env = dict(os.environ)
+    env.update(
+        HOME=str(home),
+        XDG_CONFIG_HOME=str(Path(home) / ".config"),
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_AUTHOR_NAME="Test",
+        GIT_AUTHOR_EMAIL="test@example.invalid",
+        GIT_COMMITTER_NAME="Test",
+        GIT_COMMITTER_EMAIL="test@example.invalid",
+    )
+    env.pop("GIT_CONFIG_GLOBAL", None)
+    return env
+
+
+class Machine:
+    """A scratch dev root, the settings export's dev/repos.json beside it, and a stand-in for
+    Docker: git runs for real; `docker` answers from `volumes` while `docker_up`, and its
+    `docker run` writes the volume's archive where the real one would."""
+
+    def __init__(self, test):
+        self.root = Path(tempfile.mkdtemp(prefix="hopover-extras-"))
+        test.addCleanup(shutil.rmtree, self.root, True)
+        self.dev = self.root / "dev"
+        self.settings = self.root / "data" / "settings"
+        self.dest = self.root / "extras"
+        self.dev.mkdir()
+        self.repos = []
+        self.docker_up = False
+        self.volumes = []
+        self.docker_runs = []
+
+    def file(self, rel, text="x\n"):
+        p = self.dev / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8", newline="\n")
+        return p
+
+    def git(self, repo, *args):
+        subprocess.run(
+            ["git", *args],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            env=git_env(self.root),
+            timeout=60,
+        )
+
+    def repo(self, rel, local_files=()):
+        path = self.dev / rel
+        path.mkdir(parents=True)
+        self.git(path, "init", "-q", "-b", "main")
+        (path / "README.md").write_text("hi\n", encoding="utf-8", newline="\n")
+        self.git(path, "add", "-A")
+        self.git(path, "commit", "-q", "-m", "first")
+        self.repos.append(
+            {"Path": rel, "Url": "", "Branch": "main", "LocalFiles": list(local_files)}
+        )
+        return path
+
+    def run(self, args):
+        if args[0] == "git":
+            r = subprocess.run(
+                args, capture_output=True, text=True, env=git_env(self.root), timeout=60
+            )
+            return r.returncode, r.stdout
+        if args[0] != "docker":
+            return 127, ""
+        if not self.docker_up:
+            return 1, ""
+        if args[1] == "info":
+            return 0, "27.3.1\n"
+        if args[1:3] == ["volume", "ls"]:
+            return 0, "".join(f"{v}\n" for v in self.volumes)
+        if args[1] == "run":
+            self.docker_runs.append(args)
+            backup = next(a for a in args if a.endswith(":/backup")).rsplit(":", 1)[0]
+            name = args[-4].rsplit("/", 1)[-1]
+            Path(backup, name).write_bytes(b"volume")
+            return 0, ""
+        return 1, ""
+
+    def backup(self, **kw):
+        if self.repos:
+            (self.settings / "dev").mkdir(parents=True, exist_ok=True)
+            (self.settings / "dev" / "repos.json").write_text(
+                json.dumps(self.repos), encoding="utf-8"
+            )
+        return extras.backup_extras(
+            self.dest, dev_root=self.dev, settings_dir=self.settings, run=self.run, **kw
+        )
+
+    def items(self):
+        manifest = json.loads((self.dest / "manifest.json").read_text(encoding="utf-8"))
+        return {i["Name"]: i for i in manifest["Items"]}
+
+    def zipped(self, name):
+        with zipfile.ZipFile(self.dest / f"{name}.zip") as z:
+            return sorted(n for n in z.namelist() if not n.endswith("/"))
+
+
+class DevFolders(unittest.TestCase):
+    def test_archives_a_folder_not_in_git_without_build_output_or_nested_repos(self):
+        m = Machine(self)
+        m.file("notes/plan.txt", "a plan\n")
+        m.file("notes/drafts/idea.md")
+        m.file("notes/node_modules/pkg/index.js")
+        m.repo("notes/lib")
+        m.backup()
+        item = m.items()["dev-folder-notes"]
+        self.assertEqual(item["Status"], "ok")
+        self.assertEqual(item["Kind"], "files")
+        self.assertEqual(item["Files"], 2)
+        self.assertEqual(item["File"], "dev-folder-notes.zip")
+        self.assertEqual(item["RestoreTo"], m.dev.as_posix() + "/")
+        self.assertEqual(m.zipped("dev-folder-notes"), ["notes/drafts/idea.md", "notes/plan.txt"])
+
+    @unittest.skipUnless(
+        os.name == "posix" and hasattr(os, "geteuid") and os.geteuid() != 0,
+        "needs a folder its user can't read: POSIX, not root",
+    )
+    def test_carries_on_past_a_folder_it_cannot_read(self):
+        m = Machine(self)
+        m.file("notes/plan.txt")
+        locked = m.dev / "notes" / "locked"
+        locked.mkdir()
+        top = m.dev / "sealed"
+        top.mkdir()
+        for p in (locked, top):
+            p.chmod(0)
+            self.addCleanup(p.chmod, 0o755)
+        m.backup()
+        self.assertEqual(m.zipped("dev-folder-notes"), ["notes/plan.txt"])
+
+    def test_leaves_out_a_folder_that_is_a_repo(self):
+        m = Machine(self)
+        m.repo("app")
+        m.backup()
+        self.assertNotIn("dev-folder-app", m.items())
+
+    def test_names_a_folder_item_in_lowercase_with_odd_characters_replaced(self):
+        m = Machine(self)
+        m.file("My Stuff/a.txt")
+        m.backup()
+        self.assertIn("dev-folder-my-stuff", m.items())
+
+    def test_archives_the_loose_files_in_the_dev_root(self):
+        m = Machine(self)
+        m.file("todo.txt")
+        m.file(".tool-versions")
+        m.backup()
+        self.assertEqual(m.items()["dev-root-files"]["Status"], "ok")
+        self.assertEqual(m.zipped("dev-root-files"), [".tool-versions", "todo.txt"])
+
+
+class LocalFiles(unittest.TestCase):
+    def test_archives_each_repos_gitignored_local_files_that_exist(self):
+        m = Machine(self)
+        app = m.repo("group/app", local_files=[".env", "gone.local.json", "config/"])
+        (app / ".env").write_text("KEY=1\n", encoding="utf-8")
+        m.backup()
+        item = m.items()["dev-local-files"]
+        self.assertEqual(item["Status"], "ok")
+        self.assertEqual(item["Files"], 1)
+        self.assertEqual(m.zipped("dev-local-files"), ["group/app/.env"])
+
+    def test_leaves_out_local_files_and_patches_without_the_settings_export(self):
+        m = Machine(self)
+        m.backup()
+        self.assertNotIn("dev-local-files", m.items())
+        self.assertNotIn("dev-uncommitted", m.items())
+
+
+class Uncommitted(unittest.TestCase):
+    def test_saves_each_dirty_repos_changes_as_a_patch_and_its_new_files(self):
+        m = Machine(self)
+        app = m.repo("group/app")
+        (app / "README.md").write_text("changed\n", encoding="utf-8", newline="\n")
+        (app / "new.txt").write_text("new\n", encoding="utf-8", newline="\n")
+        m.repo("clean")
+        m.backup()
+        item = m.items()["dev-uncommitted"]
+        self.assertEqual(item["Status"], "ok")
+        self.assertEqual(item["Files"], 1)
+        self.assertEqual(
+            m.zipped("dev-uncommitted"), ["group__app-untracked.zip", "group__app.patch"]
+        )
+        with zipfile.ZipFile(m.dest / "dev-uncommitted.zip") as z:
+            patch = z.read("group__app.patch").decode()
+            self.assertIn("+changed", patch)
+            inner = m.root / "inner.zip"
+            inner.write_bytes(z.read("group__app-untracked.zip"))
+        with zipfile.ZipFile(inner) as u:
+            self.assertEqual(u.namelist(), ["new.txt"])
+
+    def test_skips_use_only_repos_and_says_when_nothing_is_uncommitted(self):
+        m = Machine(self)
+        up = m.repo("tools/upstream")
+        (up / "README.md").write_text("changed\n", encoding="utf-8")
+        m.backup(use_only=["tools/upstream"])
+        item = m.items()["dev-uncommitted"]
+        self.assertEqual(item["Status"], "skipped")
+        self.assertEqual(item["Note"], "no uncommitted changes")
+        self.assertFalse((m.dest / "dev-uncommitted.zip").exists())
+
+
+class DockerVolumes(unittest.TestCase):
+    def test_archives_each_named_volume_and_skips_anonymous_ones(self):
+        m = Machine(self)
+        m.docker_up = True
+        m.volumes = ["pgdata", "a" * 64]
+        m.backup()
+        item = m.items()["docker-volumes"]
+        self.assertEqual(item["Status"], "ok")
+        self.assertEqual(item["Files"], 1)
+        self.assertEqual(item["File"], "docker-volumes")
+        self.assertEqual(
+            sorted(p.name for p in (m.dest / "docker-volumes").iterdir()), ["pgdata.tgz"]
+        )
+        self.assertIn("pgdata:/data:ro", m.docker_runs[0])
+
+    def test_says_docker_is_not_running(self):
+        m = Machine(self)
+        m.backup()
+        self.assertEqual(m.items()["docker-volumes"]["Status"], "NOT RUN")
+
+
+class Scan(unittest.TestCase):
+    def test_lists_what_each_item_would_archive_with_its_size_and_archives_nothing(self):
+        m = Machine(self)
+        m.file("notes/plan.txt", "12345\n")
+        m.file("todo.txt", "abc\n")
+        m.docker_up = True
+        m.volumes = ["pgdata"]
+        m.backup(list_only=True)
+        items = m.items()
+        self.assertEqual(items["dev-folder-notes"]["Status"], "listed")
+        self.assertEqual(items["dev-folder-notes"]["Bytes"], 6)
+        self.assertEqual(items["dev-folder-notes"]["File"], "dev-folder-notes.zip")
+        self.assertEqual(items["dev-root-files"]["Bytes"], 4)
+        self.assertEqual(items["docker-volumes"]["Status"], "listed")
+        self.assertEqual(items["docker-volumes"]["Volumes"], ["pgdata"])
+        self.assertEqual(sorted(p.name for p in m.dest.iterdir()), ["README.md", "manifest.json"])
+        self.assertEqual(m.docker_runs, [])
+
+
+class Manifest(unittest.TestCase):
+    def test_a_rerun_of_some_items_keeps_the_others(self):
+        m = Machine(self)
+        m.file("notes/plan.txt")
+        m.file("todo.txt")
+        m.backup()
+        (m.dev / "todo.txt").unlink()
+        m.backup(only=["dev-folder-*"])
+        items = m.items()
+        self.assertEqual(items["dev-root-files"]["Status"], "ok")
+        self.assertEqual(items["dev-folder-notes"]["Status"], "ok")
+
+    def test_reports_items_that_need_attention(self):
+        m = Machine(self)
+        m.file("todo.txt")
+        self.assertEqual(m.backup(), ["docker-volumes"])
+        m.docker_up = True
+        self.assertEqual(m.backup(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

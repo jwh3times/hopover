@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""extras.py: the extras of a Back up on Linux, what a fresh clone or a pull wouldn't bring back,
+archived as Backup-Extras.ps1 archives it on Windows. Python 3.10+, standard library only:
+
+    python3 linux/extras.py --dest <folder> --settings <export folder> [--list-only] [--only dev-*]
+
+  - dev-folder-<name>: each folder in the dev root that isn't a repo, without its build output
+    and the repos inside it, which are re-cloned instead
+  - dev-root-files: the files directly in the dev root
+  - dev-local-files: the repos' gitignored local files (.env and friends), from the settings
+    export's dev/repos.json; it holds secrets, so only an encrypted Backup that includes passwords
+    and keys keeps it (SECRET_EXTRAS in linux/backup.py)
+  - dev-uncommitted: each repo's uncommitted changes, as a patch and a zip of its new files
+  - docker-volumes: Docker's named volumes (Docker must be running)
+
+Each item is a zip whose paths are relative to the dev root, listed in manifest.json with the
+fields the Windows extras write, so both restores read a Linux Backup's extras as a Windows one's.
+--list-only lists each item with what it would archive and its size, and archives nothing: the
+scan before a Back up."""
+
+import argparse
+import json
+import re
+import socket
+import sys
+import tempfile
+import zipfile
+from datetime import datetime
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+from export_settings import SKIP_DIRS, capture_options, children, is_repo, run_command
+
+# A volume with a 64-hex name is anonymous, and belongs to a throwaway container.
+ANONYMOUS_VOLUME = re.compile(r"^[0-9a-f]{64}$")
+
+
+def now():
+    return f"{datetime.now():%Y-%m-%d %H:%M}"
+
+
+class Extras:
+    """The extras folder and its manifest, whose entries a rerun of some items keeps."""
+
+    def __init__(self, destination, only=("*",), list_only=False):
+        self.dest = Path(destination)
+        self.only = [p.lower() for p in only]
+        self.list_only = list_only
+        self.manifest = self.dest / "manifest.json"
+        self.entries = {}
+        if self.manifest.is_file():
+            try:
+                previous = json.loads(self.manifest.read_text(encoding="utf-8-sig"))
+            except ValueError:
+                previous = {}
+            for e in previous.get("Items") or []:
+                if isinstance(e, dict) and e.get("Name"):
+                    self.entries[e["Name"]] = e
+
+    def wanted(self, name):
+        return any(fnmatchcase(name.lower(), p) for p in self.only)
+
+    def save(self, name, kind, file, restore_to, count, status, note, size=None):
+        """Records an item; `size` is what a listed item would archive, and an archived one's is
+        its archive's size."""
+        path = self.dest / file if file else None
+        if size is None:
+            size = path.stat().st_size if path and path.is_file() else 0
+        entry = {
+            "Name": name,
+            "Kind": kind,
+            "File": file,
+            "RestoreTo": restore_to,
+            "Admin": False,
+            "Files": count,
+            "SizeMB": round(size / 1048576, 1),
+            "Bytes": int(size),
+            "Status": status,
+            "Note": note,
+            "Created": now(),
+        }
+        self.entries[name] = entry
+        print(f"  {name:<34} {status:<10} {entry['SizeMB']:>8} MB  {note}")
+        return entry
+
+    def file_list(self, name, root, rel_paths, restore_to, note):
+        """Zips the files `rel_paths` (relative to `root`, with /), stored at those paths."""
+        if not self.wanted(name):
+            return
+        if not rel_paths:
+            self.save(name, "files", None, restore_to, 0, "skipped", "nothing to archive")
+            return
+        file = f"{name}.zip"
+        if self.list_only:
+            size = sum(
+                (Path(root) / r).stat().st_size for r in rel_paths if (Path(root) / r).is_file()
+            )
+            self.save(name, "files", file, restore_to, len(rel_paths), "listed", note, size)
+            return
+        archived, failed = zip_files(self.dest / file, root, rel_paths)
+        status = "ok" if not failed else "PARTIAL" if archived else "FAILED"
+        if status == "PARTIAL":
+            note = f"{archived} of {len(rel_paths)} files archived; {note}"
+        self.save(name, "files", file, restore_to, len(rel_paths), status, note)
+
+    def write(self):
+        items = [self.entries[k] for k in sorted(self.entries, key=str.lower)]
+        computer = socket.gethostname().split(".")[0]
+        manifest = {"Computer": computer, "Updated": now(), "Items": items}
+        self.manifest.write_text(
+            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        nl = "\n"
+        md = f"# Hopover extras{nl}{nl}"
+        md += f"Made by linux/extras.py on {computer}, last updated {manifest['Updated']}. Restored by Hopover's Restore (reads manifest.json).{nl}{nl}"
+        md += (
+            f"**dev-local-files.zip holds secrets (.env files).** Keep this drive private.{nl}{nl}"
+        )
+        md += f"| Item | Status | Files | MB | Restores to | Note |{nl}| --- | --- | --- | --- | --- | --- |{nl}"
+        for i in items:
+            md += f"| {i['Name']} | {i['Status']} | {i['Files']} | {i['SizeMB']} | {i['RestoreTo']} | {str(i['Note']).replace('|', '/')} |{nl}"
+        (self.dest / "README.md").write_text(md, encoding="utf-8")
+        return [i["Name"] for i in items if i["Status"] in ("FAILED", "PARTIAL", "NOT RUN")]
+
+
+def zip_files(archive, root, rel_paths):
+    """Writes the zip `archive` of `rel_paths` under `root`; returns how many were archived and
+    how many couldn't be read."""
+    archive.unlink(missing_ok=True)
+    archived = failed = 0
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+        for rel in rel_paths:
+            try:
+                z.write(Path(root) / rel, rel)
+                archived += 1
+            except OSError:
+                failed += 1
+    return archived, failed
+
+
+def folder_files(top, dev_root):
+    """The files under a folder not in git, relative to the dev root: not its build output, and
+    not the repos inside it, which are re-cloned instead."""
+    found = []
+    stack = [Path(top)]
+    while stack:
+        folder = stack.pop()
+        for p in sorted(children(folder)):
+            if p.is_dir() and not p.is_symlink():
+                if p.name in SKIP_DIRS or is_repo(p):
+                    continue
+                stack.append(p)
+            elif p.is_file():
+                found.append(p.relative_to(dev_root).as_posix())
+    return sorted(found)
+
+
+def item_tag(name):
+    return re.sub(r"[^a-z0-9._-]", "-", name.lower())
+
+
+def read_repos(settings_dir):
+    path = Path(settings_dir) / "dev" / "repos.json"
+    try:
+        repos = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    return [r for r in (repos if isinstance(repos, list) else [repos]) if isinstance(r, dict)]
+
+
+def git_out(run, repo, *args):
+    code, out = run(["git", "-C", str(repo), *args])
+    return [line for line in out.splitlines() if line] if code == 0 else []
+
+
+def uncommitted(ex, dev_root, repos, use_only, restore_to, run):
+    name = "dev-uncommitted"
+    if not ex.wanted(name):
+        return
+    dirty = [
+        r
+        for r in repos
+        if r.get("Path") not in use_only
+        and git_out(run, dev_root / r["Path"], "status", "--porcelain")
+    ]
+    if not dirty:
+        ex.save(name, "patches", None, restore_to, 0, "skipped", "no uncommitted changes")
+        return
+    file = f"{name}.zip"
+    note = f"uncommitted changes in {len(dirty)} repo(s)"
+    if ex.list_only:
+        ex.save(name, "patches", file, restore_to, len(dirty), "listed", note, 0)
+        return
+    with tempfile.TemporaryDirectory(prefix="hopover-patches-") as work:
+        work = Path(work)
+        for r in dirty:
+            repo = dev_root / r["Path"]
+            safe = re.sub(r"[\\/]", "__", r["Path"])
+            # git writes the file itself, so line endings and binary hunks survive.
+            patch = work / f"{safe}.patch"
+            run(["git", "-C", str(repo), "diff", "HEAD", "--binary", f"--output={patch}"])
+            if patch.is_file() and patch.stat().st_size == 0:
+                patch.unlink()
+            new = git_out(run, repo, "ls-files", "--others", "--exclude-standard")
+            if new:
+                zip_files(work / f"{safe}-untracked.zip", repo, new)
+        made = sorted(p.name for p in work.iterdir())
+        archived, failed = zip_files(ex.dest / file, work, made)
+    status = "ok" if archived and not failed else "FAILED"
+    ex.save(name, "patches", file, restore_to, len(dirty), status, f"{note}; apply with git apply")
+
+
+def docker_volumes(ex, run):
+    name = "docker-volumes"
+    if not ex.wanted(name):
+        return
+    if run(["docker", "info", "--format", "{{.ServerVersion}}"])[0] != 0:
+        ex.save(
+            name,
+            "docker",
+            None,
+            "",
+            0,
+            "NOT RUN",
+            "Docker is not running: start it, then back up again",
+        )
+        return
+    _, out = run(["docker", "volume", "ls", "--format", "{{.Name}}"])
+    vols = [v for v in out.splitlines() if v and not ANONYMOUS_VOLUME.match(v)]
+    if ex.list_only:
+        # Named, without sizes: Docker gives a volume's size only by reading all of it.
+        ex.save(name, "docker", name, "", len(vols), "listed", f"{len(vols)} named volume(s)", 0)
+        ex.entries[name]["Volumes"] = vols
+        return
+    folder = ex.dest / name
+    folder.mkdir(parents=True, exist_ok=True)
+    done, failed = 0, []
+    for v in vols:
+        code, _ = run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "-v",
+                f"{v}:/data:ro",
+                "-v",
+                f"{folder}:/backup",
+                "alpine",
+                "tar",
+                "czf",
+                f"/backup/{v}.tgz",
+                "-C",
+                "/data",
+                ".",
+            ]
+        )
+        if code == 0 and (folder / f"{v}.tgz").is_file():
+            done += 1
+        else:
+            failed.append(v)
+    note = f"{done} of {len(vols)} named volumes" + (
+        f"; failed: {', '.join(failed)}" if failed else ""
+    )
+    size = sum(p.stat().st_size for p in folder.iterdir() if p.is_file())
+    ex.save(name, "docker", name, "", done, "PARTIAL" if failed else "ok", note, size)
+
+
+def backup_extras(
+    destination, dev_root, settings_dir, list_only=False, only=("*",), use_only=(), run=run_command
+):
+    """Archives the extras into `destination` and writes its manifest.json and README.md. Returns
+    the names of the items that need attention (failed, partly archived or not run)."""
+    dest = Path(destination)
+    dest.mkdir(parents=True, exist_ok=True)
+    ex = Extras(dest, only, list_only)
+    dev_root = Path(dev_root)
+    use_only = [str(u).replace("\\", "/") for u in use_only]
+    print(f"Backing up to {dest}")
+    if dev_root.is_dir():
+        restore_to = dev_root.as_posix().rstrip("/") + "/"
+        for top in sorted(p for p in children(dev_root) if p.is_dir() and not is_repo(p)):
+            ex.file_list(
+                f"dev-folder-{item_tag(top.name)}",
+                dev_root,
+                folder_files(top, dev_root),
+                restore_to,
+                "folder not in git",
+            )
+        loose = sorted(p.name for p in dev_root.iterdir() if p.is_file())
+        ex.file_list(
+            "dev-root-files", dev_root, loose, restore_to, "files directly in the dev root"
+        )
+        repos = read_repos(settings_dir)
+        if repos is None:
+            print(
+                f"  {Path(settings_dir) / 'dev' / 'repos.json'} missing; run the settings export first."
+            )
+        else:
+            local = [
+                f"{r['Path']}/{f.rstrip('/')}"
+                for r in repos
+                for f in r.get("LocalFiles") or []
+                if (dev_root / r["Path"] / f.rstrip("/")).is_file()
+            ]
+            ex.file_list(
+                "dev-local-files",
+                dev_root,
+                local,
+                restore_to,
+                "gitignored .env/.dev.vars/settings.local.json etc. (contains secrets)",
+            )
+            uncommitted(ex, dev_root, repos, use_only, restore_to, run)
+    docker_volumes(ex, run)
+    return ex.write()
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--dest", required=True, help="the extras folder to write")
+    p.add_argument("--settings", required=True, help="the settings export, for dev/repos.json")
+    p.add_argument(
+        "--dev-root", help="the folder of your git checkouts (default: the linux.devRoot option)"
+    )
+    p.add_argument("--data", help="the data folder whose config.json is read under the Options")
+    p.add_argument(
+        "--list-only", action="store_true", help="list each item and its size; archive nothing"
+    )
+    p.add_argument(
+        "--only", action="append", help="only the items matching this wildcard (repeatable)"
+    )
+    args = p.parse_args(argv)
+    opts = capture_options(args.data, args.dev_root)
+    bad = backup_extras(
+        args.dest,
+        dev_root=opts.dev_root,
+        settings_dir=args.settings,
+        list_only=args.list_only,
+        only=args.only or ["*"],
+        use_only=opts.use_only,
+    )
+    if bad:
+        print(f"Needs attention: {', '.join(bad)}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
