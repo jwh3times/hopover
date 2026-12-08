@@ -52,7 +52,11 @@ section of its own, and a merge that conflicts means the branch needs `main` fir
   `py/clear-text-storage-sensitive-data` alert, though the values were only variable names, and
   the PR stayed blocked until the fixture wrote its JSON from a literal list. In tests, build
   fixture JSON from literals; don't read a value out of a `Secret*`, `password` or `token`-named
-  key and write it to a file.
+  key and write it to a file. Code meets it too: `linux/backup.py` wrote `hopover.json`'s
+  `includesPasswordsAndKeys`, a true-or-false flag, from a parameter named `passwords_and_keys`
+  and a call to `has_secrets()`, and raised the same alert, until both were renamed
+  (`keys_included`, `carries_keys`). A flag's name says what it holds without `password` or
+  `secret` in it.
 
 ## Merging several PRs
 

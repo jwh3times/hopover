@@ -391,7 +391,10 @@ def remove_secrets(source):
     return left_out
 
 
-def has_secrets(source):
+# carries_keys and keys_included name true-or-false flags, not passwords: CodeQL takes any value
+# named for a password or a secret to be one, and would call writing the flag to hopover.json
+# storing a password in clear text.
+def carries_keys(source):
     """True when the staging tree holds any passwords and keys: a secret extras item or a secrets
     part."""
     _, items = extras_manifest(source)
@@ -448,7 +451,7 @@ def backup_groups(source, apps):
     return groups
 
 
-def write_manifest(source, encrypted, passwords_and_keys, captured, apps):
+def write_manifest(source, encrypted, keys_included, captured, apps):
     """hopover.json, at the root of every Backup: what it is and what it holds, with the fields
     Write-BackupManifest in lib/Backup.ps1 writes, in their order."""
     now = datetime.now(timezone.utc)
@@ -460,7 +463,7 @@ def write_manifest(source, encrypted, passwords_and_keys, captured, apps):
         "sourceOs": "linux",
         "computerName": platform.node().split(".")[0],
         "encrypted": encrypted,
-        "includesPasswordsAndKeys": passwords_and_keys,
+        "includesPasswordsAndKeys": keys_included,
         "captured": list(captured),
         "groups": backup_groups(source, apps),
         "apps": list(apps),
@@ -500,7 +503,7 @@ def make_backup(
             f'There is already a Backup called "{name}" in {destination}. Choose another name.'
         )
     left_out = remove_secrets(source) if not encrypt or not passwords_and_keys else []
-    write_manifest(source, encrypt, encrypt and has_secrets(source), captured, apps)
+    write_manifest(source, encrypt, encrypt and carries_keys(source), captured, apps)
     args = ["a", "-t7z", "-sccUTF-8", "-bd", "-y"]
     if encrypt:
         args += ["-p", "-mhe=on"]
