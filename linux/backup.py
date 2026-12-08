@@ -596,7 +596,7 @@ def emit(obj):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Find, test and unpack Hopover Backups.")
+    ap = argparse.ArgumentParser(description="Find, test, unpack and make Hopover Backups.")
     ap.add_argument("--seven-zip", help="the 7-Zip to run (default: 7z, 7zz or 7za on PATH)")
     sub = ap.add_subparsers(dest="command", required=True)
     f = sub.add_parser("find", help="list the Backups under these folders, one JSON line each")

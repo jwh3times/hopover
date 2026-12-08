@@ -13,8 +13,8 @@
   a Restore in `Restore-Backup.ps1`, the to-do list in `lib/Todo.ps1`, Check I'm ready's view in
   `lib/Ready.ps1` and its job in `Test-WipeReady.ps1`, the Windows dialogs in `lib/Picker.ps1`,
   and on Linux `hopover.sh`,
-  `linux/bootstrap.sh`, `linux/hopover_server.py`, `linux/restore_job.py`, `linux/jobs.py` and
-  `linux/todo.py`) changes.
+  `linux/bootstrap.sh`, `linux/backup.py`, `linux/hopover_server.py`, `linux/restore_job.py`,
+  `linux/jobs.py` and `linux/todo.py`) changes.
 - `CHECKLIST.md`: the step-by-step order for moving a PC, from capture to wipe to restore. Update
   when a script is added or removed, when what a Back up leaves out changes (`lib/Plan.ps1`), or
   when the Ready check (`lib/Ready.ps1`, read through `lib/Probe.ps1`, with `Test-WipeReady.ps1`
