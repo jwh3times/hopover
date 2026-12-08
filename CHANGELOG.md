@@ -14,6 +14,16 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.15.9] - 2026-12-08
+
+### Fixed
+
+- For contributors, `AGENTS.md` says `node scripts/stamp-changelog.mjs --dry-run` shows the
+  sections the release workflow would stamp only on `main`, and `docs/agents/merging.md` says how
+  a branch's dry run differs from the merge and how to preview a branch's release exactly. It used
+  to say the dry run shows those sections anywhere, but on a branch its versions run ahead of the
+  one the merge mints.
+
 ## [0.15.8] - 2026-12-08
 
 ### Fixed
