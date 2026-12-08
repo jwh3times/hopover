@@ -19,8 +19,10 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   Windows too, and need no 7-Zip: run them in Docker from the checkout or worktree with
   `MSYS_NO_PATHCONV=1 docker run --rm -v "$(cygpath -w "$PWD"):/src:ro" -w /src python:3.10-slim python -m unittest linux/tests/test_restore_linux.py`
   (add `-k <name> -v` for one test). The mount is read-only, and the tests write only in their
-  temporary folders. `test_api.py`'s server tests and `test_backup.py` still skip in that image,
-  which has no 7-Zip.
+  temporary folders. `linux/tests/test_apps.py` builds a scratch filesystem root and a stand-in
+  package manager, so it runs on any OS, but its `CommandTests` (which run `linux/apps.py` itself)
+  skip on Windows: prove them the same way, with `linux/tests/test_apps.py` in that command.
+  `test_api.py`'s server tests and `test_backup.py` still skip in that image, which has no 7-Zip.
   `linux/tests/test_api.py` is the Linux page server's: its `ApiCases` (each case of
   `tests/api-cases.json` for Linux as its own method, `test_` and the case's name, lowercased,
   with each run of characters other than `a-z0-9` as `_`) and `ServerOwnTests` start a real
