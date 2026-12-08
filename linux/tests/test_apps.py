@@ -155,6 +155,25 @@ class DistroPackageTests(unittest.TestCase):
         m.owned("/usr/share/applications/lo.desktop", launcher("LO"), "libreoffice-fresh")
         self.assertEqual(m.find(UBUNTU), [{"apt": "libreoffice-fresh"}])
 
+    def test_takes_aur_and_github_asset_names_only_for_the_package_manager_they_serve(self):
+        m = Machine(self)
+        # visual-studio-code-bin is an AUR name; dbeaver-ce the name DBeaver's .deb and .rpm use.
+        m.owned("/usr/share/applications/code.desktop", launcher("Code"), "visual-studio-code-bin")
+        self.assertEqual(m.find(UBUNTU), [{"apt": "visual-studio-code-bin"}])
+        m = Machine(self)
+        m.owned("/usr/share/applications/dbeaver.desktop", launcher("DBeaver"), "dbeaver-ce")
+        self.assertEqual(m.find(ARCH), [{"pacman": "dbeaver-ce"}])
+
+    def test_lists_a_launcher_rpm_says_no_package_owns_by_its_launcher_id(self):
+        m = Machine(self)
+        m.file("/usr/local/share/applications/made-here.desktop", launcher("Made here"))
+        self.assertEqual(m.find(FEDORA), [{"launcher": "made-here.desktop"}])
+
+    def test_keeps_a_split_packages_own_name_when_the_catalog_knows_neither(self):
+        m = Machine(self)
+        m.owned("/usr/share/applications/foo.desktop", launcher("Foo"), "foo-viewer", source="foo")
+        self.assertEqual(m.find(), [{"apt": "foo-viewer"}])
+
     def test_knows_a_split_package_by_the_source_package_the_catalog_installs(self):
         m = Machine(self)
         for part in ("writer", "calc"):
@@ -238,6 +257,25 @@ class FlatpakAndSnapTests(unittest.TestCase):
             ],
         )
 
+    def test_lists_a_second_install_of_a_snap_by_its_instance_name(self):
+        m = Machine(self)
+        # snap install spotify_work: a second Spotify, named in the launcher, not its file name.
+        m.file(
+            f"{SNAPS}/spotify+work_spotify.desktop",
+            launcher("Spotify", **{"X-SnapInstanceName": "spotify_work"}),
+        )
+        self.assertEqual(m.find(), [{"catalogKey": "Spotify.Spotify", "snap": "spotify_work"}])
+
+    def test_lists_a_launcher_that_names_its_flatpak_as_one_wherever_it_is(self):
+        m = Machine(self)
+        m.file(
+            f"{USER_LAUNCHERS}/firefox-work.desktop",
+            launcher("Firefox (work)", **{"X-Flatpak": "org.mozilla.firefox"}),
+        )
+        self.assertEqual(
+            m.find(), [{"catalogKey": "Mozilla.Firefox", "flatpak": "org.mozilla.firefox"}]
+        )
+
 
 USER_LAUNCHERS = "~/.local/share/applications"
 
@@ -271,6 +309,30 @@ class AppImageAndLooseLauncherTests(unittest.TestCase):
                 {"catalogKey": "Bruno.Bruno", "appimage": "Bruno-x86_64.AppImage"},
                 {"catalogKey": "obsidian", "appimage": "obsidian.appimage"},
             ],
+        )
+
+    def test_names_a_renamed_appimage_by_the_words_before_its_version_or_platform(self):
+        m = Machine(self)
+        for name in ("Bruno-2.0-beta.AppImage", "Bruno-linux.AppImage", "Bruno-tool-1.AppImage"):
+            m.file(f"~/AppImages/{name}")
+        self.assertEqual(
+            m.find(),
+            [
+                {"catalogKey": "Bruno.Bruno", "appimage": "Bruno-2.0-beta.AppImage"},
+                {"catalogKey": "Bruno.Bruno", "appimage": "Bruno-linux.AppImage"},
+                {"appimage": "Bruno-tool-1.AppImage"},
+            ],
+        )
+
+    def test_finds_the_appimage_a_launcher_starts_past_its_environment(self):
+        m = Machine(self)
+        m.file(
+            f"{USER_LAUNCHERS}/x.desktop",
+            launcher("X", Exec="env FOO=1 BAR=2 /home/me/Apps/X-tool.AppImage %U"),
+        )
+        m.file(f"{USER_LAUNCHERS}/y.desktop", launcher("Y", Exec="/opt/v=2/Y-tool.AppImage"))
+        self.assertEqual(
+            m.find(), [{"appimage": "X-tool.AppImage"}, {"appimage": "Y-tool.AppImage"}]
         )
 
     def test_reads_launchers_in_subfolders_by_their_xdg_id(self):

@@ -465,7 +465,7 @@ Hopover is free software under the [GNU Affero General Public License v3.0](LICE
 | `ui\index.html` | The page `Hopover.ps1`, `Show-RestorePlan.ps1` and, on Linux, `linux/hopover_server.py` serve |
 | `ui\favicon.svg`, `ui\icons\` | The Hopover mark, which the page carries inline as its favicon, and the PNG set and `favicon.ico` rendered from it |
 | `catalog\` | App-data locations, the groups of a Backup, and the Linux translation tables |
-| `linux\` | `restore-linux.sh`, `restore_linux.py`, `backup.py` (the Backup module on Linux: find, test, unpack and make), `hopover_server.py` (the page's server on Linux), `restore_job.py` (a Restore from the page), `jobs.py` and `todo.py` (its jobs and to-do list), `bootstrap.sh` (what `hopover.sh` and `restore-linux.sh` share), and `tests\` |
+| `linux\` | `restore-linux.sh`, `restore_linux.py`, `backup.py` (the Backup module on Linux: find, test, unpack and make), `apps.py` (finds the apps on a Linux PC by their menu launchers, each with its catalog key; `python3 linux/apps.py` prints them), `hopover_server.py` (the page's server on Linux), `restore_job.py` (a Restore from the page), `jobs.py` and `todo.py` (its jobs and to-do list), `bootstrap.sh` (what `hopover.sh` and `restore-linux.sh` share), and `tests\` |
 | `config.example.json` | Every option with its default; the starting point for `data\config.json` |
 | `CHECKLIST.md` | The step-by-step wipe and reinstall checklist |
 | `tests\` | Pester tests for the Windows scripts, `api-cases.json` (the page API's request and response cases, which every Hopover server must pass; `linux/tests/test_api.py` runs them on Linux), and `Invoke-PowerShellChecks.ps1` (parse, lint, test) |

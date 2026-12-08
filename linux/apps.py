@@ -205,6 +205,9 @@ class CatalogKeys:
         """The catalog key of the first entry that installs `ident` from `source`; else of the
         first whose name or key is the app's name, for a package, snap or AppImage no method
         names (a vendor's download, a renamed AppImage); else None."""
+        if source == "snap":
+            # A second install of a snap is <snap>_<instance>: the same app.
+            ident = ident.split("_")[0]
         for key, entry in self.packages.items():
             for m in entry.get("methods") or []:
                 if self.installs(m, source, ident, system):
