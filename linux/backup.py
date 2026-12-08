@@ -1,7 +1,7 @@
 """
 backup.py: the Backup module on Linux (docs/adr/0002-one-encrypted-backup-file.md), the Python
-twin of lib/Backup.ps1. It finds, tests and unpacks Backups; making one comes with the Linux
-capture. Standard library only, Python 3.10+, like restore_linux.py, which uses it.
+twin of lib/Backup.ps1. It finds, tests, unpacks and makes Backups. Standard library only, Python
+3.10+, like restore_linux.py, which uses it.
 
 7-Zip is the distro's: the 7zip package's 7z (7zz on Ubuntu 22.04 and Debian 12), or p7zip's 7za.
 The password always goes in on standard input, never on 7-Zip's command line.
@@ -9,6 +9,8 @@ The password always goes in on standard input, never on 7-Zip's command line.
     python3 linux/backup.py find <folder>...          # list the Backups under these folders
     python3 linux/backup.py test <Backup>             # password on standard input, or typed
     python3 linux/backup.py unpack <Backup> [--restore-root <folder>]
+    python3 linux/backup.py make <staging> --destination <folder> --name <name>
+        [--no-encryption] [--no-passwords-and-keys]   # password on standard input, or typed
 """
 
 import argparse
@@ -16,6 +18,7 @@ import getpass
 import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -33,6 +36,9 @@ FORMAT_VERSION = 1
 # 7-Zip's command, in the order they're looked for: the 7zip package's 7z, its 7zz on Ubuntu 22.04
 # and Debian 12, then p7zip's 7za (Fedora 41 and 42 have no 7zip package).
 SEVEN_ZIP_COMMANDS = ("7z", "7zz", "7za")
+
+# The repository root: the tool's own files, beside the linux folder.
+TOOL_ROOT = Path(__file__).resolve().parent.parent
 
 # The file in an unpacked copy that says which Backup it is and whether unpacking finished.
 MARKER = ".hopover-unpacked.json"
@@ -73,17 +79,17 @@ def read_password(prompt="Password"):
     return getpass.getpass(f"{prompt}: ") or None
 
 
-def run_seven_zip(seven_zip, args, password=None, cwd=None):
-    """Runs 7-Zip with the password, if any, as one UTF-8 line on its standard input: never on its
-    command line, where other programs could read it. With no password, standard input is closed
-    at once, so a prompt for one ends the run instead of waiting.
+def run_seven_zip(seven_zip, args, password=None, cwd=None, times=1):
+    """Runs 7-Zip with the password, if any, as one UTF-8 line on its standard input, `times`
+    times: never on its command line, where other programs could read it. With no password,
+    standard input is closed at once, so a prompt for one ends the run instead of waiting.
 
     7-Zip runs in a session of its own, with no terminal: p7zip reads a password from the terminal
     when there is one, and would wait there instead of reading standard input. It runs in a UTF-8
     locale too: p7zip in the C locale reads a non-ASCII password as other letters, which open
     nothing made on Windows. `seven_zip` is a path, or a command as a list (for tests)."""
     cmd = [*seven_zip, *args] if isinstance(seven_zip, (list, tuple)) else [str(seven_zip), *args]
-    data = (password + "\n").encode("utf-8") if password else b""
+    data = ((password + "\n") * times).encode("utf-8") if password else b""
     env = dict(os.environ, LC_ALL="C.UTF-8")
     proc = subprocess.Popen(
         cmd,
@@ -302,6 +308,225 @@ def expand_backup(path, password=None, root=None, checked=None, seven_zip=None):
     return Unpacked(str(folder), checked.manifest, False)
 
 
+Made = namedtuple("Made", "path files encrypted left_out")
+
+# Extras items that hold passwords and keys, the same as $SecretExtras in lib/Backup.ps1: only an
+# encrypted Backup that includes passwords and keys carries them, with its secrets part.
+SECRET_EXTRAS = ("dev-local-files", "app-ssh")
+
+
+def backup_files(folder, name):
+    """The files of the Backup called `name` in `folder`: <name>.hopover.7z, or its pieces .001,
+    .002, ..., in order."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        return []
+    whole = folder / (name + SUFFIX)
+    return ([whole] if whole.is_file() else []) + pieces(folder, whole.name)
+
+
+def read_json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+
+
+def write_json(path, value):
+    """JSON as both modules write it: UTF-8 with no BOM, non-ASCII letters as they are."""
+    text = json.dumps(value, indent=2, ensure_ascii=False)
+    Path(path).write_text(text, encoding="utf-8", newline="\n")
+
+
+def extras_manifest(source):
+    """The staging tree's extras/manifest.json, and its items (none when it has no manifest)."""
+    manifest = read_json(Path(source) / "extras" / "manifest.json")
+    if not isinstance(manifest, dict):
+        return None, []
+    return manifest, [i for i in manifest.get("Items") or [] if isinstance(i, dict)]
+
+
+def item_name(item):
+    """An extras item's name for comparing, whatever its case, as PowerShell compares names."""
+    return str(item.get("Name") or "").lower()
+
+
+def is_secret_item(item):
+    return item_name(item) in SECRET_EXTRAS
+
+
+def remove_secrets(source):
+    """Keeps a Backup free of passwords and keys: deletes the staging tree's secrets part and the
+    secret extras items' archives, and drops those items from its manifest. Returns the names left
+    out: the items', and "secrets" for the part."""
+    source = Path(source)
+    left_out = []
+    manifest, items = extras_manifest(source)
+    secret = [i for i in items if is_secret_item(i)]
+    for i in secret:
+        if i.get("File"):
+            archive = source / "extras" / i["File"]
+            try:
+                archive.unlink(missing_ok=True)
+            except OSError as e:
+                raise BackupError(
+                    f"Couldn't remove {archive}, which holds passwords and keys. Nothing was "
+                    f"backed up. ({e.strerror})"
+                ) from e
+    if secret:
+        manifest["Items"] = [i for i in items if not is_secret_item(i)]
+        write_json(source / "extras" / "manifest.json", manifest)
+        left_out += [i["Name"] for i in secret]
+    part = source / "secrets"
+    if part.exists():
+        held = any(p.is_file() for p in part.rglob("*"))
+        shutil.rmtree(part, ignore_errors=True)
+        # A Backup that can't be made without them is better than one that leaks them.
+        if part.exists():
+            raise BackupError(
+                f"Couldn't remove {part}, which holds passwords and keys. Nothing was backed up."
+            )
+        if held:
+            left_out.append("secrets")
+    return left_out
+
+
+def has_secrets(source):
+    """True when the staging tree holds any passwords and keys: a secret extras item or a secrets
+    part."""
+    _, items = extras_manifest(source)
+    if [i for i in items if is_secret_item(i) and i.get("File")]:
+        return True
+    return any(p.is_file() for p in (Path(source) / "secrets").rglob("*"))
+
+
+def hopover_version(root=TOOL_ROOT):
+    """The version of Hopover running, in the form a tag has (v0.2.6), found as
+    Get-HopoverVersion in lib/Backup.ps1 finds it: lib/version.txt, which the release zip's
+    `git archive` stamps with the tag; in a clone, `git describe`; else the VERSION file."""
+    root = Path(root)
+    try:
+        stamped = (root / "lib" / "version.txt").read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        stamped = ""
+    if stamped and not stamped.startswith("$Format:"):
+        return stamped
+    if (root / ".git").exists():
+        try:
+            r = subprocess.run(
+                ["git", "-C", str(root), "describe", "--tags", "--always"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        return (root / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        return "unknown"
+
+
+def backup_groups(source, apps):
+    """The groups (GLOSSARY.md) a staging tree holds, as far as its contents show them, by the
+    rule of Get-BackupGroups in lib/Backup.ps1."""
+    settings = Path(source) / "data" / "settings"
+    groups = []
+    if apps:
+        groups.append("apps")
+    if any((settings / d).exists() for d in ("windows", "vscode", "terminal")):
+        groups.append("settings")
+    _, items = extras_manifest(source)
+    dev = any((settings / d).exists() for d in ("dev/repos.json", "claude", "codex"))
+    dev_extras = [
+        i for i in items if item_name(i).startswith("dev-") or item_name(i) == "docker-volumes"
+    ]
+    if dev or dev_extras:
+        groups.append("developer-tools")
+    return groups
+
+
+def write_manifest(source, encrypted, passwords_and_keys, captured, apps):
+    """hopover.json, at the root of every Backup: what it is and what it holds, with the fields
+    Write-BackupManifest in lib/Backup.ps1 writes, in their order."""
+    now = datetime.now(timezone.utc)
+    manifest = {
+        "formatVersion": FORMAT_VERSION,
+        "hopoverVersion": hopover_version(),
+        # .NET's round-trip format, as Windows writes it: seven digits of fractions, then Z.
+        "created": f"{now:%Y-%m-%dT%H:%M:%S}.{now.microsecond:06d}0Z",
+        "sourceOs": "linux",
+        "computerName": platform.node().split(".")[0],
+        "encrypted": encrypted,
+        "includesPasswordsAndKeys": passwords_and_keys,
+        "captured": list(captured),
+        "groups": backup_groups(source, apps),
+        "apps": list(apps),
+    }
+    write_json(Path(source) / "hopover.json", manifest)
+
+
+def make_backup(
+    source,
+    destination,
+    name,
+    password=None,
+    encrypt=True,
+    passwords_and_keys=True,
+    split_bytes=0,
+    captured=(),
+    apps=(),
+    seven_zip=None,
+):
+    """Makes <destination>/<name>.hopover.7z from everything in the staging folder `source`, as
+    New-Backup in lib/Backup.ps1 does. With a password the archive is AES-256 and its file names
+    are encrypted too (-mhe=on); `encrypt=False` makes an unprotected one. An unprotected Backup
+    never holds passwords and keys, and `passwords_and_keys=False` leaves them out of an encrypted
+    one too (`left_out` names what was left out). `split_bytes` > 0 writes pieces of that size
+    (.001, .002, ...). Refuses to touch a Backup of that name that already exists, and removes its
+    own pieces when it fails."""
+    if encrypt and not password:
+        raise BackupError("A Backup needs a password, or encrypt=False to make an unprotected one.")
+    if password and ("\n" in password or "\r" in password):
+        raise BackupError("A password cannot contain a line break.")
+    seven_zip = need_seven_zip(seven_zip)
+    # 7-Zip runs in the staging folder: a relative destination would land inside it.
+    destination = Path(os.path.abspath(destination))
+    archive = destination / (name + SUFFIX)
+    if backup_files(destination, name):
+        raise BackupError(
+            f'There is already a Backup called "{name}" in {destination}. Choose another name.'
+        )
+    left_out = remove_secrets(source) if not encrypt or not passwords_and_keys else []
+    write_manifest(source, encrypt, encrypt and has_secrets(source), captured, apps)
+    args = ["a", "-t7z", "-sccUTF-8", "-bd", "-y"]
+    if encrypt:
+        args += ["-p", "-mhe=on"]
+    if split_bytes > 0:
+        args.append(f"-v{split_bytes}b")
+    args += [str(archive), "*"]
+    done = False
+    try:
+        # p7zip 16.02 asks for the password again to verify it; 7-Zip reads it once.
+        run = run_seven_zip(seven_zip, args, password if encrypt else None, cwd=source, times=2)
+        if run.code != 0:
+            # Exit 1 is 7-Zip's "some files couldn't be read": a Backup missing files isn't one to
+            # trust.
+            raise BackupError(
+                f"7-Zip couldn't make the Backup (exit {run.code}): {seven_zip_words(run)}"
+            )
+        done = True
+    finally:
+        if not done:
+            for p in backup_files(destination, name):
+                p.unlink(missing_ok=True)
+    first = f"{archive}.001" if split_bytes > 0 else str(archive)
+    files = [str(p) for p in backup_files(destination, name)]
+    return Made(first, files, encrypt, left_out)
+
+
 def backup_name(path):
     """The Backup's name: its file name without .hopover.7z (or .hopover.7z.001); a renamed file
     keeps its own name, less the extension. Safe as a folder name; "Backup" when nothing usable is
@@ -382,6 +607,14 @@ def main(argv=None):
     u = sub.add_parser("unpack", help="unpack a Backup into the restore folder")
     u.add_argument("backup")
     u.add_argument("--restore-root", help="default: ~/.local/share/hopover/restore")
+    m = sub.add_parser(
+        "make", help="make a Backup of a staging folder (password on standard input)"
+    )
+    m.add_argument("source")
+    m.add_argument("--destination", required=True)
+    m.add_argument("--name", required=True)
+    m.add_argument("--no-encryption", action="store_true", help="an unprotected Backup")
+    m.add_argument("--no-passwords-and-keys", action="store_true", help="leave them out")
     args = ap.parse_args(argv)
 
     if args.command == "find":
@@ -390,6 +623,27 @@ def main(argv=None):
         return 0
     try:
         seven_zip = need_seven_zip(args.seven_zip)
+        if args.command == "make":
+            password = None if args.no_encryption else read_password()
+            made = make_backup(
+                args.source,
+                args.destination,
+                args.name,
+                password,
+                encrypt=not args.no_encryption,
+                passwords_and_keys=not args.no_passwords_and_keys,
+                seven_zip=seven_zip,
+            )
+            emit(
+                {
+                    "result": "ok",
+                    "path": made.path,
+                    "files": made.files,
+                    "encrypted": made.encrypted,
+                    "leftOut": made.left_out,
+                }
+            )
+            return 0
         checked, password = open_manifest(args.backup, seven_zip=seven_zip)
         if checked.result != "ok":
             emit({"result": checked.result, "message": checked.message})
@@ -403,6 +657,10 @@ def main(argv=None):
         return 0
     except BackupError as e:
         emit({"result": "failed", "message": str(e)})
+        return 1
+    except OSError as e:
+        # A staging or destination folder that can't be read or written.
+        emit({"result": "failed", "message": f"{e.strerror}: {e.filename}"})
         return 1
 
 

@@ -1,5 +1,5 @@
-"""Tests for linux/backup.py, the Backup module on Linux (seam 1 of spec #12): finding, testing and
-unpacking Backups. Standard library only, like the module:
+"""Tests for linux/backup.py, the Backup module on Linux (seam 1 of spec #12): finding, testing,
+unpacking and making Backups. Standard library only, like the module:
 
 python -m unittest discover -s linux/tests
 
@@ -12,6 +12,8 @@ import contextlib
 import io
 import json
 import os
+import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +21,7 @@ import tempfile
 import unittest
 import unittest.mock
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -323,6 +326,203 @@ class ExpandTests(NeedsSevenZip):
             self.assertEqual(backup.restore_root(), home / "data" / "hopover" / "restore")
 
 
+# A staging tree as the Linux capture leaves it, with passwords and keys in its secrets part and in
+# a secret extras item, before make_backup writes its hopover.json.
+STAGING = {
+    "data/settings/dev/gitconfig": "[user]\n\tname = Fixture User\n",
+    "data/settings/vscode/Café.json": '{ "editor.fontSize": 14 }\n',
+    "extras/manifest.json": json.dumps(
+        {
+            "Items": [
+                {"Name": "dev-root-files", "File": "dev-root-files.zip"},
+                {"Name": "app-ssh", "File": "app-ssh.zip"},
+            ]
+        }
+    ),
+    "extras/dev-root-files.zip": b"PK\x05\x06" + b"\0" * 18,
+    "extras/app-ssh.zip": b"PK\x05\x06" + b"\0" * 18,
+    "secrets/env-user.json": '{ "API_TOKEN": "planted-secret-value" }\n',
+}
+APPS = [{"catalogKey": "Mozilla.Firefox", "flatpak": "org.mozilla.firefox"}]
+
+
+class MakeTests(NeedsSevenZip):
+    """make_backup with a real 7-Zip: what it makes, opened by this module."""
+
+    def stage(self, files=None):
+        stage = self.folder()
+        write_tree(stage, STAGING if files is None else files)
+        return stage
+
+    def test_makes_a_backup_that_opens_with_its_password_holding_the_staging_files_whole(self):
+        stage = self.stage()
+        expected = tree_of(stage)
+        made = backup.make_backup(
+            stage,
+            self.folder(),
+            "Linux PC",
+            PASSWORD,
+            captured=["settings"],
+            apps=APPS,
+            seven_zip=SEVEN_ZIP,
+        )
+        self.assertEqual(Path(made.path).name, "Linux PC" + backup.SUFFIX)
+        self.assertEqual(backup.test_backup(made.path, PASSWORD, SEVEN_ZIP).result, "ok")
+        out = backup.expand_backup(made.path, PASSWORD, self.folder(), seven_zip=SEVEN_ZIP)
+        got = tree_of(out.folder)
+        self.assertEqual({k: v for k, v in got.items() if k != "hopover.json"}, expected)
+        m = out.manifest
+        self.assertEqual(m["sourceOs"], "linux")
+        self.assertEqual(m["formatVersion"], backup.FORMAT_VERSION)
+        self.assertIs(m["encrypted"], True)
+        self.assertIs(m["includesPasswordsAndKeys"], True)
+        self.assertEqual(m["captured"], ["settings"])
+        self.assertEqual(m["apps"], APPS)
+
+    def test_its_hopover_json_has_the_fields_windows_writes_in_their_order(self):
+        made = backup.make_backup(
+            self.stage(), self.folder(), "Linux PC", PASSWORD, apps=APPS, seven_zip=SEVEN_ZIP
+        )
+        m = backup.read_manifest(made.path, PASSWORD, SEVEN_ZIP).manifest
+        self.assertEqual(
+            list(m),
+            [
+                "formatVersion",
+                "hopoverVersion",
+                "created",
+                "sourceOs",
+                "computerName",
+                "encrypted",
+                "includesPasswordsAndKeys",
+                "captured",
+                "groups",
+                "apps",
+            ],
+        )
+        # A shallow clone with no tags (CI's) describes itself as a bare commit hash.
+        self.assertEqual(m["hopoverVersion"], backup.hopover_version())
+        self.assertRegex(m["created"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7}Z$")
+        created = datetime.strptime(m["created"][:19], "%Y-%m-%dT%H:%M:%S")
+        age = datetime.now(timezone.utc) - created.replace(tzinfo=timezone.utc)
+        self.assertLess(abs(age.total_seconds()), 120)
+        self.assertEqual(m["computerName"], platform.node().split(".")[0])
+        # vscode settings, a dev-* extras item, and apps: the groups lib/Backup.ps1 would find.
+        self.assertEqual(m["groups"], ["apps", "settings", "developer-tools"])
+
+    def test_an_encrypted_backup_hides_its_file_names_without_the_password(self):
+        made = backup.make_backup(
+            self.stage(), self.folder(), "Hidden PC", PASSWORD, seven_zip=SEVEN_ZIP
+        )
+        listing = backup.run_seven_zip(SEVEN_ZIP, ["l", "-sccUTF-8", "-bd", made.path])
+        self.assertNotEqual(listing.code, 0, listing.output)
+        self.assertNotIn("gitconfig", listing.output)
+
+    def test_names_items_whatever_their_case_as_windows_does(self):
+        files = dict(STAGING)
+        files["extras/manifest.json"] = json.dumps(
+            {
+                "Items": [
+                    {"Name": "Dev-Root-Files", "File": "dev-root-files.zip"},
+                    {"Name": "App-SSH", "File": "app-ssh.zip"},
+                ]
+            }
+        )
+        del files["data/settings/vscode/Café.json"]
+        made = backup.make_backup(
+            self.stage(files), self.folder(), "Case PC", encrypt=False, seven_zip=SEVEN_ZIP
+        )
+        self.assertEqual(sorted(made.left_out), ["App-SSH", "secrets"])
+        out = backup.expand_backup(made.path, None, self.folder(), seven_zip=SEVEN_ZIP)
+        self.assertNotIn("extras/app-ssh.zip", tree_of(out.folder))
+        self.assertEqual(out.manifest["groups"], ["developer-tools"])
+
+    def test_puts_a_backup_given_a_relative_destination_there_not_in_the_staging_folder(self):
+        stage, here = self.stage(), self.folder()
+        cwd = os.getcwd()
+        os.chdir(here)
+        self.addCleanup(os.chdir, cwd)
+        made = backup.make_backup(stage, "out", "Relative PC", PASSWORD, seven_zip=SEVEN_ZIP)
+        expected = Path(os.path.abspath(here / "out" / ("Relative PC" + backup.SUFFIX)))
+        self.assertEqual(Path(made.path), expected)
+        self.assertTrue(Path(made.path).is_file())
+        self.assertEqual([Path(f) for f in made.files], [Path(made.path)])
+        self.assertFalse(list(stage.rglob("*" + backup.SUFFIX)))
+
+    def test_the_make_command_takes_the_password_piped_in_and_says_what_it_made(self):
+        stage, out = self.stage(), self.folder()
+        stdin = unittest.mock.Mock(
+            isatty=lambda: False, buffer=io.BytesIO(b"\xef\xbb\xbfpw-\xc3\xa4\n")
+        )
+        printed = io.StringIO()
+        with unittest.mock.patch.object(sys, "stdin", stdin), contextlib.redirect_stdout(printed):
+            code = backup.main(
+                [
+                    "--seven-zip",
+                    SEVEN_ZIP,
+                    "make",
+                    str(stage),
+                    "--destination",
+                    str(out),
+                    "--name",
+                    "Cli PC",
+                    "--no-passwords-and-keys",
+                ]
+            )
+        said = json.loads(printed.getvalue().strip().splitlines()[-1])
+        self.assertEqual(code, 0, said)
+        self.assertEqual(said["result"], "ok")
+        self.assertEqual(said["path"], str(out / ("Cli PC" + backup.SUFFIX)))
+        self.assertEqual(sorted(said["leftOut"]), ["app-ssh", "secrets"])
+        self.assertEqual(backup.test_backup(said["path"], "pw-ä", SEVEN_ZIP).result, "ok")
+
+    def assert_holds_no_passwords_and_keys(self, made, password):
+        self.assertEqual(sorted(made.left_out), ["app-ssh", "secrets"])
+        out = backup.expand_backup(made.path, password, self.folder(), seven_zip=SEVEN_ZIP)
+        got = tree_of(out.folder)
+        self.assertFalse([k for k in got if k.startswith("secrets/")], list(got))
+        self.assertNotIn("extras/app-ssh.zip", got)
+        self.assertIn("extras/dev-root-files.zip", got)
+        self.assertFalse([k for k, v in got.items() if b"planted-secret-value" in v])
+        items = json.loads(got["extras/manifest.json"])["Items"]
+        self.assertEqual([i["Name"] for i in items], ["dev-root-files"])
+        self.assertIs(out.manifest["includesPasswordsAndKeys"], False)
+        return out.manifest
+
+    def test_an_unprotected_backup_never_holds_passwords_and_keys(self):
+        made = backup.make_backup(
+            self.stage(), self.folder(), "Open PC", encrypt=False, seven_zip=SEVEN_ZIP
+        )
+        self.assertIs(made.encrypted, False)
+        self.assertEqual(backup.test_backup(made.path, None, SEVEN_ZIP).result, "ok")
+        manifest = self.assert_holds_no_passwords_and_keys(made, None)
+        self.assertIs(manifest["encrypted"], False)
+
+    def test_an_encrypted_backup_made_without_passwords_and_keys_leaves_them_out(self):
+        made = backup.make_backup(
+            self.stage(),
+            self.folder(),
+            "Without PC",
+            PASSWORD,
+            passwords_and_keys=False,
+            seven_zip=SEVEN_ZIP,
+        )
+        self.assertIs(made.encrypted, True)
+        manifest = self.assert_holds_no_passwords_and_keys(made, PASSWORD)
+        self.assertIs(manifest["encrypted"], True)
+
+    def test_splits_a_backup_into_pieces_that_open_from_the_first(self):
+        stage = self.stage({**STAGING, "data/big.bin": os.urandom(40_000)})
+        out = self.folder()
+        made = backup.make_backup(
+            stage, out, "Split PC", PASSWORD, split_bytes=16_384, seven_zip=SEVEN_ZIP
+        )
+        self.assertEqual(Path(made.path).name, "Split PC" + backup.SUFFIX + ".001")
+        names = [Path(f).name for f in made.files]
+        self.assertGreaterEqual(len(names), 3)
+        self.assertEqual(names, sorted(p.name for p in out.iterdir()))
+        self.assertEqual(backup.test_backup(made.path, PASSWORD, SEVEN_ZIP).result, "ok")
+
+
 STUB = r"""
 import json, os, sys
 record, args = sys.argv[1], sys.argv[2:]
@@ -336,6 +536,18 @@ if os.environ.get("STUB_PROMPTS"):
     # A 7-Zip whose prompt for a password read nothing, and says only that it asked.
     sys.stdout.write("Enter password (will not be echoed):\n")
     sys.exit(2)
+if os.environ.get("STUB_FAILS_PART_WAY") and args[0] == "a":
+    # A 7-Zip that wrote part of a split archive, then failed.
+    with open(args[-2] + ".001", "wb") as f:
+        f.write(b"half a Backup")
+    sys.stdout.write("ERROR: No space left on device\n")
+    sys.exit(2)
+if os.environ.get("STUB_VERIFIES") and args[0] == "a" and "-p" in args:
+    # p7zip 16.02 adding with -p: it reads the password, then reads it again to verify it.
+    typed = stdin.split("\n")
+    if len(typed) < 2 or not typed[0] or typed[0] != typed[1]:
+        sys.stdout.write("Verify password (will not be echoed) :\nERROR: password verification failed\n")
+        sys.exit(2)
 if "-so" in args:
     sys.stdout.write('{"formatVersion": 1}')
 """
@@ -395,6 +607,133 @@ class PasswordTests(TempDir):
     def test_runs_7zip_in_a_session_of_its_own_so_p7zip_cannot_read_the_terminal(self):
         for r in self.open_everything("pw"):
             self.assertTrue(r["session_leader"])
+
+
+class HopoverVersionTests(TempDir):
+    """hopover_version on a scratch tool folder, as tests/Backup.Tests.ps1 tests Get-HopoverVersion."""
+
+    def tool(self, stamped):
+        tool = self.folder()
+        write_tree(tool, {"VERSION": "0.2.0\n", "lib/version.txt": stamped})
+        return tool
+
+    def test_reads_the_version_git_archive_wrote_into_lib_version_txt(self):
+        self.assertEqual(backup.hopover_version(self.tool("v0.2.6\n")), "v0.2.6")
+
+    def test_reads_it_past_a_bom(self):
+        self.assertEqual(backup.hopover_version(self.tool("\ufeffv0.2.6\n")), "v0.2.6")
+
+    def test_falls_back_to_the_version_line_when_the_placeholder_was_never_filled_and_no_git(self):
+        tool = self.tool("$Format:%(describe:tags=true)$\n")
+        self.assertEqual(backup.hopover_version(tool), "0.2.0")
+
+    def test_falls_back_when_git_archive_filled_the_placeholder_with_nothing(self):
+        self.assertEqual(backup.hopover_version(self.tool("")), "0.2.0")
+
+    def test_is_unknown_with_nothing_to_go_by(self):
+        self.assertEqual(backup.hopover_version(self.folder()), "unknown")
+
+
+class SecretExtrasTests(unittest.TestCase):
+    def test_names_the_same_secret_extras_items_as_lib_backup_ps1(self):
+        ps1 = (Path(__file__).resolve().parents[2] / "lib" / "Backup.ps1").read_text(
+            encoding="utf-8"
+        )
+        listed = re.search(r"^\$SecretExtras = @\(([^)]*)\)", ps1, re.M).group(1)
+        self.assertEqual(sorted(re.findall(r"'([^']+)'", listed)), sorted(backup.SECRET_EXTRAS))
+
+
+class MakePasswordTests(TempDir):
+    """make_backup with the 7-Zip stand-in, which records its arguments and standard input."""
+
+    def setUp(self):
+        super().setUp()
+        stub = self.tmp / "seven_zip_stub.py"
+        stub.write_text(STUB, encoding="utf-8")
+        self.record = self.tmp / "record.jsonl"
+        self.seven_zip = [sys.executable, str(stub), str(self.record)]
+        self.stage = self.folder()
+        write_tree(self.stage, STAGING)
+
+    def make(self, password="s3cret-pässwörd", **kw):
+        backup.make_backup(
+            self.stage, self.folder(), "Stub PC", password, seven_zip=self.seven_zip, **kw
+        )
+        lines = self.record.read_text(encoding="utf-8").splitlines()
+        return [json.loads(x) for x in lines]
+
+    def test_makes_a_backup_with_a_7zip_that_asks_for_the_password_twice_as_p7zip_16_does(self):
+        with unittest.mock.patch.dict(os.environ, {"STUB_VERIFIES": "1"}):
+            (run,) = self.make()
+        self.assertEqual(run["stdin"], "s3cret-pässwörd\ns3cret-pässwörd\n")
+
+    def test_asks_for_aes_with_hidden_names_and_never_puts_the_password_on_the_command_line(self):
+        (run,) = self.make()
+        self.assertEqual(run["args"][:5], ["a", "-t7z", "-sccUTF-8", "-bd", "-y"])
+        self.assertIn("-p", run["args"])
+        self.assertIn("-mhe=on", run["args"])
+        self.assertFalse([a for a in run["args"] if "s3cret" in a], run["args"])
+
+    def test_makes_an_unprotected_backup_with_no_p_and_nothing_on_standard_input(self):
+        (run,) = self.make(None, encrypt=False)
+        self.assertFalse([a for a in run["args"] if a.startswith("-p") or a == "-mhe=on"])
+        self.assertEqual(run["stdin"], "")
+
+    def test_the_make_command_says_it_failed_when_the_staging_folder_cannot_be_written(self):
+        printed = io.StringIO()
+        stdin = unittest.mock.Mock(isatty=lambda: False, buffer=io.BytesIO(b"pw\n"))
+        missing = self.tmp / "no such staging folder"
+        with unittest.mock.patch.object(sys, "stdin", stdin), contextlib.redirect_stdout(printed):
+            code = backup.main(
+                [
+                    "--seven-zip",
+                    sys.executable,
+                    "make",
+                    str(missing),
+                    "--destination",
+                    str(self.folder()),
+                    "--name",
+                    "Nowhere PC",
+                ]
+            )
+        said = json.loads(printed.getvalue().strip().splitlines()[-1])
+        self.assertEqual((code, said["result"]), (1, "failed"))
+
+    def refused(self, password, destination=None, **kw):
+        with self.assertRaises(backup.BackupError) as e:
+            backup.make_backup(
+                self.stage,
+                destination or self.folder(),
+                "Stub PC",
+                password,
+                seven_zip=self.seven_zip,
+                **kw,
+            )
+        self.assertFalse(self.record.exists(), "7-Zip ran")
+        return str(e.exception)
+
+    def test_refuses_an_encrypted_backup_with_no_password(self):
+        self.assertIn("needs a password", self.refused(None))
+
+    def test_refuses_a_password_with_a_line_break(self):
+        self.assertIn("line break", self.refused("two\nlines"))
+
+    def test_refuses_a_name_a_backup_or_a_split_backups_piece_already_has_and_leaves_it_alone(self):
+        for existing in ("Stub PC.hopover.7z", "Stub PC.hopover.7z.001"):
+            out = self.folder()
+            (out / existing).write_bytes(b"an older Backup")
+            self.assertIn("already a Backup", self.refused("pw", out))
+            self.assertEqual((out / existing).read_bytes(), b"an older Backup")
+
+    def test_removes_its_pieces_when_7zip_fails_part_way(self):
+        out = self.folder()
+        with (
+            unittest.mock.patch.dict(os.environ, {"STUB_FAILS_PART_WAY": "1"}),
+            self.assertRaises(backup.BackupError) as e,
+        ):
+            backup.make_backup(self.stage, out, "Stub PC", "pw", seven_zip=self.seven_zip)
+        self.assertIn("No space left on device", str(e.exception))
+        self.assertEqual(list(out.iterdir()), [])
 
 
 @unittest.skipIf(os.name != "posix", "finds commands on a POSIX PATH")
