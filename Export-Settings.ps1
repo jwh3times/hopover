@@ -337,8 +337,10 @@ foreach ($k in $runKeys) {
         $startup.Add([pscustomobject]@{ Name = $prop.Trim(); Scope = $k.Scope; Command = [string]$item.GetValue($prop) })
     }
 }
-foreach ($f in @(@{ Scope = 'Startup folder (user)';      Path = [Environment]::GetFolderPath('Startup') },
-                 @{ Scope = 'Startup folder (all users)'; Path = [Environment]::GetFolderPath('CommonStartup') })) {
+# DoNotVerify: without it .NET returns an empty path for a Startup folder that doesn't exist, which
+# Get-ChildItem refuses with an error; a missing folder's path is skipped quietly.
+foreach ($f in @(@{ Scope = 'Startup folder (user)';      Path = [Environment]::GetFolderPath('Startup', 'DoNotVerify') },
+                 @{ Scope = 'Startup folder (all users)'; Path = [Environment]::GetFolderPath('CommonStartup', 'DoNotVerify') })) {
     Get-ChildItem -LiteralPath $f.Path -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } |
         ForEach-Object { $startup.Add([pscustomobject]@{ Name = $_.BaseName; Scope = $f.Scope; Command = $_.Name }) }
 }
