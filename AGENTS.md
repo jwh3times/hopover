@@ -71,8 +71,11 @@ Release helpers:
 
 ```bash
 node scripts/next-version.mjs                # the version the next merge to main will mint
-node scripts/stamp-changelog.mjs --dry-run   # the sections the release workflow would stamp
+node scripts/stamp-changelog.mjs --dry-run   # on main, the sections the release workflow would stamp
 ```
+
+On a branch the dry run's sections and versions differ from the merge's: preview a branch's
+release as [docs/agents/merging.md](docs/agents/merging.md) says.
 
 Slower checks, run by hand when a change touches what they cover:
 

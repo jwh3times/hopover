@@ -3,6 +3,38 @@
 From an open pull request to a merged release. What CI runs is in `open-pr.md`; this file holds
 the steps around a merge.
 
+## Previewing a branch's release
+
+`node scripts/stamp-changelog.mjs --dry-run` is exact only on `main`. It walks
+`git rev-list --first-parent HEAD` back to the newest tag and makes every commit on that walk a
+release of its own, and it reads each fragment as the commit that added it left it, never from the
+working tree. Run on a branch, it differs from the merge in each of these ways:
+
+- An uncommitted fragment shows nothing, and a fragment edited by a later commit shows its first
+  text.
+- Each of the branch's commits is a release of its own, oldest first, with its version computed
+  from `VERSION` at that commit, so the versions run ahead of the one the merge mints. A merge of
+  `main` into the branch is one more such release.
+- A commit that added no fragment gets a `### Changed` bullet made from its subject. The merge has
+  one section, holding every fragment the branch added, and gets a bullet from its PR title only
+  when the branch added none.
+
+For an exact preview, stamp a scratch merge of the committed branch into a fresh `main`, as the
+release workflow will see it. From the repository root:
+
+```bash
+git fetch origin
+git worktree add --detach ../hopover-preview origin/main
+git -C ../hopover-preview merge --no-ff --no-edit <branch>
+node ../hopover-preview/scripts/stamp-changelog.mjs --dry-run
+git worktree remove --force ../hopover-preview
+```
+
+It prints one section, with the version the merge mints if no other PR merges first. It needs the
+network, to fetch the tags it counts from; with no fragment, its bullet is the scratch merge's
+`Merge branch` subject, not the PR title. A merge on `main` still waiting for its stamp shows as a
+section of its own, and a merge that conflicts means the branch needs `main` first.
+
 ## Before merging
 
 - **Bound every wait on checks.** A check can stay `pending` in `gh pr checks` after its job
