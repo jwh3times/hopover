@@ -83,7 +83,7 @@ class Extras:
         print(f"  {name:<34} {status:<10} {entry['SizeMB']:>8} MB  {note}")
         return entry
 
-    def file_list(self, name, root, rel_paths, restore_to, note):
+    def file_list(self, name, root, rel_paths, restore_to, note, kind="files"):
         """Zips the files `rel_paths` (relative to `root`, with /), stored at those paths."""
         if not self.wanted(name):
             return
@@ -95,13 +95,28 @@ class Extras:
             size = sum(
                 (Path(root) / r).stat().st_size for r in rel_paths if (Path(root) / r).is_file()
             )
-            self.save(name, "files", file, restore_to, len(rel_paths), "listed", note, size)
+            self.save(name, kind, file, restore_to, len(rel_paths), "listed", note, size)
             return
         archived, failed = zip_files(self.dest / file, root, rel_paths)
         status = "ok" if not failed else "PARTIAL" if archived else "FAILED"
-        if status == "PARTIAL":
-            note = f"{archived} of {len(rel_paths)} files archived; {note}"
-        self.save(name, "files", file, restore_to, len(rel_paths), status, note)
+        if failed:
+            note = "; ".join(filter(None, [f"{archived} of {len(rel_paths)} files archived", note]))
+        self.save(name, kind, file, restore_to, len(rel_paths), status, note)
+
+    def folder(self, name, source, restore_to):
+        """Zips the folder `source` so it extracts as <its name>/... under its parent."""
+        if not self.wanted(name):
+            return
+        source = Path(source)
+        if not source.is_dir():
+            self.save(name, "folder", None, restore_to, 0, "skipped", "not found")
+            return
+        files = all_files(source)
+        if not files:
+            self.save(name, "folder", None, restore_to, 0, "skipped", "empty")
+            return
+        rel = [f.relative_to(source.parent).as_posix() for f in files]
+        self.file_list(name, source.parent, rel, restore_to, "", kind="folder")
 
     def write(self):
         items = [self.entries[k] for k in sorted(self.entries, key=str.lower)]
@@ -136,6 +151,24 @@ def zip_files(archive, root, rel_paths):
             except OSError:
                 failed += 1
     return archived, failed
+
+
+def all_files(folder):
+    """Every file under `folder`, not following links to other folders, and leaving out what
+    isn't a file (an ssh agent's socket, say)."""
+    found = []
+    for p in sorted(children(folder)):
+        if p.is_dir() and not p.is_symlink():
+            found += all_files(p)
+        elif p.is_file():
+            found.append(p)
+    return found
+
+
+# The optional app-data items, which only a Backup that includes passwords and keys adds
+# (`include`, as New-Backup.ps1 adds $SecretAppData): their name, folder under the home folder and
+# where they restore to.
+OPTIONAL_APP_DATA = (("app-ssh", ".ssh", "~/.ssh"),)
 
 
 def folder_files(top, dev_root):
@@ -266,16 +299,29 @@ def docker_volumes(ex, run):
 
 
 def backup_extras(
-    destination, dev_root, settings_dir, list_only=False, only=("*",), use_only=(), run=run_command
+    destination,
+    dev_root,
+    settings_dir,
+    home=None,
+    include=(),
+    list_only=False,
+    only=("*",),
+    use_only=(),
+    run=run_command,
 ):
-    """Archives the extras into `destination` and writes its manifest.json and README.md. Returns
-    the names of the items that need attention (failed, partly archived or not run)."""
+    """Archives the extras into `destination` and writes its manifest.json and README.md, with
+    the optional items `include` names (wildcards) from `home`. Returns the names of the items that
+    need attention (failed, partly archived or not run)."""
     dest = Path(destination)
     dest.mkdir(parents=True, exist_ok=True)
     ex = Extras(dest, only, list_only)
     dev_root = Path(dev_root)
     use_only = [str(u).replace("\\", "/") for u in use_only]
     print(f"Backing up to {dest}")
+    home = Path(home) if home else Path.home()
+    for name, folder, restore_to in OPTIONAL_APP_DATA:
+        if any(fnmatchcase(name, p.lower()) for p in include):  # names are lowercase
+            ex.folder(name, home / folder, restore_to)
     if dev_root.is_dir():
         restore_to = dev_root.as_posix().rstrip("/") + "/"
         for top in sorted(p for p in children(dev_root) if p.is_dir() and not is_repo(p)):
@@ -326,6 +372,11 @@ def main(argv=None):
         "--list-only", action="store_true", help="list each item and its size; archive nothing"
     )
     p.add_argument(
+        "--include",
+        action="append",
+        help="an optional item to add, such as app-ssh, which holds keys (repeatable)",
+    )
+    p.add_argument(
         "--only", action="append", help="only the items matching this wildcard (repeatable)"
     )
     args = p.parse_args(argv)
@@ -335,6 +386,7 @@ def main(argv=None):
         dev_root=opts.dev_root,
         settings_dir=args.settings,
         list_only=args.list_only,
+        include=args.include or [],
         only=args.only or ["*"],
         use_only=opts.use_only,
     )

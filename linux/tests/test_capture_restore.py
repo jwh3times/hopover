@@ -28,6 +28,7 @@ import extras  # noqa: E402
 import restore_linux  # noqa: E402
 
 NPM_TOKEN = "npm_" + "Q1w2E3r4T5y6U7i8O9p0A1s2D3f4G5h6"
+GH_TOKEN = "ghp_" + "Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2"
 
 
 class RoundTrip(unittest.TestCase):
@@ -78,6 +79,9 @@ class RoundTrip(unittest.TestCase):
         self.write(h / ".claude/settings.json", "{}\n")
         self.write(h / ".claude/projects/-work-app/memory/MEMORY.md", "- a fact\n")
         self.write(h / ".codex/config.toml", 'model = "gpt"\n')
+        self.write(h / ".bashrc", f"export GITHUB_TOKEN={GH_TOKEN}\n")
+        self.write(h / ".ssh/id_ed25519", "a private key\n")
+        self.write(h / ".ssh/id_ed25519.pub", "a public key\n")
         self.write(d / "notes/plan.txt", "a plan\n")
         app = d / "app"
         app.mkdir()
@@ -109,8 +113,15 @@ class RoundTrip(unittest.TestCase):
             run=self.run_tool,
         )
         self.assertEqual(leaks, [])
+        # A Backup that includes passwords and keys adds the .ssh folder, as New-Backup.ps1 adds
+        # $SecretAppData.
         extras.backup_extras(
-            self.staging / "extras", dev_root=self.old_dev, settings_dir=settings, run=self.run_tool
+            self.staging / "extras",
+            dev_root=self.old_dev,
+            settings_dir=settings,
+            home=self.old_home,
+            include=["app-ssh"],
+            run=self.run_tool,
         )
         # What make_backup writes into the staging tree before it packs it.
         backup.write_manifest(self.staging, True, True, ["settings", "extras"], [])
@@ -165,6 +176,41 @@ class RoundTrip(unittest.TestCase):
         self.assertEqual((self.new_dev / "app/.env").read_text(encoding="utf-8"), "KEY=1\n")
         patches = self.new_dev / "_restored-patches"
         self.assertIn("+changed", (patches / "app.patch").read_text(encoding="utf-8"))
+
+    def test_the_linux_restore_puts_back_the_passwords_and_keys(self):
+        self.old_pc()
+        self.capture()
+        ctx = self.ctx()
+        restore_linux.step_env_user(ctx)
+        restore_linux.step_git_config(ctx)
+        n = self.new_home
+        self.assertIn(
+            f"export GITHUB_TOKEN={GH_TOKEN}",
+            (n / ".config/hopover/secret-env.sh").read_text(encoding="utf-8"),
+        )
+        self.assertEqual((n / ".ssh/id_ed25519").read_text(encoding="utf-8"), "a private key\n")
+        self.assertEqual((n / ".ssh/id_ed25519.pub").read_text(encoding="utf-8"), "a public key\n")
+        if os.name == "posix":
+            self.assertEqual((n / ".ssh/id_ed25519").stat().st_mode & 0o777, 0o600)
+
+    def test_a_backup_without_passwords_and_keys_holds_none_of_them(self):
+        self.old_pc()
+        self.capture()
+        backup.remove_secrets(self.staging)
+        for f in self.staging.rglob("*"):
+            if not f.is_file():
+                continue
+            if f.suffix == ".zip":
+                with zipfile.ZipFile(f) as z:
+                    texts = [z.read(i).decode("utf-8", "replace") for i in z.namelist()]
+            else:
+                texts = [f.read_text(encoding="utf-8", errors="replace")]
+            for text in texts:
+                self.assertNotIn(GH_TOKEN, text, f)
+                self.assertNotIn(NPM_TOKEN, text, f)
+                self.assertNotIn("a private key", text, f)
+        self.assertFalse((self.staging / "extras/app-ssh.zip").exists())
+        self.assertFalse((self.staging / "secrets").exists())
 
     def test_the_repos_step_would_clone_each_repo_into_the_new_dev_root(self):
         self.old_pc()

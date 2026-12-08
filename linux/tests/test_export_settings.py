@@ -9,6 +9,7 @@ Standard library only, like the module:
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -501,6 +502,159 @@ class PasswordsAndKeys(unittest.TestCase):
                 export_settings.export(
                     out, home=m.home, dev_root=m.dev, secrets_dir=part, run=m.run
                 )
+
+
+class SecretVariables(unittest.TestCase):
+    """The secret environment variables a shell startup file exports: named in the export, with
+    their values only in the passwords and keys part, as Export-Settings.ps1 keeps Windows' user
+    variables."""
+
+    def env(self, m):
+        return json.loads(m.read("windows/env-user.json"))
+
+    def held(self, m):
+        return json.loads((m.secrets / "env-user.json").read_text(encoding="utf-8"))
+
+    def test_names_a_secret_variable_and_keeps_its_value_in_the_secrets_part(self):
+        m = Machine(self)
+        m.file(".bashrc", f"alias ll='ls -l'\nexport GITHUB_TOKEN={GH_TOKEN}\nexport EDITOR=vim\n")
+        m.export(secrets=True)
+        self.assertEqual(self.env(m), {"Variables": {}, "SecretNames": ["GITHUB_TOKEN"]})
+        self.assertEqual(self.held(m), {"Variables": {"GITHUB_TOKEN": GH_TOKEN}})
+        self.assertIn("`GITHUB_TOKEN`", m.read("README.md"))
+        for f in m.out.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(GH_TOKEN, f.read_text(encoding="utf-8"), f)
+
+    def test_finds_a_secret_by_its_value_whatever_its_name(self):
+        m = Machine(self)
+        value = "Ab12Cd34Ef56Gh78Ij90Kl12"
+        m.file(".zshrc", f"export SERVICE_THING={value}\nexport GOPATH=/home/me/go\n")
+        m.export(secrets=True)
+        self.assertEqual(self.env(m)["SecretNames"], ["SERVICE_THING"])
+        self.assertEqual(self.held(m)["Variables"], {"SERVICE_THING": value})
+
+    def test_names_a_secret_set_from_a_command_or_another_variable_without_a_value(self):
+        m = Machine(self)
+        m.file(
+            ".bashrc",
+            'export API_TOKEN="$(pass show api)"\n'
+            "export DB_PASSWORD=$OTHER\n"
+            "export NPM_KEY=`cat ~/.npmkey`\n",
+        )
+        m.export(secrets=True)
+        self.assertEqual(self.env(m)["SecretNames"], ["API_TOKEN", "DB_PASSWORD", "NPM_KEY"])
+        self.assertFalse((m.secrets / "env-user.json").exists())
+
+    def test_reads_quoted_values_environment_d_and_a_restores_own_file(self):
+        m = Machine(self)
+        m.file(".config/environment.d/50-keys.conf", "OPENAI_API_KEY=sk-from-environment-d\n")
+        # As restore_linux.py's write_secret_env quotes a value with a single quote in it.
+        m.file(
+            ".config/hopover/secret-env.sh",
+            "export SMTP_PASSWORD='it'\"'\"'s a secret'\nexport GH_PAT=\"double quoted pat\"\n",
+        )
+        m.file(
+            ".profile", "export SMTP_PASSWORD=older # a comment\nexport DB_PASS=a#b # c\nAPI_KEY=\n"
+        )
+        m.export(secrets=True)
+        self.assertEqual(
+            self.held(m)["Variables"],
+            {
+                "DB_PASS": "a#b",
+                "GH_PAT": "double quoted pat",
+                "OPENAI_API_KEY": "sk-from-environment-d",
+                "SMTP_PASSWORD": "it's a secret",
+            },
+        )
+        self.assertNotIn("API_KEY", self.env(m)["SecretNames"])
+
+    def test_reads_values_as_the_shell_does(self):
+        m = Machine(self)
+        m.file(
+            ".bashrc",
+            f"export GITHUB_TOKEN={GH_TOKEN}; echo hi\n"
+            "export EDITOR=vim SMTP_PASSWORD=two-on-a-line\n"
+            'export DB_PASS="a\\$b" && true\n'
+            "MAIL_PWD=set-then-exported\nexport MAIL_PWD\n",
+        )
+        m.file(".config/environment.d/60.conf", "# a comment\nNPM_TOKEN=not #a comment\n")
+        m.export(secrets=True)
+        self.assertEqual(
+            self.held(m)["Variables"],
+            {
+                "DB_PASS": "a$b",
+                "GITHUB_TOKEN": GH_TOKEN,
+                "MAIL_PWD": "set-then-exported",
+                "NPM_TOKEN": "not #a comment",
+                "SMTP_PASSWORD": "two-on-a-line",
+            },
+        )
+
+    def test_reads_declare_x_and_keeps_a_value_a_command_prefix_does_not_change(self):
+        m = Machine(self)
+        m.file(
+            ".bashrc",
+            "declare -x GH_PAT=from-declare\ntypeset -x NPM_PASS=from-typeset\n"
+            "export GH_TOKEN=real\nGH_TOKEN=for-one-command git push\n"
+            "export API_KEY=\n"
+            "export GREETING=abcdefghijklmnopqrstuvwxyz\n",
+        )
+        m.export(secrets=True)
+        self.assertEqual(
+            self.held(m)["Variables"],
+            {"GH_PAT": "from-declare", "GH_TOKEN": "real", "NPM_PASS": "from-typeset"},
+        )
+        # Set to nothing, API_KEY has no secret to carry; a long word with no digit isn't a token.
+        self.assertEqual(self.env(m)["SecretNames"], ["GH_PAT", "GH_TOKEN", "NPM_PASS"])
+
+    def test_the_leak_scan_takes_out_a_copied_file_holding_a_secret_variables_value(self):
+        m = Machine(self)
+        value = "Ab12Cd34Ef56Gh78Ij90Kl12"
+        m.file(".profile", f"export SERVICE_THING={value}\n")
+        m.file(".claude/CLAUDE.md", f"# Mine\nThe service answers to {value}.\n")
+        self.assertEqual(m.export(secrets=True), ["claude/CLAUDE.md"])
+        self.assertIn(value, (m.secrets / "settings/claude/CLAUDE.md").read_text(encoding="utf-8"))
+        for f in m.out.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(value, f.read_text(encoding="utf-8"), f)
+
+    def test_leaves_out_what_the_shell_does_not_export(self):
+        m = Machine(self)
+        m.file(
+            ".bashrc",
+            "login() {\n  password=only-a-local\n}\n"
+            "GH_TOKEN=for-one-command git push\n"
+            "echo export API_TOKEN=in-a-string\n",
+        )
+        m.export(secrets=True)
+        self.assertEqual(self.env(m)["SecretNames"], [])
+
+    def test_matches_export_settings_ps1s_tests(self):
+        ps1 = (Path(__file__).resolve().parents[2] / "Export-Settings.ps1").read_text(
+            encoding="utf-8"
+        )
+        name = re.search(r"function Test-SecretName.*?\n}", ps1, re.S).group(0)
+        value = re.search(r"function Test-SecretValue.*?\n}", ps1, re.S).group(0)
+        self.assertIn(f"'(?i){export_settings.SECRET_NAME_END}'", name)
+        self.assertIn("-ge 24", value)
+        for pattern in export_settings.SECRET_VALUE_SHAPE:
+            self.assertIn(f"'{pattern}'", value)
+
+    def test_leaves_out_variables_that_are_not_secret(self):
+        m = Machine(self)
+        m.file(".profile", "export EDITOR=vim\nPATH=$HOME/bin:$PATH\nexport LANG=en_US.UTF-8\n")
+        m.export(secrets=True)
+        self.assertEqual(self.env(m), {"Variables": {}, "SecretNames": []})
+        self.assertFalse((m.secrets / "env-user.json").exists())
+        self.assertIn("_none_", m.read("README.md"))
+
+    def test_without_a_secrets_part_names_it_only(self):
+        m = Machine(self)
+        m.file(".profile", f"export GITHUB_TOKEN={GH_TOKEN}\n")
+        m.export()
+        self.assertEqual(self.env(m)["SecretNames"], ["GITHUB_TOKEN"])
+        self.assertFalse(m.secrets.exists())
 
 
 class LeakScan(unittest.TestCase):
