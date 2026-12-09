@@ -9,6 +9,7 @@ library only, like the module:
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -53,6 +54,8 @@ class Machine:
         self.docker_up = False
         self.volumes = []
         self.docker_runs = []
+        self.home = self.root / "home"
+        self.home.mkdir()
 
     def file(self, rel, text="x\n"):
         p = self.dev / rel
@@ -111,7 +114,12 @@ class Machine:
                 json.dumps(self.repos), encoding="utf-8"
             )
         return extras.backup_extras(
-            self.dest, dev_root=self.dev, settings_dir=self.settings, run=self.run, **kw
+            self.dest,
+            dev_root=self.dev,
+            settings_dir=self.settings,
+            home=self.home,
+            run=self.run,
+            **kw,
         )
 
     def items(self):
@@ -226,6 +234,75 @@ class Uncommitted(unittest.TestCase):
         self.assertEqual(item["Status"], "skipped")
         self.assertEqual(item["Note"], "no uncommitted changes")
         self.assertFalse((m.dest / "dev-uncommitted.zip").exists())
+
+
+class SshKeys(unittest.TestCase):
+    """app-ssh, the .ssh folder: an optional item, which only a Backup that includes passwords and
+    keys adds (`include`), as New-Backup.ps1 adds $SecretAppData to Backup-Extras.ps1."""
+
+    def ssh(self, m):
+        for name in ("id_ed25519", "id_ed25519.pub", "config", "known_hosts"):
+            p = m.home / ".ssh" / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(name + "\n", encoding="utf-8", newline="\n")
+
+    def test_archives_the_ssh_folder_when_included(self):
+        m = Machine(self)
+        self.ssh(m)
+        m.backup(include=["app-ssh"])
+        item = m.items()["app-ssh"]
+        self.assertEqual(item["Status"], "ok")
+        self.assertEqual(item["Kind"], "folder")
+        self.assertEqual(item["File"], "app-ssh.zip")
+        self.assertEqual(item["Files"], 4)
+        self.assertEqual(item["RestoreTo"], "~/.ssh")
+        self.assertEqual(
+            m.zipped("app-ssh"),
+            [".ssh/config", ".ssh/id_ed25519", ".ssh/id_ed25519.pub", ".ssh/known_hosts"],
+        )
+
+    def test_leaves_it_out_unless_included(self):
+        m = Machine(self)
+        self.ssh(m)
+        m.backup()
+        self.assertNotIn("app-ssh", m.items())
+        self.assertFalse((m.dest / "app-ssh.zip").exists())
+
+    def test_offers_the_optional_items_lib_backup_ps1_adds_with_passwords_and_keys(self):
+        ps1 = (Path(__file__).resolve().parents[2] / "lib" / "Backup.ps1").read_text(
+            encoding="utf-8"
+        )
+        listed = re.search(r"^\$SecretAppData = @\(([^)]*)\)", ps1, re.M).group(1)
+        self.assertEqual(
+            sorted(re.findall(r"'([^']+)'", listed)),
+            sorted(name for name, _, _ in extras.OPTIONAL_APP_DATA),
+        )
+
+    def test_says_when_the_ssh_folder_is_empty(self):
+        m = Machine(self)
+        (m.home / ".ssh").mkdir()
+        m.backup(include=["app-ssh"])
+        self.assertEqual(m.items()["app-ssh"]["Status"], "skipped")
+        self.assertEqual(m.items()["app-ssh"]["Note"], "empty")
+        self.assertFalse((m.dest / "app-ssh.zip").exists())
+
+    def test_says_when_there_is_no_ssh_folder(self):
+        m = Machine(self)
+        m.backup(include=["app-*"])
+        self.assertEqual(m.items()["app-ssh"]["Status"], "skipped")
+        self.assertEqual(m.items()["app-ssh"]["Note"], "not found")
+
+    def test_lists_it_with_its_size_in_a_scan(self):
+        m = Machine(self)
+        self.ssh(m)
+        m.backup(include=["app-ssh"], list_only=True)
+        item = m.items()["app-ssh"]
+        self.assertEqual(item["Status"], "listed")
+        self.assertEqual(
+            item["Bytes"],
+            sum(len(n) + 1 for n in ("id_ed25519", "id_ed25519.pub", "config", "known_hosts")),
+        )
+        self.assertFalse((m.dest / "app-ssh.zip").exists())
 
 
 class DockerVolumes(unittest.TestCase):

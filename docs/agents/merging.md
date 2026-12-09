@@ -95,3 +95,8 @@ merge commit, creates the GitHub Release and attaches `hopover-<version>.zip`. C
 ## Release workflow
 
 `release.yml`
+
+## Deploys
+
+none: nothing deploys from `main`; the release workflow's own run (the tag, the GitHub Release
+and its zip) is what a merge starts.

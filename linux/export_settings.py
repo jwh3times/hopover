@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """export_settings.py: the settings export of a Back up on Linux, the developer items of
 Export-Settings.ps1: git config, package-manager lists, Docker's volumes, VS Code, Claude Code
-and Codex config, and a report of the repos under the dev root and what isn't safely in git.
+and Codex config, a report of the repos under the dev root and what isn't safely in git, and the
+secret environment variables the user's environment.d files and shell startup files export, by
+name (windows/env-user.json).
 Python 3.10+, standard library only:
 
     python3 linux/export_settings.py --out <folder> [--secrets-dir <folder>]
@@ -13,8 +15,9 @@ Secrets are never written to the output: known secret keys and token shapes in c
 replaced with <redacted>, and a final scan deletes any output file that still holds a known secret
 value, as Export-Settings.ps1 does. With --secrets-dir, for an encrypted Backup that includes
 passwords and keys, the original of every file it redacted is saved there too, under settings/
-at its redacted copy's path. Sign-in sessions and credential stores (~/.claude/.credentials.json,
-~/.codex/auth.json, ~/.codex/secrets, browser profiles, the keyring) are never captured."""
+at its redacted copy's path, and the secret variables' values in its env-user.json. Sign-in
+sessions and credential stores (~/.claude/.credentials.json, ~/.codex/auth.json, ~/.codex/secrets,
+browser profiles, the keyring) are never captured."""
 
 import argparse
 import json
@@ -151,6 +154,7 @@ class Export:
         self.redactor = Redactor()
         self.notes = []
         self.secret_files = 0
+        self.withheld_env = []
 
     def note(self, section, item, status):
         self.notes.append((section, item, status))
@@ -273,6 +277,7 @@ def export(out_dir, home, dev_root, repo_depth=3, use_only=(), secrets_dir=None,
     home = Path(home)
     ex = Export(out, secrets_dir)
 
+    export_secret_variables(ex, home)
     ex.copy(home / ".gitconfig", "dev/gitconfig", "Dev tools")
     code, excludes = run(["git", "config", "--global", "core.excludesfile"])
     excludes = excludes.strip()
@@ -847,6 +852,182 @@ def export_repos(ex, dev_root, repo_depth, use_only, run):
     )
 
 
+# The files that set a user's environment, read in this order, so a later one's value wins:
+# systemd's environment.d files, the shell startup files, then the file a Hopover restore writes
+# secret variables to (~/.profile reads it).
+STARTUP_FILES = (
+    ".profile",
+    ".bash_profile",
+    ".bash_login",
+    ".bashrc",
+    ".zshenv",
+    ".zprofile",
+    ".zshrc",
+)
+VARIABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=")
+# Test-SecretName's ending and Test-SecretValue's shape (no path or URL characters, then only the
+# characters a token has) in Export-Settings.ps1; change them together.
+SECRET_NAME_END = r"(^|_)(KEY|PAT|PASS|PWD)$"
+SECRET_VALUE_SHAPE = (r"[\\/\s;:]", r"^[A-Za-z0-9_\-\.=+]+$")
+
+
+def is_secret_name(name):
+    """Test-SecretName in Export-Settings.ps1."""
+    return bool(re.search(SECRET_KEY, name, re.I) or re.search(SECRET_NAME_END, name, re.I))
+
+
+def is_secret_value(value):
+    """Test-SecretValue in Export-Settings.ps1: long, unbroken, mixed letters and digits, and not a
+    path or URL, so probably a token."""
+    path_or_url, token = SECRET_VALUE_SHAPE
+    return (
+        len(value) >= 24
+        and not re.search(path_or_url, value)
+        and re.search(token, value) is not None
+        and re.search(r"\d", value) is not None
+        and re.search(r"[A-Za-z]", value) is not None
+    )
+
+
+def shell_words(line):
+    """The words of the first command on a shell line, before a ;, &, | or comment: each as (its
+    text as written, the value the shell gives it), the value None when the shell would expand
+    something in it ($VAR, $(...), a backtick). A word whose quote doesn't close on the line is
+    left out."""
+    words = []
+    start, value, quote, expands = None, "", None, False
+    i, n = 0, len(line)
+    while i < n:
+        c = line[i]
+        if start is None:
+            if c.isspace():
+                i += 1
+                continue
+            if c == "#" or c in ";&|":
+                break
+            start = i
+        if quote == "'":
+            if c == "'":
+                quote = None
+            else:
+                value += c
+        elif quote == '"' and c == '"':
+            quote = None
+        elif c == "\\" and i + 1 < n:
+            # Inside double quotes a backslash escapes only $ ` " and itself.
+            if quote == '"' and line[i + 1] not in '$`"\\':
+                value += c
+            else:
+                i += 1
+                value += line[i]
+        elif c in "$`":
+            expands = True
+            value += c
+        elif quote is None and c in "'\"":
+            quote = c
+        elif quote is None and (c.isspace() or c in ";&|"):
+            words.append((line[start:i], None if expands else value))
+            start, value, expands = None, "", False
+            if c in ";&|":
+                return words
+        else:
+            value += c
+        i += 1
+    if start is not None and quote is None:
+        words.append((line[start:], None if expands else value))
+    return words
+
+
+def shell_assignments(line):
+    """What one shell line sets: (name, value, exported) for each variable it assigns or exports,
+    the value None when it isn't a literal and ... when the line only exports the name. A line that
+    runs a command with an assignment before it (GH_TOKEN=x git push) sets nothing that lasts."""
+    words = shell_words(line)
+    if not words:
+        return []
+    first = words[0][1]
+    exports = first == "export" or (
+        first in ("declare", "typeset")
+        and any(w[1] and w[1].startswith("-") and "x" in w[1] for w in words[1:])
+    )
+    if exports:
+        args = [w for w in words[1:] if not w[0].startswith("-")]
+    elif all(ASSIGNMENT.match(w[0]) for w in words):
+        args = words
+    else:
+        return []
+    found = []
+    for raw, value in args:
+        m = ASSIGNMENT.match(raw)
+        if m:
+            name = m.group(1)
+            found.append((name, None if value is None else value[len(name) + 1 :], exports))
+        elif exports and VARIABLE_NAME.fullmatch(raw):
+            found.append((raw, ..., True))
+    return found
+
+
+def startup_variables(home):
+    """The variables the startup files export, name to value (None when the value isn't a literal),
+    the last assignment winning."""
+    home = Path(home)
+    assigned, exported = {}, set()
+    conf = home / ".config" / "environment.d"
+    for f in sorted(conf.glob("*.conf")) if conf.is_dir() else []:
+        # environment.d(5): KEY=VALUE lines, # only at a line's start, $ expanding a variable.
+        for line in read_text(f).splitlines():
+            m = ASSIGNMENT.match(line.strip())
+            if m and not line.lstrip().startswith("#"):
+                value = line.strip()[m.end() :]
+                assigned[m.group(1)] = None if "$" in value else value
+                exported.add(m.group(1))
+    shell = [home / f for f in STARTUP_FILES] + [home / ".config" / "hopover" / "secret-env.sh"]
+    for f in shell:
+        if not f.is_file():
+            continue
+        for line in read_text(f).splitlines():
+            for name, value, exports in shell_assignments(line):
+                if value is not ...:
+                    assigned[name] = value
+                if exports:
+                    exported.add(name)
+    return {name: value for name, value in assigned.items() if name in exported}
+
+
+def export_secret_variables(ex, home):
+    """windows/env-user.json, where both restores read the user's secret variables: each secret
+    one's name, and its value only in the passwords and keys part (env-user.json there), as
+    Export-Settings.ps1 writes Windows' User scope. Its Variables are left empty: the non-secret
+    ones are this PC's own paths and tools, which a Windows restore would set as they are."""
+    nl = "\n"
+    names, values = [], {}
+    for name, value in startup_variables(home).items():
+        if value == "":
+            continue  # set to nothing: no secret to carry or to set again
+        if is_secret_name(name) or (value is not None and is_secret_value(value)):
+            names.append(name)
+            if value:
+                values[name] = value
+                ex.redactor.add(value)
+    names.sort()
+    ex.withheld_env = names
+    md = f"# User environment variables{nl}{nl}"
+    md += f"The secret variables your shell's startup files set. Their values are withheld; set them from your password manager.{nl}{nl}"
+    md += "".join(f"- `{n}`: _secret: value withheld_{nl}" for n in names) or f"_None found._{nl}"
+    ex.write_out("windows/env-user.md", md)
+    ex.write_out(
+        "windows/env-user.json", json.dumps({"Variables": {}, "SecretNames": names}, indent=2) + nl
+    )
+    if ex.secrets_dir and values:
+        ex.write_secret(
+            "env-user.json",
+            json.dumps({"Variables": dict(sorted(values.items()))}, indent=2, ensure_ascii=False)
+            + nl,
+        )
+    ex.note("Environment", "windows/env-user.md", f"{len(names)} secret value(s) withheld")
+
+
 def write_readme(ex, leaks):
     nl = "\n"
     md = f"# Exported settings{nl}{nl}"
@@ -854,8 +1035,10 @@ def write_readme(ex, leaks):
     md += f"Start with **dev/repos.md** (work that would be lost) and **CHECKLIST.md** in the tool folder.{nl}{nl}"
     md += f"## Secrets{nl}{nl}"
     md += f"- Values redacted from copied files: **{ex.redactor.hits}**{nl}"
+    md += f"- Environment variables withheld by name (keep their values in your password manager):{nl}"
+    md += "".join(f"  - `{n}`{nl}" for n in ex.withheld_env) or f"  - _none_{nl}"
     if ex.secrets_dir:
-        md += f"- Passwords and keys: this Backup also keeps the originals of the redacted files in a part of its own ({ex.secret_files} file(s)), which the restore puts back.{nl}"
+        md += f"- Passwords and keys: this Backup also keeps the values withheld above and the originals of the redacted files in a part of its own ({ex.secret_files} file(s)), which the restore puts back.{nl}"
     if leaks:
         md += f"{nl}**Leak scan removed these files because they still contained a secret value. Check them by hand:**{nl}"
         md += "".join(f"- {rel}{nl}" for rel in leaks)
@@ -869,7 +1052,7 @@ def write_readme(ex, leaks):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--out", required=True, help="the folder to export into (rebuilt each run)")
-    p.add_argument("--secrets-dir", help="also keep the originals of redacted files here")
+    p.add_argument("--secrets-dir", help="also keep secret values and redacted originals here")
     p.add_argument(
         "--dev-root", help="the folder of your git checkouts (default: the linux.devRoot option)"
     )
