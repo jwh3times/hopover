@@ -626,7 +626,7 @@ const MSG = {
   'name-invalid': () => 'A Backup\'s name can\'t contain any of \\ / : * ? " < > |, or start or end with a dot.',
   'destination-missing': () => 'Choose where to save the Backup.',
   'destination-not-found': d => `${d.path} isn't there. Connect the drive, or choose another folder.`,
-  'destination-not-whole': d => `Give the whole folder, starting with its drive: for example E:\\ or E:\\Backups, not "${d.path}".`,
+  'destination-not-whole': d => onLinux() ? `Give the whole folder, starting with /: for example /media/you/USB, not "${d.path}".` : `Give the whole folder, starting with its drive: for example E:\\ or E:\\Backups, not "${d.path}".`,
   'backup-exists': d => `There is already a Backup called "${d.name}" in ${d.path}. Choose another name.`,
   'password-too-short': () => 'The password needs at least 8 characters.',
   'passwords-differ': () => 'The two passwords are different.',
@@ -696,8 +696,11 @@ const MSG = {
     : 'Windows asks for administrator rights once, as the restore starts: choose Yes. Hopover then restores the drivers and Windows settings, your apps and their settings, then the app data that needs the apps installed first.',
   'restore-intro': () => onLinux() ? 'Hopover puts a Windows PC\'s Backup onto this Linux install: the Linux versions of your apps, their settings, and your developer setup. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.'
     : 'Hopover puts a Backup onto this PC: your apps, their settings and data, and Windows\' settings. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.',
-  'linux-restore-only': () => 'On Linux, Hopover restores a Backup made on Windows. Backing up a Linux PC, and Check I\'m ready, come in a later version.',
+  'linux-later': () => 'On Linux, a Back up holds your apps, their settings and your developer setup. Your files, Wi-Fi and desktop settings, and Check I\'m ready, come in a later version.',
+  'linux-backup-what': () => 'Everything Hopover finds is backed up: the apps you have, their settings, and your developer setup (repos, tools and their settings). Your files, Wi-Fi and desktop settings aren\'t backed up on Linux yet.',
   'browse-title': () => 'Choose the Backup to restore',
+  'browse-folder-title': () => 'Choose where to save the Backup',
+  'browse-choose-here': () => 'Save it here',
   'browse-up': () => 'Up a folder',
   'browse-empty': () => 'No folders or 7-Zip files here.',
   'browse-place-home': () => 'Home',
@@ -1026,14 +1029,15 @@ function renderHome(...kids) { document.getElementById('homeView').replaceChildr
 function renderHomeStart(note) {
   const last = H && H.lastJob;
   const card = (title, text, onclick) => el('button', { class: 'card', onclick }, el('strong', {}, title), el('span', {}, text));
-  // On Linux the page restores a Backup made on Windows; backing up a Linux PC comes later (#33).
+  // On Linux the page backs up and restores; Check I'm ready comes later (#33).
   const linux = onLinux();
   renderHome(
     el('h2', {}, 'What would you like to do?'),
-    el('div', { class: 'sub' }, linux ? 'Moving from Windows to this Linux install: restore the Backup you made on the Windows PC.'
+    el('div', { class: 'sub' }, linux ? 'Moving to a new PC, or reinstalling this one: back up first, then restore on the new install. A Backup made on Windows restores here too.'
       : 'Moving to a new PC, or reinstalling this one: back up first, check you are ready, then restore on the new install.'),
     el('div', { class: 'cards' },
-      linux ? null : card('Back up', 'Save this PC\'s apps, settings and files into one encrypted file that you keep somewhere safe.', () => renderBackupForm()),
+      card('Back up', linux ? 'Save this PC\'s apps, their settings and your developer setup into one encrypted file that you keep somewhere safe.'
+        : 'Save this PC\'s apps, settings and files into one encrypted file that you keep somewhere safe.', () => renderBackupForm()),
       linux ? null : card('Check I\'m ready', 'Before you wipe this PC: make sure the Backup is good and somewhere the wipe won\'t reach.', () => renderReady()),
       card('Restore', 'Put a Backup onto this PC: apps, settings and files.', () => renderRestoreForm())),
     note ? el('div', { class: 'note' }, note) : null,
@@ -1042,7 +1046,7 @@ function renderHomeStart(note) {
         H.restart.runOnce ? el('button', { class: 'btn primary', onclick: confirmRestart }, t('restart-now'))
           : el('button', { class: 'btn primary', onclick: carryOn }, t('carry-on-now')),
         el('button', { class: 'btn', onclick: () => confirmStopWaiting(H.restart.job) }, 'Stop this restore…'))) : null,
-    linux ? el('div', { class: 'hint' }, t('linux-restore-only')) : null,
+    linux ? el('div', { class: 'hint' }, t('linux-later')) : null,
     todoSection(),
     last && last.status !== 'running' ? el('div', { class: 'note' },
       t('last-job', last) + ' ',
@@ -1054,11 +1058,12 @@ const when = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocale
 // Linux names files case by case; Windows doesn't.
 const samePath = (a, b) => !!a && !!b && (onLinux() ? a === b : a.toLowerCase() === b.toLowerCase());
 
-// Choose file… where there is no file dialog to show (Linux without zenity or kdialog, or without
-// a display): the page's own browser, a folder at a time from $start. $pick gets the Backup chosen.
-function browseForBackup(start, pick) {
+// Choose file… and Choose… where there is no dialog to show (Linux without zenity or kdialog, or
+// without a display): the page's own browser, a folder at a time from $start. $pick gets the Backup
+// chosen; with $folder, it is Choose… and $folder gets the folder chosen instead.
+function browseFolders(start, pick, folder) {
   const body = el('div', {}, el('div', { class: 'loading' }, 'Loading…'));
-  const box = modal(t('browse-title'), null, body);
+  const box = modal(t(folder ? 'browse-folder-title' : 'browse-title'), null, body);
   let asked = 0;   // only the folder asked for last is shown, however the answers arrive
   const open = async path => {
     const mine = ++asked;
@@ -1069,7 +1074,7 @@ function browseForBackup(start, pick) {
     const place = p => el('button', { class: 'btn small', onclick: () => open(p.path) }, p.kind === 'drive' ? p.name : t('browse-place-' + p.kind));
     const rows = [
       ...r.folders.map(f => el('div', { class: 'group-row', onclick: () => open(f.path) }, el('div', { class: 'body' }, `📁 ${f.name}`))),
-      ...r.backups.map(b => el('div', { class: 'group-row', onclick: () => { box.remove(); pick(b); } },
+      ...(folder ? [] : r.backups).map(b => el('div', { class: 'group-row', onclick: () => { box.remove(); pick(b); } },
         el('div', { class: 'body' }, el('div', {}, b.name), el('div', { class: 'hint mono' }, b.path)),
         el('span', { class: 'size' }, [when(b.modified), size(b.size)].filter(x => x).join(' · ')))),
     ];
@@ -1077,7 +1082,8 @@ function browseForBackup(start, pick) {
       el('div', { class: 'row' }, (r.places || []).map(place)),
       el('div', { class: 'row', style: 'margin-top: 8px' },
         r.parent ? el('button', { class: 'btn small', onclick: () => open(r.parent) }, t('browse-up')) : null,
-        el('span', { class: 'mono' }, r.path)),
+        el('span', { class: 'mono' }, r.path),
+        folder ? el('button', { class: 'btn small primary', onclick: () => { box.remove(); folder(r.path); } }, t('browse-choose-here')) : null),
       rows.length ? el('div', { class: 'group-rows' }, rows) : el('div', { class: 'hint' }, t('browse-empty')));
   };
   open(start);
@@ -1116,7 +1122,7 @@ function renderRestoreForm(chosen, problem) {
       const start = picked ? picked.path.replace(/[\\/][^\\/]*$/, '') : '';
       const r = await (await api('/api/pick-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start }) })).json();
       if (r.backup) { picked = r.backup; draw(); }
-      else if (r.picker === false) browseForBackup(start, b => { picked = b; draw(); });
+      else if (r.picker === false) browseFolders(start, b => { picked = b; draw(); });
     } catch (e) { say(e.message); }
     finally { choose.disabled = false; }
   } }, 'Choose file…');
@@ -1422,7 +1428,8 @@ function suggestPassphrase() {
 function renderBackupForm(values) {
   const v = values || { name: H.suggestedName || '', destination: H.suggestedDestination || '' };
   const name = el('input', { type: 'text', value: v.name, 'aria-label': 'Name' });
-  const dest = el('input', { type: 'text', value: v.destination, placeholder: 'For example E:\\  (a USB drive)', 'aria-label': 'Where to save it' });
+  const linux = onLinux();
+  const dest = el('input', { type: 'text', value: v.destination, placeholder: linux ? 'For example /media/you/USB  (a USB drive)' : 'For example E:\\  (a USB drive)', 'aria-label': 'Where to save it' });
   const pw1 = el('input', { type: 'password', autocomplete: 'new-password', 'aria-label': 'Password' });
   const pw2 = el('input', { type: 'password', autocomplete: 'new-password', 'aria-label': 'The password again' });
   const keys = el('input', { type: 'checkbox', checked: v.passwordsAndKeys !== false });
@@ -1432,7 +1439,11 @@ function renderBackupForm(values) {
   const say = text => msg.replaceChildren(text ? el('div', { class: 'error' }, text) : '');
   const choose = el('button', { class: 'btn', onclick: async () => {
     choose.disabled = true;
-    try { const r = await (await api('/api/pick-folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: dest.value }) })).json(); if (r.path) dest.value = r.path; }
+    try {
+      const r = await (await api('/api/pick-folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: dest.value }) })).json();
+      if (r.path) dest.value = r.path;
+      else if (r.picker === false) browseFolders(dest.value, null, p => { dest.value = p; });
+    }
     catch (e) { say(e.message); }
     finally { choose.disabled = false; }
   } }, 'Choose…');
@@ -1447,10 +1458,11 @@ function renderBackupForm(values) {
       followJob(r.job);
     } catch (e) { say(e.message); go.disabled = false; }
   } }, 'Back up');
-  const groups = groupsSection(go);
+  // On Linux there is no scan or Customize yet: a Back up holds everything Hopover finds.
+  const groups = linux ? el('div', { class: 'hint' }, t('linux-backup-what')) : groupsSection(go);
   renderHome(
     el('h2', {}, 'Back up'),
-    el('div', { class: 'sub' }, 'Hopover saves this PC\'s apps, settings and files into one encrypted file. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.'),
+    el('div', { class: 'sub' }, `Hopover saves this PC's ${linux ? 'apps, their settings and your developer setup' : 'apps, settings and files'} into one encrypted file. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.`),
     el('div', { class: 'form' },
       el('div', { class: 'field' }, el('label', {}, 'Name'), name, el('div', { class: 'hint' }, 'The file is called this, with .hopover.7z after it.')),
       el('div', { class: 'field' }, el('label', {}, 'Where to save it'), el('div', { class: 'row' }, dest, choose),

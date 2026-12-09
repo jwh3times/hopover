@@ -1,0 +1,293 @@
+"""backup_job.py: makes a Backup of this Linux PC in one go, as Back up on Hopover's page runs it
+(linux/hopover_server.py), the way New-Backup.ps1 does on Windows. It captures into a staging
+folder only you can read: the apps (linux/apps.py, listed in hopover.json by catalog key), the
+settings export (linux/export_settings.py) and the extras (linux/extras.py), with the data folder's
+Options and notes. Then it packs the lot with linux/backup.py into <name>.hopover.7z, AES-256
+encrypted with its file names hidden, and removes the staging folder.
+
+    python3 linux/backup_job.py --destination "/media/me/USB" --name "Laptop 2026-12-08"
+
+It reads the password from standard input (the page pipes it in), or asks for it twice. An
+encrypted Backup includes your passwords and keys, as on Windows: the values of secret environment
+variables, the tokens the settings export redacts, gitignored local files and your ~/.ssh, in a
+part of their own. --no-passwords-and-keys leaves them out. Your files and Wi-Fi aren't captured on
+Linux yet, and nor are desktop settings.
+
+Options:
+    --destination           the folder to save the Backup in
+    --name                  the Backup's name (default: "<PC name> <yyyy-mm-dd>")
+    --no-passwords-and-keys leave passwords and keys out
+    --steps a,b             capture only these: catalog, settings, extras (default: all)
+    --staging-dir           where to build it first (default: the system's temporary folder)
+    --data                  data folder (default: $HOPOVER_DATA, else <tool>/data)
+    --event-log             append progress events to this job event log (linux/jobs.py)
+
+Standard library only, Python 3.10+.
+"""
+
+import argparse
+import getpass
+import os
+import shutil
+import signal
+import socket
+import sys
+import tempfile
+from datetime import date, datetime
+from pathlib import Path
+
+import apps
+import backup
+import export_settings
+import extras
+import jobs
+import restore_linux
+
+HERE = Path(__file__).resolve().parent
+TOOL = HERE.parent
+STEPS = ("catalog", "settings", "extras")
+
+
+def make_linux_backup(
+    destination,
+    name,
+    password,
+    with_keys=True,
+    steps=("all",),
+    staging_dir=None,
+    data=None,
+    home=None,
+    root="/",
+    system=None,
+    run=export_settings.run_command,
+    event_log=None,
+    seven_zip=None,
+):
+    """Makes <destination>/<name>.hopover.7z of this PC, as New-Backup.ps1 does, and returns
+    backup.make_backup's Made. Its progress goes to `event_log`, ending with job-finished; a
+    failure is said there too, then raised."""
+
+    def event(kind, **kw):
+        if event_log:
+            jobs.add_job_event(event_log, kind, **kw)
+
+    try:
+        return _make(
+            destination,
+            name,
+            password,
+            with_keys=with_keys,
+            steps=steps,
+            staging_dir=staging_dir,
+            data=data,
+            home=home,
+            root=root,
+            system=system,
+            run=run,
+            event=event,
+            seven_zip=seven_zip,
+        )
+    except Exception as e:
+        event("job-finished", ok=False, code="backup-failed", details={"reason": str(e)})
+        raise
+
+
+def _make(
+    destination,
+    name,
+    password,
+    *,
+    with_keys,
+    steps,
+    staging_dir,
+    data,
+    home,
+    root,
+    system,
+    run,
+    event,
+    seven_zip,
+):
+    steps = [s.lower() for s in steps]
+    if "all" in steps:
+        steps = list(STEPS)
+    unknown = [s for s in steps if s not in STEPS]
+    if unknown:
+        raise ValueError(f"Unknown step(s): {', '.join(unknown)}. Choose from: {', '.join(STEPS)}.")
+    data = Path(data or os.environ.get("HOPOVER_DATA") or TOOL / "data")
+    home = Path(home or Path.home())
+    options = restore_linux.load_options(data)
+    capture = export_settings.capture_options(data)
+    seven_zip = backup.need_seven_zip(seven_zip)
+    # Refused before anything is captured, as New-Backup.ps1 refuses it.
+    if backup.backup_files(destination, name):
+        raise backup.BackupError(
+            f'There is already a Backup called "{name}" in {destination}. Choose another name.'
+        )
+
+    base = Path(staging_dir or tempfile.gettempdir())
+    base.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    staging = base / f"hopover-backup-{stamp}-{os.getpid()}"
+    # An unencrypted copy of everything until it's packed: for your eyes only.
+    staging.mkdir(mode=0o700)
+    os.chmod(staging, 0o700)
+    staging_data = staging / "data"
+    staging_data.mkdir()
+    captured, found_apps = [], []
+    # Each capture step, and packing, is an equal share of the progress.
+    total, done = len(steps) + 1, 0
+    try:
+        # The staging data folder carries the Options it was made with, as a restore reads them.
+        backup.write_json(staging_data / "config.json", options)
+        for f in ("restore-plan.json", "NOTES.md"):
+            if (data / f).is_file():
+                shutil.copy2(data / f, staging_data / f)
+
+        settings = staging_data / "settings"
+
+        def catalog():
+            found_apps.extend(
+                apps.find_apps(home, system or restore_linux.System(), run, root=root)
+            )
+            print(f"  {len(found_apps)} app(s) found", flush=True)
+            return 0
+
+        def export():
+            leaks = export_settings.export(
+                settings,
+                home=home,
+                dev_root=capture.dev_root,
+                repo_depth=capture.repo_depth,
+                use_only=capture.use_only,
+                secrets_dir=staging / "secrets" if with_keys else None,
+                run=run,
+            )
+            return 1 if leaks else 0
+
+        def archive():
+            bad = extras.backup_extras(
+                staging / "extras",
+                dev_root=capture.dev_root,
+                settings_dir=settings,
+                home=home,
+                include=[n for n, _, _ in extras.OPTIONAL_APP_DATA] if with_keys else [],
+                use_only=capture.use_only,
+                run=run,
+            )
+            return 1 if bad else 0
+
+        runs = {"catalog": catalog, "settings": export, "extras": archive}
+        for step in STEPS:
+            if step not in steps:
+                continue
+            print(f"\n== Backup: {step}", flush=True)
+            event("step-started", step=step)
+            try:
+                code = runs[step]()
+            except Exception as e:
+                raise RuntimeError(f"The {step} step failed, so no Backup was made: {e}") from e
+            if code:
+                event("message", step=step, code="step-problem", details={"exitCode": code})
+            captured.append(step)
+            done += 1
+            event("step-finished", step=step, ok=not code)
+            event("percent", percent=100 * done // total)
+
+        print(f"\n== Backup: packing {name}{backup.SUFFIX}", flush=True)
+        event("step-started", step="pack")
+        made = backup.make_backup(
+            staging,
+            destination,
+            name,
+            password=password,
+            passwords_and_keys=with_keys,
+            captured=captured,
+            apps=found_apps,
+            seven_zip=seven_zip,
+        )
+        event("step-finished", step="pack", ok=True)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+        if staging.exists():
+            print(
+                f"Couldn't remove the staging folder {staging}. It holds an unencrypted copy of "
+                "the Backup: delete it yourself.",
+                file=sys.stderr,
+            )
+            event("message", code="staging-not-removed", details={"path": str(staging)})
+
+    size = sum(Path(f).stat().st_size for f in made.files)
+    print(f"\nBackup made: {made.path} ({size / 1048576:.1f} MB)", flush=True)
+    print("It is encrypted. Without its password nobody can open it, including you.", flush=True)
+    if not with_keys:
+        print("  Passwords and keys were left out, as asked: set them up by hand on the new PC.")
+    if len(captured) < len(STEPS):
+        event("message", code="only-some-steps", details={"captured": captured})
+    for f in made.files:
+        event("item", code="backup-file", details={"path": f, "bytes": Path(f).stat().st_size})
+    event("percent", percent=100)
+    event(
+        "job-finished",
+        ok=True,
+        code="backup-made",
+        details={"path": made.path, "bytes": size, "pieces": len(made.files), "encrypted": True},
+    )
+    return made
+
+
+def _stopped(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+def read_new_password():
+    """The password: one line from standard input when a program pipes it in, else typed twice."""
+    if not sys.stdin.isatty():
+        return backup.read_password()
+    print(
+        "Choose a password for the Backup. It cannot be recovered if you forget it, so keep it in "
+        "your password manager."
+    )
+    first = getpass.getpass("Password: ")
+    if first != getpass.getpass("Type it again: "):
+        raise SystemExit("The two passwords are different. Nothing was backed up.")
+    return first
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Make a Backup of this Linux PC in one go.")
+    ap.add_argument("--destination", required=True)
+    ap.add_argument("--name")
+    ap.add_argument("--no-passwords-and-keys", action="store_true")
+    ap.add_argument("--steps", default="all")
+    ap.add_argument("--staging-dir")
+    ap.add_argument("--data")
+    ap.add_argument("--event-log")
+    args = ap.parse_args(argv)
+
+    # A Stop, or the server ending, sends this job's process group SIGTERM: here it unwinds, so
+    # 7-Zip ends too and the staging folder is removed.
+    signal.signal(signal.SIGTERM, _stopped)
+    name = args.name or f"{socket.gethostname().split('.')[0]} {date.today().isoformat()}"
+    password = read_new_password()
+    if not password or len(password) < 8:
+        raise SystemExit("The password needs at least 8 characters. Nothing was backed up.")
+    try:
+        make_linux_backup(
+            args.destination,
+            name,
+            password,
+            with_keys=not args.no_passwords_and_keys,
+            steps=[s for s in args.steps.split(",") if s],
+            staging_dir=args.staging_dir,
+            data=args.data,
+            event_log=args.event_log,
+        )
+    except Exception as e:
+        print(f"No Backup was made: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

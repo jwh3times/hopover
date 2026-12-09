@@ -1,0 +1,280 @@
+"""Tests for linux/backup_job.py, a Back up of this Linux PC in one go, as Back up on Hopover's page
+runs it (#33). Each test captures a scratch home, with a stand-in for the system's tools and a real
+7-Zip, then opens the Backup it made. They need a 7-Zip on PATH, or the one HOPOVER_TEST_7Z names
+(on Windows, the pinned 7zr.exe); without one they are skipped, except in CI, where they fail.
+
+    python3 -m unittest discover -s linux/tests
+"""
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import backup  # noqa: E402
+import backup_job  # noqa: E402
+import jobs  # noqa: E402
+
+SEVEN_ZIP = os.environ.get("HOPOVER_TEST_7Z") or backup.find_seven_zip()
+PASSWORD = "correct horse battery"
+GH_TOKEN = "ghp_" + "Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2"
+UBUNTU = SimpleNamespace(id="ubuntu", base="ubuntu", family="apt")
+FLATPAK_USER = ".local/share/flatpak/exports/share/applications"
+
+
+class Machine:
+    """A scratch Linux PC: a filesystem root with a home in it, a dev root, a data folder whose
+    config.json names that dev root, and a folder to save the Backup in."""
+
+    def __init__(self, test):
+        self.test = test
+        self.root = Path(tempfile.mkdtemp(prefix="hopover-backup-job-"))
+        test.addCleanup(shutil.rmtree, self.root, True)
+        self.home = self.root / "home" / "me"
+        self.dev = self.home / "dev"
+        self.data = self.root / "data"
+        self.dest = self.root / "usb"
+        self.jobs = self.root / "job"
+        for p in (self.dev, self.data, self.dest, self.jobs):
+            p.mkdir(parents=True)
+        self.write(self.data / "config.json", json.dumps({"linux": {"devRoot": str(self.dev)}}))
+        self.events = self.jobs / "events.jsonl"
+        self.staging_modes = []
+        env = mock.patch.dict(os.environ, {"HOPOVER_OPTIONS": str(self.root / "no-options.json")})
+        env.start()
+        test.addCleanup(env.stop)
+
+    def write(self, path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+    def file(self, rel, text):
+        self.write(self.home / rel, text)
+
+    def run(self, args):
+        """The system's tools: none installed. While they run, the staging folder exists, so its
+        mode is noted then."""
+        for p in (self.jobs / "staging").glob("hopover-backup-*"):
+            self.staging_modes.append(stat.S_IMODE(p.stat().st_mode))
+        return 127, ""
+
+    def back_up(self, name="Test PC", **kw):
+        """The Back up, noting what its staging folder holds when it is handed to be packed."""
+        kw.setdefault("password", PASSWORD)
+        pack = backup.make_backup
+
+        def packing(source, *args, **kwargs):
+            self.handed = sorted(p.relative_to(source).as_posix() for p in Path(source).rglob("*"))
+            return pack(source, *args, **kwargs)
+
+        self.handed = None
+        patch = mock.patch.object(backup_job.backup, "make_backup", packing)
+        patch.start()
+        self.test.addCleanup(patch.stop)
+        return backup_job.make_linux_backup(
+            self.dest,
+            name,
+            data=self.data,
+            home=self.home,
+            root=self.root,
+            system=UBUNTU,
+            run=self.run,
+            staging_dir=self.jobs / "staging",
+            event_log=self.events,
+            seven_zip=SEVEN_ZIP,
+            **kw,
+        )
+
+    def unpack(self, path, password=PASSWORD):
+        """The Backup's files, unpacked by 7-Zip directly (the password on its command line is
+        fine in a test)."""
+        out = self.root / "unpacked"
+        shutil.rmtree(out, ignore_errors=True)
+        r = subprocess.run(
+            [SEVEN_ZIP, "x", f"-p{password}", f"-o{out}", "-y", str(path)],
+            capture_output=True,
+            text=True,
+        )
+        self.test.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return out
+
+    def event_list(self):
+        _, events, _ = jobs.read_job_events(self.events)
+        return events
+
+
+class NeedsSevenZip(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not SEVEN_ZIP:
+            if os.environ.get("CI"):
+                raise RuntimeError("No 7-Zip on this runner: CI installs the 7zip package.")
+            raise unittest.SkipTest("no 7-Zip: install the 7zip package, or set HOPOVER_TEST_7Z")
+
+
+class MakesTheBackup(NeedsSevenZip):
+    def pc(self):
+        m = Machine(self)
+        m.file(".gitconfig", "[user]\n\tname = Someone\n")
+        m.file(".bashrc", f"export GITHUB_TOKEN={GH_TOKEN}\n")
+        m.file(".ssh/id_ed25519", "a private key\n")
+        m.file(
+            f"{FLATPAK_USER}/org.mozilla.firefox.desktop",
+            "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox\n"
+            "X-Flatpak=org.mozilla.firefox\n",
+        )
+        m.write(m.dev / "notes" / "plan.txt", "a plan\n")
+        m.write(m.data / "NOTES.md", "# My notes\n")
+        return m
+
+    def test_makes_a_backup_from_linux_that_opens_with_its_password(self):
+        m = self.pc()
+        made = m.back_up()
+        self.assertEqual(made.path, str(m.dest / "Test PC.hopover.7z"))
+        self.assertEqual(backup.test_backup(made.path, PASSWORD, SEVEN_ZIP).result, "ok")
+        self.assertEqual(
+            backup.test_backup(made.path, "wrong horse battery", SEVEN_ZIP).result,
+            "wrong-password",
+        )
+        manifest = backup.read_manifest(made.path, PASSWORD, SEVEN_ZIP).manifest
+        self.assertEqual(manifest["sourceOs"], "linux")
+        self.assertTrue(manifest["encrypted"])
+        self.assertEqual(manifest["captured"], ["catalog", "settings", "extras"])
+        self.assertEqual(
+            manifest["apps"], [{"catalogKey": "Mozilla.Firefox", "flatpak": "org.mozilla.firefox"}]
+        )
+        self.assertIn("apps", manifest["groups"])
+
+    def test_holds_the_settings_the_extras_and_the_data_folder_s_options_and_notes(self):
+        m = self.pc()
+        out = m.unpack(m.back_up().path)
+        self.assertIn("name = Someone", (out / "data/settings/dev/gitconfig").read_text("utf-8"))
+        self.assertEqual((out / "data/NOTES.md").read_text("utf-8"), "# My notes\n")
+        config = json.loads((out / "data/config.json").read_text("utf-8"))
+        self.assertEqual(config["linux"]["devRoot"], str(m.dev))
+        items = json.loads((out / "extras/manifest.json").read_text("utf-8"))["Items"]
+        self.assertIn("dev-folder-notes", [i["Name"] for i in items])
+
+    def test_includes_passwords_and_keys_when_asked(self):
+        m = self.pc()
+        made = m.back_up()
+        out = m.unpack(made.path)
+        held = json.loads((out / "secrets/env-user.json").read_text("utf-8"))
+        self.assertEqual(held["Variables"], {"GITHUB_TOKEN": GH_TOKEN})
+        self.assertTrue((out / "extras/app-ssh.zip").is_file())
+        manifest = backup.read_manifest(made.path, PASSWORD, SEVEN_ZIP).manifest
+        self.assertTrue(manifest["includesPasswordsAndKeys"])
+
+    def test_leaves_passwords_and_keys_out_when_told_to(self):
+        m = self.pc()
+        made = m.back_up(with_keys=False)
+        out = m.unpack(made.path)
+        self.assertFalse((out / "secrets").exists())
+        self.assertFalse((out / "extras/app-ssh.zip").exists())
+        for f in out.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(GH_TOKEN.encode(), f.read_bytes(), f)
+        manifest = backup.read_manifest(made.path, PASSWORD, SEVEN_ZIP).manifest
+        self.assertFalse(manifest["includesPasswordsAndKeys"])
+        # Not even captured, only to be removed when it's packed.
+        self.assertFalse([p for p in m.handed if p.startswith("secrets") or "app-ssh" in p])
+
+    def test_says_how_it_goes_in_the_job_s_events(self):
+        m = self.pc()
+        made = m.back_up()
+        events = m.event_list()
+        steps = [(e["type"], e.get("step")) for e in events if e["type"].startswith("step-")]
+        self.assertEqual(
+            steps,
+            [
+                (kind, step)
+                for step in ("catalog", "settings", "extras", "pack")
+                for kind in ("step-started", "step-finished")
+            ],
+        )
+        files = [e for e in events if e["type"] == "item"]
+        self.assertEqual(
+            [(e["code"], e["details"]["path"]) for e in files], [("backup-file", made.path)]
+        )
+        self.assertEqual([e["percent"] for e in events if e["type"] == "percent"][-1], 100)
+        self.assertEqual([e for e in events if e.get("code") == "only-some-steps"], [])
+        end = events[-1]
+        self.assertEqual(
+            (end["type"], end["ok"], end["code"]), ("job-finished", True, "backup-made")
+        )
+        self.assertEqual(end["details"]["path"], made.path)
+        self.assertEqual(end["details"]["pieces"], 1)
+        self.assertTrue(end["details"]["encrypted"])
+
+    def test_captures_only_the_steps_asked_for_and_says_so(self):
+        m = self.pc()
+        made = m.back_up(steps=["settings"])
+        manifest = backup.read_manifest(made.path, PASSWORD, SEVEN_ZIP).manifest
+        self.assertEqual((manifest["captured"], manifest["apps"]), (["settings"], []))
+        only = [e for e in m.event_list() if e.get("code") == "only-some-steps"]
+        self.assertEqual(only[0]["details"]["captured"], ["settings"])
+
+    def test_removes_its_staging_folder_which_only_you_can_read_while_it_lasts(self):
+        m = self.pc()
+        m.back_up()
+        self.assertEqual(list((m.jobs / "staging").glob("*")), [])
+        if os.name == "posix":
+            self.assertTrue(m.staging_modes)
+            self.assertEqual(set(m.staging_modes), {0o700})
+
+    def test_fails_and_says_why_when_a_backup_of_that_name_is_there(self):
+        m = self.pc()
+        (m.dest / "Test PC.hopover.7z").write_text("another Backup", encoding="utf-8")
+        with self.assertRaises(backup.BackupError):
+            m.back_up()
+        events = m.event_list()
+        self.assertEqual([e for e in events if e["type"] == "step-started"], [], "nothing captured")
+        end = events[-1]
+        self.assertEqual(
+            (end["type"], end["ok"], end["code"]), ("job-finished", False, "backup-failed")
+        )
+        self.assertIn("already a Backup", end["details"]["reason"])
+        self.assertEqual((m.dest / "Test PC.hopover.7z").read_text("utf-8"), "another Backup")
+        self.assertEqual(list((m.jobs / "staging").glob("*")), [])
+
+
+class ClearsWhatABackUpLeft(unittest.TestCase):
+    """jobs.close_ended_job, for a Back up that ended without saying so, as Close-EndedJob in
+    lib/Jobs.ps1 does: a Backup it never finished packing is removed; a packed one is kept."""
+
+    def ended(self, *events):
+        root = Path(tempfile.mkdtemp(prefix="hopover-close-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        folder, dest = root / "job", root / "usb"
+        dest.mkdir()
+        jobs.write_job(
+            folder,
+            {"id": jobs.new_job_id(), "kind": "backup", "name": "PC", "destination": str(dest)},
+        )
+        for kind, step, ok in events:
+            jobs.add_job_event(jobs.events_path(folder), kind, step=step, ok=ok)
+        (dest / "PC.hopover.7z").write_text("a Backup", encoding="utf-8")
+        self.assertTrue(jobs.close_ended_job(folder, "job-interrupted"))
+        return (dest / "PC.hopover.7z").exists()
+
+    def test_removes_a_backup_it_was_still_writing(self):
+        self.assertFalse(self.ended(("step-started", "pack", None)))
+
+    def test_removes_a_backup_whose_packing_failed(self):
+        self.assertFalse(self.ended(("step-finished", "pack", False)))
+
+    def test_keeps_a_backup_it_had_packed(self):
+        self.assertTrue(self.ended(("step-finished", "pack", True)))
+
+
+if __name__ == "__main__":
+    unittest.main()

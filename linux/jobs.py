@@ -1,10 +1,10 @@
-"""Jobs on Linux, as lib/Jobs.ps1 keeps them on Windows: a Restore (and later a Back up) runs as a
-job in a child process, never in the server's request handling. The job appends progress events,
-one JSON object per line, to its events.jsonl; the server reads that file, so a page opened again
+"""Jobs on Linux, as lib/Jobs.ps1 keeps them on Windows: a Back up or a Restore runs as a job in
+a child process, never in the server's request handling. The job appends progress events, one
+JSON object per line, to its events.jsonl; the server reads that file, so a page opened again
 reconnects by reading it again.
 
-    ~/.local/state/hopover/jobs/<id>/job.json      what was asked: kind, name, started, and a
-                                                   Restore's backup (its path)
+    ~/.local/state/hopover/jobs/<id>/job.json      what was asked: kind, name, started, a Back up's
+                                                   destination and a Restore's backup (its path)
                                      events.jsonl  the events, in order (an event's index is its line)
                                      staging/      the job's working copy, removed when it ends
 
@@ -80,11 +80,16 @@ def add_job_event(path, kind, step=None, code=None, details=None, percent=None, 
     if ok is not None:
         e["ok"] = bool(ok)
     line = (json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+    # O_BINARY (Windows only, for the tests there) keeps the newlines as they are.
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags, 0o600)
     try:
         size = os.fstat(fd).st_size
-        if size and os.pread(fd, 1, size - 1) != b"\n":
-            line = b"\n" + line
+        if size:
+            # With O_APPEND every write goes to the end, wherever this read leaves the offset.
+            os.lseek(fd, size - 1, os.SEEK_SET)
+            if os.read(fd, 1) != b"\n":
+                line = b"\n" + line
         os.write(fd, line)
     finally:
         os.close(fd)
@@ -174,15 +179,23 @@ def remove_staging(folder):
 
 def close_ended_job(folder, code, details=None):
     """Records how a job that ended without saying so ended (`code`, a job-finished message), and
-    clears what it left behind: its staging folder and, for a Restore ended part-way through
-    unpacking, the half copy, which is unencrypted and of no use. Does nothing for a job that
-    already said how it ended, and says whether it recorded the end."""
+    clears what it left behind: its staging folder, a Back up's part-written Backup and, for a
+    Restore ended part-way through unpacking, the half copy, which is unencrypted and of no use.
+    Does nothing for a job that already said how it ended, and says whether it recorded the end."""
     job = read_job(folder) or {}
     path = events_path(folder)
     _, events, _ = read_job_events(path)
     if any(e.get("type") == "job-finished" for e in events):
         return False
     remove_staging(folder)
+    # A Back up ended before it finished packing leaves part of a Backup, which nothing could open.
+    packed = any(
+        e.get("type") == "step-finished" and e.get("step") == "pack" and e.get("ok") for e in events
+    )
+    if job.get("kind") == "backup" and not packed and job.get("destination") and job.get("name"):
+        if Path(job["destination"]).is_dir():
+            for f in backup.backup_files(job["destination"], job["name"]):
+                Path(f).unlink(missing_ok=True)
     if job.get("kind") == "restore" and job.get("backup"):
         copy = backup.unpack_folder(job["backup"])
         marker = backup.read_marker(copy)

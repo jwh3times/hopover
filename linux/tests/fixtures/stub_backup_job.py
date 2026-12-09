@@ -1,0 +1,67 @@
+"""A stand-in for backup_job.py, for linux/tests/test_api.py, as tests/fixtures/Stub-Backup.ps1 is
+for New-Backup.ps1: backup_job.py's parameters and the password on standard input, with events
+written the way backup_job.py writes them. HOPOVER_STUB says what it does: "finishes" (the default)
+makes a pretend Backup file and ends; "waits" leaves a staging file and a part-written Backup
+behind, then waits to be stopped; "packed" finishes the Backup but waits before saying so. It
+records what it was given in received.json beside its event log, so tests can see the password
+came on standard input only."""
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+import jobs  # noqa: E402
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--destination")
+ap.add_argument("--name")
+ap.add_argument("--no-passwords-and-keys", action="store_true", dest="keys_left_out")
+ap.add_argument("--steps", default="all")
+ap.add_argument("--staging-dir")
+ap.add_argument("--data")
+ap.add_argument("--event-log")
+args = ap.parse_args()
+mode = os.environ.get("HOPOVER_STUB") or "finishes"
+events = args.event_log
+
+line = sys.stdin.readline().rstrip("\n")
+received = {
+    "commandLine": sys.argv,
+    "stdin": line,
+    "steps": args.steps,
+    "keysIncluded": not args.keys_left_out,
+}
+Path(events).with_name("received.json").write_text(json.dumps(received), encoding="utf-8")
+
+backup = Path(args.destination) / f"{args.name}.hopover.7z"
+if mode == "waits":
+    # Left behind before the step says it started: tests wait for that event, then look for these.
+    Path(args.staging_dir).mkdir(parents=True, exist_ok=True)
+    (Path(args.staging_dir) / "unencrypted.txt").write_text("a copy of everything\n")
+    backup.write_text("half written\n")
+jobs.add_job_event(events, "step-started", step="catalog")
+if mode == "packed":
+    # The Backup is complete, but the job hasn't said it finished yet.
+    backup.write_text("a whole Backup\n")
+    jobs.add_job_event(events, "step-finished", step="pack", ok=True)
+if mode in ("waits", "packed"):
+    while True:
+        time.sleep(0.2)
+jobs.add_job_event(events, "step-finished", step="catalog", ok=True)
+jobs.add_job_event(events, "percent", percent=50)
+backup.write_text("a pretend Backup\n")
+size = backup.stat().st_size
+jobs.add_job_event(events, "item", code="backup-file", details={"path": str(backup), "bytes": size})
+jobs.add_job_event(events, "percent", percent=100)
+jobs.add_job_event(
+    events,
+    "job-finished",
+    ok=True,
+    code="backup-made",
+    details={"path": str(backup), "bytes": size, "pieces": 1, "encrypted": True},
+)

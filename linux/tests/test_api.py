@@ -44,6 +44,7 @@ CASES = json.loads((ROOT / "tests" / "api-cases.json").read_text(encoding="utf-8
 LINUX_CASES = [c for c in CASES if not c.get("os") or "linux" in c["os"]]
 SERVER = LINUX / "hopover_server.py"
 STUB_RESTORE = Path(__file__).resolve().parent / "fixtures" / "stub_restore_linux.py"
+STUB_BACKUP = Path(__file__).resolve().parent / "fixtures" / "stub_backup_job.py"
 PASSWORD = "correct horse battery"
 SEVEN_ZIP = backup.find_seven_zip()
 
@@ -198,17 +199,25 @@ class ServerTest(unittest.TestCase):
         p.env.pop("WAYLAND_DISPLAY", None)
         return p
 
-    def start_server(self, profile, waits=False):
+    def start_server(self, profile, waits=False, backup_stub="finishes"):
         """hopover_server.py for that user; returns once it is serving. With `waits` its Restore
-        runs a stand-in for restore_linux.py that starts a step and works on it until stopped."""
+        runs a stand-in for restore_linux.py that starts a step and works on it until stopped. Its
+        Back up runs a stand-in for backup_job.py that does what `backup_stub` says (the case's
+        'backup'), or the real one for "real"."""
         port = random.randint(20000, 45000)
         cmd = [sys.executable, str(SERVER), "--no-browser", "--port", str(port)]
         cmd += ["--search-folder", str(profile.backups)]
         if waits:
             cmd += ["--restore-script", str(STUB_RESTORE)]
+        if backup_stub != "real":
+            cmd += ["--backup-script", str(STUB_BACKUP)]
         log = open(profile.dir / f"server-{len(self.servers)}.log", "wb")  # noqa: SIM115
         proc = subprocess.Popen(
-            cmd, env=profile.env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT
+            cmd,
+            env=dict(profile.env, HOPOVER_STUB=backup_stub),
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
         )
         log.close()
         info = profile.state / "hopover" / "server.json"
@@ -281,7 +290,8 @@ class ApiCases(ServerTest):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(case["options"]), encoding="utf-8")
         waits = case.get("helper") == "waits"
-        server = self.start_server(profile, waits)
+        stub = case.get("backup") or "finishes"
+        server = self.start_server(profile, waits, stub)
         values = {
             "destination": profile.out,
             "missing": profile.dir / "nowhere",
@@ -295,7 +305,7 @@ class ApiCases(ServerTest):
         for n, raw in enumerate(case["steps"], 1):
             if raw.get("restart"):
                 self.stop_server(server)
-                server = self.start_server(profile, waits)
+                server = self.start_server(profile, waits, stub)
                 continue
             step = expand(raw, values)
             r = step["request"]
@@ -403,6 +413,47 @@ class ServerOwnTests(ServerTest):
         self.assertTrue(any("restore_job.py" in c for c in lines), lines)
         self.assertFalse(any("horse" in c for c in lines), lines)
         self.api(server, "POST", f"/api/jobs/{job}/stop", {"confirm": True})
+
+    def test_gives_a_backup_its_password_on_standard_input_never_on_its_command_line(self):
+        profile = self.new_profile()
+        server = self.start_server(profile, backup_stub="waits")
+        body = {
+            "name": "Waiting PC",
+            "destination": str(profile.out),
+            "password": PASSWORD,
+            "passwordAgain": PASSWORD,
+            "passwordsAndKeys": False,
+        }
+        job = self.api(server, "POST", "/api/backup", body).json["job"]["id"]
+        self.wait_job(server, job, lambda r: r["events"][-1]["type"] == "step-started")
+        received = profile.state / "hopover" / "jobs" / job / "received.json"
+        received = json.loads(received.read_text("utf-8"))
+        self.assertEqual(received["stdin"], PASSWORD)
+        self.assertFalse(received["keysIncluded"])
+        self.assertFalse(any("horse" in a for a in received["commandLine"]))
+        self.api(server, "POST", f"/api/jobs/{job}/stop", {"confirm": True})
+
+    def test_keeps_a_backup_made_before_the_server_closed_though_the_job_had_not_said_so(self):
+        profile = self.new_profile()
+        server = self.start_server(profile, backup_stub="packed")
+        body = {
+            "name": "Packed PC",
+            "destination": str(profile.out),
+            "password": PASSWORD,
+            "passwordAgain": PASSWORD,
+        }
+        job = self.api(server, "POST", "/api/backup", body).json["job"]["id"]
+        self.wait_job(
+            server,
+            job,
+            lambda r: any(
+                e["type"] == "step-finished" and e.get("step") == "pack" for e in r["events"]
+            ),
+        )
+        self.stop_server(server)
+        server = self.start_server(profile, backup_stub="packed")
+        self.assertEqual(self.api(server, "GET", "/api/state").json["lastJob"]["status"], "failed")
+        self.assertTrue((profile.out / "Packed PC.hopover.7z").is_file())
 
     def test_ends_a_job_when_the_server_closes_and_says_so_when_it_starts_again(self):
         profile = self.new_profile()
@@ -622,7 +673,13 @@ class StringTableTests(unittest.TestCase):
     def test_words_every_message_code_the_linux_scripts_send(self):
         page = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
         codes = set()
-        for f in ("hopover_server.py", "restore_job.py", "restore_linux.py", "jobs.py"):
+        for f in (
+            "hopover_server.py",
+            "backup_job.py",
+            "restore_job.py",
+            "restore_linux.py",
+            "jobs.py",
+        ):
             text = (LINUX / f).read_text(encoding="utf-8")
             for p in self.PATTERNS:
                 codes.update(re.findall(p, text))
