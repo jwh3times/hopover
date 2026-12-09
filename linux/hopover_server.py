@@ -5,6 +5,7 @@ hopover.sh starts it; on its own:
     python3 linux/hopover_server.py
     python3 linux/hopover_server.py --port 8800 --no-browser
 
+Back up makes a Backup of this PC with its password, as a job in a child process (backup_job.py).
 Restore lists the Backups it finds on mounted drives (/media, /run/media, /mnt), in the Downloads
 folder (XDG_DOWNLOAD_DIR, else ~/Downloads) and beside Hopover's folder (or one chosen in a file
 dialog, or in the page's own folder browser where there is none), and restores the one picked
@@ -23,6 +24,7 @@ Options:
     --search-folder     for tests: look for Backups in this folder (two folders deep) instead of
                         the drives and your folders
     --restore-script    for tests: the script a Restore runs in place of restore_linux.py
+    --backup-script     for tests: the script a Back up runs in place of backup_job.py
 
 Standard library only, Python 3.10+. Run it as your normal user, not with sudo.
 """
@@ -54,11 +56,16 @@ HERE = Path(__file__).resolve().parent
 TOOL = HERE.parent
 PAGE = TOOL / "ui" / "index.html"
 RESTORE_JOB = HERE / "restore_job.py"
+BACKUP_JOB = HERE / "backup_job.py"
 PAGE_CSP = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'"
 )
 JOB_ROUTE = re.compile(r"^/api/jobs/([^/]+)/(events|stop)$")
+# What a Backup's name can't hold, as on Windows, where the Backup may be opened: the characters
+# Windows refuses in a file name, a dot at either end, and a name Windows keeps for a device.
+BAD_NAME_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+DEVICE_NAME = re.compile(r"^(con|prn|aux|nul|com[0-9]|lpt[0-9])$", re.IGNORECASE)
 
 
 def computer_name():
@@ -200,6 +207,28 @@ def picked_file(start):
     return file_entry(path), True
 
 
+def picked_folder(start):
+    """A folder chosen in the desktop's folder dialog, for Back up's Choose...: (its path, or None
+    when it was cancelled; whether there was a dialog to show)."""
+    dialog = file_dialog()
+    if not dialog:
+        return None, False
+    start = start if start and os.path.isdir(start) else os.path.expanduser("~")
+    title = "Choose where to save the Backup"
+    if dialog == "zenity":
+        cmd = ["zenity", "--file-selection", "--directory", f"--title={title}"]
+        cmd += [f"--filename={start.rstrip('/')}/"]
+    else:
+        cmd = ["kdialog", "--title", title, "--getexistingdirectory", start]
+    r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if r.returncode not in (0, 1):
+        return None, False
+    path = r.stdout.strip()
+    if r.returncode != 0 or not path or not os.path.isdir(path):
+        return None, True
+    return path, True
+
+
 def browse(text):
     """A folder as the page's own folder browser shows it, for Choose file... where there's no file
     dialog: its folders (not hidden ones) and the 7-Zip files in it, which may be renamed Backups,
@@ -252,11 +281,12 @@ def _die_with_parent():
 class Hopover:
     """The server's state: its token, the jobs it started, and what it serves."""
 
-    def __init__(self, search_folder=None, restore_script=None):
+    def __init__(self, search_folder=None, restore_script=None, backup_script=None):
         self.token = secrets.token_hex(16)
         self.running = {}  # job id -> the Popen of a job this server started
         self.search_folder = search_folder
         self.restore_script = restore_script
+        self.backup_script = backup_script
 
     # ---------------------------------------------------------------- jobs
     def sync_job(self, folder):
@@ -357,6 +387,76 @@ class Hopover:
             raise
         self.running[job_id] = proc
         print(f"Restore started: {path}", flush=True)
+        req.send_json({"job": self.sync_job(folder)})
+
+    def start_backup(self, req, body):
+        """A Back up from the page, as Hopover.ps1's Start-BackupJob checks and starts it."""
+        if self.active_job():
+            return req.send_error_code(409, "job-running")
+        name = str(body.get("name") or "").strip()
+        destination = os.path.expandvars(
+            os.path.expanduser(str(body.get("destination") or "").strip())
+        )
+        password = str(body.get("password") or "")
+        if not name:
+            return req.send_error_code(400, "name-missing")
+        if (
+            BAD_NAME_CHARS.search(name)
+            or name.strip(".") != name
+            or DEVICE_NAME.match(name.split(".")[0].strip())
+        ):
+            return req.send_error_code(400, "name-invalid", {"name": name})
+        if not destination:
+            return req.send_error_code(400, "destination-missing")
+        # A whole path: anything else would be taken from wherever Hopover happens to run.
+        if not os.path.isabs(destination):
+            return req.send_error_code(400, "destination-not-whole", {"path": destination})
+        destination = os.path.normpath(destination)
+        if not os.path.isdir(destination):
+            return req.send_error_code(400, "destination-not-found", {"path": destination})
+        if backup.backup_files(destination, name):
+            return req.send_error_code(400, "backup-exists", {"name": name, "path": destination})
+        if len(password) < 8:
+            return req.send_error_code(400, "password-too-short")
+        if password != str(body.get("passwordAgain") or ""):
+            return req.send_error_code(400, "passwords-differ")
+
+        job_id = jobs.new_job_id()
+        folder = jobs.jobs_root() / job_id
+        job = {
+            "id": job_id,
+            "kind": "backup",
+            "started": jobs.now_utc(),
+            "name": name,
+            "destination": destination,
+        }
+        jobs.write_job(folder, job)
+        events = jobs.events_path(folder)
+        jobs.add_job_event(
+            events,
+            "job-started",
+            code="backup-started",
+            details={"name": name, "destination": destination},
+        )
+        script = self.backup_script or str(BACKUP_JOB)
+        cmd = [sys.executable, script, "--destination", destination, "--name", name]
+        cmd += ["--staging-dir", str(folder / "staging"), "--event-log", str(events)]
+        # "Include passwords and keys", ticked unless the page says false.
+        if body.get("passwordsAndKeys") is False:
+            cmd.append("--no-passwords-and-keys")
+        # The tests' quick Backup, as on Windows; the page sends none, so every step runs.
+        if "steps" in body:
+            cmd += ["--steps", ",".join(str(s) for s in body.get("steps") or []) + ","]
+        try:
+            # The password on standard input, never on the command line.
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, preexec_fn=_die_with_parent)
+            proc.stdin.write((password + "\n").encode("utf-8"))
+            proc.stdin.close()
+        except OSError as e:
+            jobs.close_ended_job(folder, "backup-failed", {"reason": str(e)})
+            raise
+        self.running[job_id] = proc
+        print(f"Back up started: {name} -> {destination}", flush=True)
         req.send_json({"job": self.sync_job(folder)})
 
     def stop_job(self, req, folder, body):
@@ -477,14 +577,21 @@ class Hopover:
             entry, shown = picked_file(start)
             # picker false: no dialog to show here, so the page browses the folders itself.
             return req.send_json({"backup": entry, "picker": shown})
+        if route == "POST /api/pick-folder":
+            start = str(body.get("start") or "") if isinstance(body, dict) else ""
+            path, shown = picked_folder(start)
+            # picker false: no dialog to show here, so the page browses the folders itself.
+            return req.send_json({"path": path, "picker": shown})
         if route == "GET /api/browse":
             listing, problem = browse((parse_qs(url.query).get("path") or [""])[0])
             if problem:
                 return req.send_error_code(400, *problem)
             return req.send_json(listing)
-        if route in ("POST /api/restore", "POST /api/todo"):
+        if route in ("POST /api/backup", "POST /api/restore", "POST /api/todo"):
             if not isinstance(body, dict):
                 return req.send_error_code(400, "not-json")
+            if route == "POST /api/backup":
+                return self.start_backup(req, body)
             if route == "POST /api/restore":
                 return self.start_restore(req, body)
             return self.set_todo(req, body)
@@ -594,6 +701,7 @@ def main(argv=None):
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--search-folder")
     ap.add_argument("--restore-script")
+    ap.add_argument("--backup-script")
     args = ap.parse_args(argv)
     if os.geteuid() == 0 and os.environ.get("SUDO_USER"):
         print(
@@ -633,7 +741,7 @@ def main(argv=None):
         )
         return 1
 
-    hopover = Hopover(args.search_folder, args.restore_script)
+    hopover = Hopover(args.search_folder, args.restore_script, args.backup_script)
     hopover.close_interrupted_jobs()
     server = listen(args.port)
     server.RequestHandlerClass = make_handler(hopover)

@@ -623,7 +623,7 @@ function Invoke-Request($Ctx) {
         }
         'POST /api/backup' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-BackupJob $Ctx $body } }
         'POST /api/scan' { Start-ScanJob $Ctx }
-        'POST /api/pick-folder' { Send-Json $Ctx @{ path = (Get-PickedFolder ([string]$body.start)) } }
+        'POST /api/pick-folder' { Send-Json $Ctx @{ path = (Get-PickedFolder ([string]$body.start)); picker = $true } }
         'GET /api/backups' { Send-Json $Ctx @{ backups = @(Get-FoundBackups) } }
         # picker: Windows always has its file dialog (the Linux server may have none, and says so).
         'POST /api/pick-file' { Send-Json $Ctx @{ backup = (Get-PickedFile ([string]$body.start)); picker = $true } }
