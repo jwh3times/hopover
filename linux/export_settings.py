@@ -154,7 +154,7 @@ class Export:
         self.redactor = Redactor()
         self.notes = []
         self.secret_files = 0
-        self.secret_env = []
+        self.withheld_env = []
 
     def note(self, section, item, status):
         self.notes.append((section, item, status))
@@ -1011,7 +1011,7 @@ def export_secret_variables(ex, home):
                 values[name] = value
                 ex.redactor.add(value)
     names.sort()
-    ex.secret_env = names
+    ex.withheld_env = names
     md = f"# User environment variables{nl}{nl}"
     md += f"The secret variables your shell's startup files set. Their values are withheld; set them from your password manager.{nl}{nl}"
     md += "".join(f"- `{n}`: _secret: value withheld_{nl}" for n in names) or f"_None found._{nl}"
@@ -1036,7 +1036,7 @@ def write_readme(ex, leaks):
     md += f"## Secrets{nl}{nl}"
     md += f"- Values redacted from copied files: **{ex.redactor.hits}**{nl}"
     md += f"- Environment variables withheld by name (keep their values in your password manager):{nl}"
-    md += "".join(f"  - `{n}`{nl}" for n in ex.secret_env) or f"  - _none_{nl}"
+    md += "".join(f"  - `{n}`{nl}" for n in ex.withheld_env) or f"  - _none_{nl}"
     if ex.secrets_dir:
         md += f"- Passwords and keys: this Backup also keeps the values withheld above and the originals of the redacted files in a part of its own ({ex.secret_files} file(s)), which the restore puts back.{nl}"
     if leaks:
