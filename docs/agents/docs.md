@@ -13,8 +13,8 @@
   a Restore in `Restore-Backup.ps1`, the to-do list in `lib/Todo.ps1`, Check I'm ready's view in
   `lib/Ready.ps1` and its job in `Test-WipeReady.ps1`, the Windows dialogs in `lib/Picker.ps1`,
   and on Linux `hopover.sh`,
-  `linux/bootstrap.sh`, `linux/backup.py`, `linux/hopover_server.py`, `linux/restore_job.py`,
-  `linux/jobs.py` and `linux/todo.py`) changes, or what `linux/apps.py` finds or
+  `linux/bootstrap.sh`, `linux/backup.py`, `linux/hopover_server.py`, `linux/backup_job.py`,
+  `linux/restore_job.py`, `linux/jobs.py` and `linux/todo.py`) changes, or what `linux/apps.py` finds or
   `linux/export_settings.py` and `linux/extras.py` capture (their file-table entries).
 - `CHECKLIST.md`: the step-by-step order for moving a PC, from capture to wipe to restore. Update
   when a script is added or removed, when what a Back up leaves out changes (`lib/Plan.ps1`), or
@@ -69,8 +69,8 @@
   its to-do list, background jobs, the token): `tests/api-cases.json`, `Hopover.ps1`,
   `lib/Jobs.ps1`, `lib/Plan.ps1`, `lib/Ready.ps1`, `Restore-Backup.ps1`, `lib/Todo.ps1`,
   `lib/Picker.ps1` (its dialogs) and `MSG` in `ui/index.html`; on Linux,
-  `linux/hopover_server.py` (its search places, file dialog and folder browser),
-  `linux/restore_job.py` and `linux/todo.py`.
+  `linux/hopover_server.py` (its search places, file and folder dialogs and folder browser),
+  `linux/backup_job.py`, `linux/restore_job.py` and `linux/todo.py`.
 - Groups in `README.md`, `AGENTS.md` and `GLOSSARY.md`: `catalog/groups.json`.
 - CI jobs and their commands in `AGENTS.md` and `docs/agents/open-pr.md`:
   `.github/workflows/ci.yml`.

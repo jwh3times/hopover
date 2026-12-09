@@ -2,8 +2,9 @@
 for New-Backup.ps1: backup_job.py's parameters and the password on standard input, with events
 written the way backup_job.py writes them. HOPOVER_STUB says what it does: "finishes" (the default)
 makes a pretend Backup file and ends; "waits" leaves a staging file and a part-written Backup
-behind, then waits to be stopped; "packed" finishes the Backup but waits before saying so. It records what it was given in received.json beside its event
-log, so tests can see the password came on standard input only."""
+behind, then waits to be stopped; "packed" finishes the Backup but waits before saying so. It
+records what it was given in received.json beside its event log, so tests can see the password
+came on standard input only."""
 
 import argparse
 import json

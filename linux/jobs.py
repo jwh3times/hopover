@@ -1,10 +1,10 @@
-"""Jobs on Linux, as lib/Jobs.ps1 keeps them on Windows: a Restore (and later a Back up) runs as a
-job in a child process, never in the server's request handling. The job appends progress events,
-one JSON object per line, to its events.jsonl; the server reads that file, so a page opened again
+"""Jobs on Linux, as lib/Jobs.ps1 keeps them on Windows: a Back up or a Restore runs as a job in
+a child process, never in the server's request handling. The job appends progress events, one
+JSON object per line, to its events.jsonl; the server reads that file, so a page opened again
 reconnects by reading it again.
 
-    ~/.local/state/hopover/jobs/<id>/job.json      what was asked: kind, name, started, and a
-                                                   Restore's backup (its path)
+    ~/.local/state/hopover/jobs/<id>/job.json      what was asked: kind, name, started, a Back up's
+                                                   destination and a Restore's backup (its path)
                                      events.jsonl  the events, in order (an event's index is its line)
                                      staging/      the job's working copy, removed when it ends
 
