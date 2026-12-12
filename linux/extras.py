@@ -3,7 +3,7 @@
 archived as Backup-Extras.ps1 archives it on Windows. Python 3.10+, standard library only:
 
     python3 linux/extras.py --dest <folder> --settings <export folder> [--list-only] [--only dev-*]
-        [--include app-ssh]
+        [--include app-ssh] [--data <data folder>]
 
   - dev-folder-<name>: each folder in the dev root that isn't a repo, without its build output
     and the repos inside it, which are re-cloned instead
@@ -13,8 +13,8 @@ archived as Backup-Extras.ps1 archives it on Windows. Python 3.10+, standard lib
     and keys keeps it (SECRET_EXTRAS in linux/backup.py)
   - dev-uncommitted: each repo's uncommitted changes, as a patch and a zip of its new files
   - docker-volumes: Docker's named volumes (Docker must be running)
-  - app-ssh: the ~/.ssh folder, only when --include names it, as a Backup that includes passwords
-    and keys does (OPTIONAL_APP_DATA)
+  - app-ssh: the ~/.ssh folder, only when --include or the Options' appData.include names it and
+    appData.exclude doesn't, as a Backup that includes passwords and keys does (OPTIONAL_APP_DATA)
 
 Each item is a zip whose paths are relative to the dev root (app-ssh's to the home folder), listed
 in manifest.json with the fields the Windows extras write, so both restores read a Linux Backup's
@@ -400,7 +400,11 @@ def main(argv=None):
     p.add_argument(
         "--dev-root", help="the folder of your git checkouts (default: the linux.devRoot option)"
     )
-    p.add_argument("--data", help="the data folder whose config.json is read under the Options")
+    p.add_argument(
+        "--data",
+        help="the data folder whose config.json is read under the Options, and whose restore plan"
+        " leaves out what it turns off (but for --list-only)",
+    )
     p.add_argument(
         "--list-only", action="store_true", help="list each item and its size; archive nothing"
     )

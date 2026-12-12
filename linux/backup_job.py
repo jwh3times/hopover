@@ -3,8 +3,8 @@
 folder only you can read: the apps (linux/apps.py, listed in hopover.json by catalog key), the
 settings export (linux/export_settings.py) and the extras (linux/extras.py), with the data folder's
 Options, restore plan and notes, leaving out the extras the plan turns off (linux/plan.py's
-leaves_out), since no restore would put them back. Then it packs the lot with linux/backup.py into <name>.hopover.7z, AES-256
-encrypted with its file names hidden, and removes the staging folder.
+leaves_out), since no restore would put them back. Then it packs the lot with linux/backup.py into
+<name>.hopover.7z, AES-256 encrypted with its file names hidden, and removes the staging folder.
 
     python3 linux/backup_job.py --destination "/media/me/USB" --name "Laptop 2026-12-08"
 

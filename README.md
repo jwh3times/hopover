@@ -142,16 +142,16 @@ Hopover's options live in `%LOCALAPPDATA%\Hopover\options.json` (on Linux, `~/.c
 
 | Key | Used by | Meaning |
 | --- | --- | --- |
-| `devRoot`, `repoDepth` | Export-Settings, Backup-Extras, Restore, Test-WipeReady | Folder holding your git checkouts, and how deep to look for repos in it |
-| `useOnlyRepos` | Export-Settings, Backup-Extras, Test-WipeReady | Repos you only use and never push; their local changes aren't reported or archived |
+| `devRoot`, `repoDepth` | Export-Settings, Backup-Extras, Restore, Test-WipeReady; `repoDepth` also the Linux Back up | Folder holding your git checkouts, and how deep to look for repos in it |
+| `useOnlyRepos` | Export-Settings, Backup-Extras, Test-WipeReady, Linux Back up | Repos you only use and never push; their local changes aren't reported or archived |
 | `migrationRoot` | New-Backup, Hopover, Backup-Extras, Save-Drivers, Restore | Folder on a drive that won't be wiped; gets `extras\` and `drivers\`, and is where `New-Backup.ps1` saves a Backup unless told `-Destination` (and the folder the page suggests) |
 | `wipedDrives` | Test-WipeReady, Hopover | Drive letters the reinstall will erase; the Windows drive always counts, listed or not. **Check I'm ready** on Hopover's page sets it in `options.json` with its drive switches |
 | `excludedTypeRoots`, `maxFileMB` | Backup-Extras | Folders to search for `.exe`/`.msi`/`.dll`/`.iso` and similar files that cloud backups usually skip; per-file size limit |
 | `portableRoots` | Catalog-InstalledApps | Where to look for portable apps |
-| `appData.include` / `exclude` / `custom` | Backup-Extras | Optional app-data items to add, items to drop, and your own folders (see [catalog/app-data.json](catalog/app-data.json)) |
+| `appData.include` / `exclude` / `custom` | Backup-Extras; `include` and `exclude` also the Linux Back up | Optional app-data items to add, items to drop, and your own folders (see [catalog/app-data.json](catalog/app-data.json)) |
 | `backup.provider`, `backup.maxRemainingMB` | Test-WipeReady | The cloud backup service that keeps your files while a Backup leaves them out: `auto` (Backblaze if installed), `backblaze` or `none`; how much may still be uploading |
 | `confirm` | Test-WipeReady | Extra lines for its "confirm yourself" list |
-| `linux.devRoot` | Linux restore | Where repos are cloned on Linux (default `~/dev`) |
+| `linux.devRoot` | Linux restore, Linux Back up | Where repos are cloned on Linux, and the folder of git checkouts a Linux Back up reads (default `~/dev`) |
 | `linux.prefer` | Linux restore | Order of install sources (default `vendor`, `distro`, `portable`, `flatpak`) |
 | `linux.aur` | Linux restore | `auto` (use yay/paru if installed) or `never` |
 | `linux.flatpak` | Linux restore | `false` to never use Flathub |
@@ -368,7 +368,7 @@ Restores a Backup in one go, with one administrator prompt: what **Restore** on 
 
 ## hopover.sh (Linux)
 
-Hopover's page on Linux, in your browser: the same page as `Hopover.cmd` on Windows, served by `linux/hopover_server.py` (Python 3.10+, standard library only). On Linux it has **Back up** and **Restore**, with no restore plan view (a Restore follows the plan the Backup carries) and no **Check I'm ready** yet. A file manager can't be counted on to run a script from a USB drive, so you start it by pasting one line into a terminal, with the path of the Hopover folder:
+Hopover's page on Linux, in your browser: the same page as `Hopover.cmd` on Windows, served by `linux/hopover_server.py` (Python 3.10+, standard library only). On Linux it has **Back up** and **Restore**, with no standalone restore plan view (Back up's **Customize…** changes the plan, and a Restore follows the plan the Backup carries) and no **Check I'm ready** yet. A file manager can't be counted on to run a script from a USB drive, so you start it by pasting one line into a terminal, with the path of the Hopover folder:
 
 ```bash
 bash "/media/$USER/USB/Hopover/hopover.sh"

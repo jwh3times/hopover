@@ -8,13 +8,14 @@ hopover.sh starts it; on its own:
 Back up first looks through this PC (scan.py, a job of its own) for the groups and items a Back up
 would hold, which its "What to back up" and Customize show and turn off in the restore plan
 (plan.py); then it makes a Backup of this PC with its password, as a job in a child process
-(backup_job.py), leaving out what the plan turns off. Restore lists the Backups it finds on mounted drives (/media, /run/media, /mnt), in the Downloads
-folder (XDG_DOWNLOAD_DIR, else ~/Downloads) and beside Hopover's folder (or one chosen in a file
-dialog, or in the page's own folder browser where there is none), and restores the one picked
-with its password, as a job in a child process (restore_job.py): closing the browser tab doesn't
-stop it, and opening the page again reconnects to it; a confirmed Stop on the page, or closing
-this terminal, ends it. What's left for you to do is a to-do list the page shows every time Hopover
-opens, until each item is ticked (todo.py).
+(backup_job.py), leaving out what the plan turns off. Restore lists the Backups it finds on
+mounted drives (/media, /run/media, /mnt), in the Downloads folder (XDG_DOWNLOAD_DIR, else
+~/Downloads) and beside Hopover's folder (or one chosen in a file dialog, or in the page's own
+folder browser where there is none), and restores the one picked with its password, as a job in
+a child process (restore_job.py): closing the browser tab doesn't stop it, and opening the page
+again reconnects to it; a confirmed Stop on the page, or closing this terminal, ends it. What's
+left for you to do is a to-do list the page shows every time Hopover opens, until each item is
+ticked (todo.py).
 
 The page is served on http://127.0.0.1 only, and every API request has to carry a token that
 changes each run, so other sites in the browser can't use it. The server makes no network request
