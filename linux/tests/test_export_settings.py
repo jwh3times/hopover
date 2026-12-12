@@ -657,6 +657,33 @@ class SecretVariables(unittest.TestCase):
         self.assertFalse(m.secrets.exists())
 
 
+class CaptureOptions(unittest.TestCase):
+    """What the Options tell a capture: the optional app-data items to add or leave out, read as
+    lists or as one name (appData.include and appData.exclude), for the extras and the scan."""
+
+    def options(self, config):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        (root / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        old = os.environ.get("HOPOVER_OPTIONS")
+        os.environ["HOPOVER_OPTIONS"] = str(root / "no-options.json")
+        try:
+            return export_settings.capture_options(root, dev_root=str(root / "dev"))
+        finally:
+            if old is None:
+                del os.environ["HOPOVER_OPTIONS"]
+            else:
+                os.environ["HOPOVER_OPTIONS"] = old
+
+    def test_reads_the_optional_items_to_add_and_leave_out(self):
+        o = self.options({"appData": {"include": ["app-ssh", "app-*"], "exclude": "app-gpg"}})
+        self.assertEqual((o.app_include, o.app_exclude), (["app-ssh", "app-*"], ["app-gpg"]))
+
+    def test_adds_and_leaves_out_nothing_without_them(self):
+        o = self.options({"appData": "not a section"})
+        self.assertEqual((o.app_include, o.app_exclude), ([], []))
+
+
 class LeakScan(unittest.TestCase):
     def test_removes_a_file_that_still_holds_a_secret_value_and_names_it(self):
         m = Machine(self)

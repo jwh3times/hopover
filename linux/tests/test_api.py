@@ -45,6 +45,7 @@ LINUX_CASES = [c for c in CASES if not c.get("os") or "linux" in c["os"]]
 SERVER = LINUX / "hopover_server.py"
 STUB_RESTORE = Path(__file__).resolve().parent / "fixtures" / "stub_restore_linux.py"
 STUB_BACKUP = Path(__file__).resolve().parent / "fixtures" / "stub_backup_job.py"
+STUB_SCAN = Path(__file__).resolve().parent / "fixtures" / "stub_scan.py"
 PASSWORD = "correct horse battery"
 SEVEN_ZIP = backup.find_seven_zip()
 
@@ -207,6 +208,8 @@ class ServerTest(unittest.TestCase):
         port = random.randint(20000, 45000)
         cmd = [sys.executable, str(SERVER), "--no-browser", "--port", str(port)]
         cmd += ["--search-folder", str(profile.backups)]
+        # A scan always runs the stand-in, as on Windows.
+        cmd += ["--scan-script", str(STUB_SCAN)]
         if waits:
             cmd += ["--restore-script", str(STUB_RESTORE)]
         if backup_stub != "real":

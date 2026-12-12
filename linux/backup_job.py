@@ -2,8 +2,9 @@
 (linux/hopover_server.py), the way New-Backup.ps1 does on Windows. It captures into a staging
 folder only you can read: the apps (linux/apps.py, listed in hopover.json by catalog key), the
 settings export (linux/export_settings.py) and the extras (linux/extras.py), with the data folder's
-Options and notes. Then it packs the lot with linux/backup.py into <name>.hopover.7z, AES-256
-encrypted with its file names hidden, and removes the staging folder.
+Options, restore plan and notes, leaving out the extras the plan turns off (linux/plan.py's
+leaves_out), since no restore would put them back. Then it packs the lot with linux/backup.py into
+<name>.hopover.7z, AES-256 encrypted with its file names hidden, and removes the staging folder.
 
     python3 linux/backup_job.py --destination "/media/me/USB" --name "Laptop 2026-12-08"
 
@@ -41,6 +42,7 @@ import backup
 import export_settings
 import extras
 import jobs
+import plan as restore_plan
 import restore_linux
 
 HERE = Path(__file__).resolve().parent
@@ -166,13 +168,19 @@ def _make(
             return 1 if leaks else 0
 
         def archive():
+            # The optional items a Backup with passwords and keys adds, and those the Options
+            # name; never one that holds secrets in a Backup without them. What the plan turns off
+            # is left out, since no restore would put it back.
+            optional = [n for n, _, _ in extras.OPTIONAL_APP_DATA] if with_keys else []
             bad = extras.backup_extras(
                 staging / "extras",
                 dev_root=capture.dev_root,
                 settings_dir=settings,
                 home=home,
-                include=[n for n, _, _ in extras.OPTIONAL_APP_DATA] if with_keys else [],
+                include=optional + capture.app_include,
+                exclude=capture.app_exclude + ([] if with_keys else list(backup.SECRET_EXTRAS)),
                 use_only=capture.use_only,
+                plan=restore_plan.load_plan(data),
                 run=run,
             )
             return 1 if bad else 0

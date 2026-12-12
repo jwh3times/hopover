@@ -188,6 +188,43 @@ class MakesTheBackup(NeedsSevenZip):
         # Not even captured, only to be removed when it's packed.
         self.assertFalse([p for p in m.handed if p.startswith("secrets") or "app-ssh" in p])
 
+    def test_an_option_naming_the_ssh_keys_doesnt_add_them_without_passwords_and_keys(self):
+        m = self.pc()
+        m.write(
+            m.data / "config.json",
+            json.dumps({"linux": {"devRoot": str(m.dev)}, "appData": {"include": ["app-*"]}}),
+        )
+        m.back_up(with_keys=False)
+        self.assertFalse([p for p in m.handed if "app-ssh" in p])
+
+    def test_an_option_leaving_the_ssh_keys_out_holds_with_passwords_and_keys(self):
+        m = self.pc()
+        m.write(
+            m.data / "config.json",
+            json.dumps({"linux": {"devRoot": str(m.dev)}, "appData": {"exclude": ["app-ssh"]}}),
+        )
+        out = m.unpack(m.back_up().path)
+        self.assertFalse((out / "extras/app-ssh.zip").exists())
+        self.assertTrue((out / "secrets").is_dir())
+
+    def test_leaves_out_what_the_data_folders_plan_turns_off(self):
+        m = self.pc()
+        plan = {
+            "SkipSteps": ["app-data"],
+            "LinuxSkipSteps": ["git-config"],
+            "Skip": {"extras": ["dev-folder-notes"]},
+        }
+        m.write(m.data / "restore-plan.json", json.dumps(plan))
+        out = m.unpack(m.back_up().path)
+        self.assertFalse((out / "extras/dev-folder-notes.zip").exists())
+        self.assertFalse((out / "extras/app-ssh.zip").exists())
+        items = {
+            i["Name"]: i
+            for i in json.loads((out / "extras/manifest.json").read_text("utf-8"))["Items"]
+        }
+        self.assertEqual(items["dev-folder-notes"]["Note"], "left out by the plan")
+        self.assertEqual(json.loads((out / "data/restore-plan.json").read_text("utf-8")), plan)
+
     def test_says_how_it_goes_in_the_job_s_events(self):
         m = self.pc()
         made = m.back_up()
