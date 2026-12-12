@@ -15,7 +15,7 @@ Making a Backup: the button on Hopover's page, and the work it starts, which run
 _Avoid_: backup (for the action), save
 
 **Scan**:
-Hopover looking through a PC for what a Back up would hold, and how big each item is, without archiving anything. Back up runs one so the user can choose before the Backup is made; only the latest is kept.
+Hopover looking through a PC for what a Back up would hold, and how big each item is, without archiving anything. Back up runs one, on Windows and on Linux, so the user can choose before the Backup is made; only the latest is kept.
 _Avoid_: preview, dry run, survey
 
 **Cloud backup service**:
@@ -61,7 +61,7 @@ The view that lists every item in every group, for a user who wants to choose it
 _Avoid_: advanced mode, plan page
 
 **Plan**:
-The user's choices of what not to bring back. A restore skips them, and a Back up leaves out the app data, folders and drivers they turn off, since no restore would use them. Anything the plan doesn't leave out is restored.
+The user's choices of what not to bring back. A restore skips them, and a Back up leaves out the app data, folders, keys and drivers they turn off, since no restore would use them. Anything the plan doesn't leave out is restored.
 _Avoid_: restore list, selection
 
 **Step**:

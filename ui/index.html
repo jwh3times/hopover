@@ -192,8 +192,8 @@ const STATUS_HELP = {
 
 const BIG = 50 * 1024 ** 3; // an item over 50 GB is flagged in amber
 let D = null;              // catalog from /api/data
-let skipSteps = new Set(); // step names turned off
-let linuxSkipSteps = [];   // the Linux restore's steps turned off (by a group); kept as they are
+let skipSteps = new Set(); // the steps the catalog lists (this OS's restore's) turned off
+let otherSkipSteps = [];   // the other restore's steps turned off (by a group); kept as they are
 let skip = new Map();      // group id -> Map(lowercase key -> key as written)
 let savedSnapshot = '';
 let view = { type: 'overview' };
@@ -248,14 +248,17 @@ function promptLabel(admin) { return admin === true ? 'elevated' : admin === fal
 
 // ---------- plan ----------
 function loadPlan(text) {
-  skipSteps = new Set(); skip = new Map(); linuxSkipSteps = [];
+  skipSteps = new Set(); skip = new Map(); otherSkipSteps = [];
   if (!text) return;
   let p;
   try { p = JSON.parse(text); } catch (e) { toast('restore-plan.json is not valid JSON; starting from "restore everything".', true); return; }
-  for (const s of p.SkipSteps || []) skipSteps.add(lc(s));
-  linuxSkipSteps = [...new Set((p.LinuxSkipSteps || []).map(lc))].sort();
+  // A catalog lists its own OS's restore: Restore.ps1's steps (SkipSteps) on Windows, restore_linux.py's (LinuxSkipSteps) on Linux.
+  const [mine, other] = stepKeys();
+  for (const s of p[mine] || []) skipSteps.add(lc(s));
+  otherSkipSteps = [...new Set((p[other] || []).map(lc))].sort();
   for (const [g, keys] of Object.entries(p.Skip || {})) for (const k of keys || []) setSkipped(g, k, true);
 }
+function stepKeys() { return onLinux() ? ['LinuxSkipSteps', 'SkipSteps'] : ['SkipSteps', 'LinuxSkipSteps']; }
 // Keys for items no longer exported stay in the plan; they do no harm and survive a disconnected G:.
 function buildPlan() {
   const Skip = {};
@@ -263,10 +266,12 @@ function buildPlan() {
     const keys = [...skip.get(g).values()].sort((a, b) => a.localeCompare(b));
     if (keys.length) Skip[g] = keys;
   }
+  const [mine, other] = stepKeys();
+  const steps = { [mine]: [...skipSteps].sort(), [other]: otherSkipSteps };
   return {
     Note: 'Written by Hopover. Restore.ps1 skips the steps in SkipSteps and the items in Skip (by group), restore_linux.py the steps in LinuxSkipSteps and the same items; everything else is restored, and a Back up leaves out what they skip.',
-    SkipSteps: [...skipSteps].sort(),
-    LinuxSkipSteps: linuxSkipSteps,
+    SkipSteps: steps.SkipSteps,
+    LinuxSkipSteps: steps.LinuxSkipSteps,
     Skip
   };
 }
@@ -329,7 +334,7 @@ function renderNav() {
         el('span', { class: 'count' }, c.total ? `${c.on}/${c.total}` : '')));
     }
   }
-  rows.push(el('h3', {}, 'Reports (view only)'));
+  if (D.reports.length) rows.push(el('h3', {}, 'Reports (view only)'));
   for (const r of D.reports) {
     rows.push(el('div', { class: 'nav-row', onclick: () => openFile(r.path, r.title) }, el('span', { class: 'name' }, r.title)));
   }
@@ -364,6 +369,8 @@ function renderOverview() {
     m.extrasUpdated ? `${m.extrasCount} archive(s), updated ${m.extrasUpdated}` : 'nothing archived yet (run Backup-Extras.ps1)';
   const offSteps = [...skipSteps];
   let unticked = 0; for (const s of D.steps) { const c = stepCounts(s); unticked += c.total - c.on; }
+  // Linux's restore has no kinds of prompt, and a scan there compares nothing with this PC.
+  const linux = onLinux();
 
   const rows = D.steps.map(s => {
     const c = stepCounts(s);
@@ -376,9 +383,9 @@ function renderOverview() {
     const off = skipSteps.has(s.name);
     return el('tr', { class: 'link', onclick: () => go({ type: 'step', name: s.name }) },
       el('td', {}, el('span', { style: off ? 'text-decoration: line-through; color: var(--faint)' : '' }, s.name), el('div', { class: 'detail', style: 'color: var(--muted); font-size: 12.5px' }, s.text)),
-      el('td', {}, el('span', { class: 'badge' + (s.admin === true ? ' elevated' : '') }, promptLabel(s.admin))),
+      linux ? null : el('td', {}, el('span', { class: 'badge' + (s.admin === true ? ' elevated' : '') }, promptLabel(s.admin))),
       el('td', { class: 'num' }, off ? 'off' : c.total ? `${c.on} of ${c.total}` : s.whole ? 'whole step' : 'nothing listed'),
-      el('td', { style: 'color: var(--muted)' }, off ? '' : parts.join(', ')));
+      linux ? null : el('td', { style: 'color: var(--muted)' }, off ? '' : parts.join(', ')));
   });
 
   return [
@@ -393,8 +400,8 @@ function renderOverview() {
       el('strong', {}, 'How this works'),
       el('ol', {},
         el('li', {}, 'Pick a step on the left to see every item Hopover found on this PC, with its size. Untick anything you don\'t want back, or turn a whole step off.'),
-        el('li', {}, 'Back to Back up keeps your choices, as the group switches keep theirs. The Back up leaves out the app data, dev folders, Docker volumes and drivers you turned off, and the restore skips everything you turned off.'),
-        el('li', {}, 'Preview restore shows what a restore onto this PC would change, and changes nothing.')),
+        el('li', {}, `Back to Back up keeps your choices, as the group switches keep theirs. The Back up leaves out the ${linux ? 'dev folders, SSH keys and Docker volumes' : 'app data, dev folders, Docker volumes and drivers'} you turned off, and the restore skips everything you turned off.`),
+        linux ? null : el('li', {}, 'Preview restore shows what a restore onto this PC would change, and changes nothing.')),
       'Items over 50 GB are marked in amber: check you have room for them.') :
     el('div', { class: 'note steps-help' },
       el('strong', {}, 'How this works'),
@@ -404,10 +411,10 @@ function renderOverview() {
         el('li', {}, 'Restore.ps1 skips whatever the plan lists. Anything new in a later export is restored unless you untick it.')),
       'The pills compare each item with ', el('em', {}, 'this'), ' PC. On the old PC most things show "already here"; on the new PC they show what\'s still to do.'),
     el('div', { class: 'toolbar' },
-      el('button', { class: 'btn', onclick: () => { skipSteps = new Set(); skip = new Map(); linuxSkipSteps = []; markDirty(); render(); } }, 'Tick everything'),
+      el('button', { class: 'btn', onclick: () => { skipSteps = new Set(); skip = new Map(); otherSkipSteps = []; markDirty(); render(); } }, 'Tick everything'),
       START === 'home' ? null : el('button', { class: 'btn', onclick: () => { loadPlan(D.planText); markDirty(); render(); } }, 'Undo unsaved changes')),
     el('table', { class: 'summary' },
-      el('thead', {}, el('tr', {}, el('th', {}, 'Step'), el('th', {}, 'Prompt'), el('th', {}, 'Restoring'), el('th', {}, 'Compared with this PC'))),
+      el('thead', {}, el('tr', {}, el('th', {}, 'Step'), linux ? null : el('th', {}, 'Prompt'), el('th', {}, 'Restoring'), linux ? null : el('th', {}, 'Compared with this PC'))),
       el('tbody', {}, rows))
   ];
 }
@@ -421,21 +428,23 @@ function matches(i) {
 
 function renderStep(s) {
   const off = skipSteps.has(s.name);
+  const linux = onLinux();
+  const restorer = linux ? 'the restore' : 'Restore.ps1';
   const out = [
     el('div', { class: 'title-row' },
       el('h2', {}, s.name),
-      el('span', { class: 'badge' + (s.admin === true ? ' elevated' : ''), title: 'Which kind of PowerShell prompt runs this step' }, promptLabel(s.admin) + ' prompt')),
+      linux ? null : el('span', { class: 'badge' + (s.admin === true ? ' elevated' : ''), title: 'Which kind of PowerShell prompt runs this step' }, promptLabel(s.admin) + ' prompt')),
     el('div', { class: 'sub' }, s.text),
     el('label', { class: 'switch' },
       el('input', { type: 'checkbox', checked: !off, onchange: e => toggleStep(s.name, !e.target.checked) }),
-      off ? 'This step is off; Restore.ps1 skips it' : 'Restore this step')
+      off ? `This step is off; ${restorer} skips it` : 'Restore this step')
   ];
   if (s.note) out.push(el('div', { class: 'note' }, s.note));
   if (s.views.length) out.push(el('div', { class: 'views' }, s.views.map(v => el('button', { class: 'btn small', onclick: () => openFile(v.path, v.title) }, 'View ' + v.title))));
 
   if (!s.groups.length) {
     out.push(el('div', { class: 'note' }, s.whole ? 'Nothing to pick here; the step is on or off as a whole.'
-      : 'Nothing to pick yet. If the step stays on, it restores whatever is there when Restore.ps1 runs.'));
+      : `Nothing to pick yet. If the step stays on, it restores whatever is there when ${restorer} runs.`));
     return out;
   }
   const search = el('input', { type: 'search', placeholder: 'Filter items', value: query,
@@ -668,7 +677,7 @@ const MSG = {
   'group-developer-tools': () => 'Developer tools',
   'group-apps-text': () => 'The apps installed here, to install again on the new PC.',
   'group-your-files-text': () => 'Desktop, Documents, Pictures, Music, Videos and Downloads.',
-  'group-settings-text': () => 'Windows\' settings, and your apps\' own settings and data.',
+  'group-settings-text': () => onLinux() ? 'Your secret environment variables, kept with your passwords and keys.' : 'Windows\' settings, and your apps\' own settings and data.',
   'group-games-text': () => 'Game settings and add-ons.',
   'group-developer-tools-text': () => 'Repos, dev tools and their settings, and Docker volumes.',
   'groups-intro': () => 'What Hopover found on this PC. Turn off what you don\'t want back: the Back up leaves it out, and the restore skips it.',
@@ -697,7 +706,7 @@ const MSG = {
   'restore-intro': () => onLinux() ? 'Hopover puts a Windows PC\'s Backup onto this Linux install: the Linux versions of your apps, their settings, and your developer setup. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.'
     : 'Hopover puts a Backup onto this PC: your apps, their settings and data, and Windows\' settings. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.',
   'linux-later': () => 'On Linux, a Back up holds your apps, their settings and your developer setup. Your files, Wi-Fi and desktop settings, and Check I\'m ready, come in a later version.',
-  'linux-backup-what': () => 'Everything Hopover finds is backed up: the apps you have, their settings, and your developer setup (repos, tools and their settings). Your files, Wi-Fi and desktop settings aren\'t backed up on Linux yet.',
+  'linux-backup-what': () => 'Your files, Wi-Fi and desktop settings aren\'t backed up on Linux yet.',
   'browse-title': () => 'Choose the Backup to restore',
   'browse-folder-title': () => 'Choose where to save the Backup',
   'browse-choose-here': () => 'Save it here',
@@ -970,8 +979,10 @@ let closeCustomizeThen = null;
 function setCustomizeShown(on) {
   document.getElementById('homeView').hidden = on;
   document.getElementById('planView').style.display = on ? '' : 'none';
-  // Not the standalone page's explicit-save controls: Customize keeps choices as they're made.
-  for (const n of document.querySelectorAll('.plan-only')) n.hidden = !on || ['btnQuit', 'btnSave', 'dirty'].includes(n.id);
+  // Not the standalone page's explicit-save controls: Customize keeps choices as they're made. Nor,
+  // on Linux, Preview restore: restore_linux.py can't preview a Linux PC's Backup yet.
+  const hide = ['btnQuit', 'btnSave', 'dirty'].concat(onLinux() ? ['btnPreview'] : []);
+  for (const n of document.querySelectorAll('.plan-only')) n.hidden = !on || hide.includes(n.id);
   document.getElementById('btnBack').hidden = !on;
   document.getElementById('heading').textContent = on ? 'Customize' : 'Hopover';
 }
@@ -1458,8 +1469,8 @@ function renderBackupForm(values) {
       followJob(r.job);
     } catch (e) { say(e.message); go.disabled = false; }
   } }, 'Back up');
-  // On Linux there is no scan or Customize yet: a Back up holds everything Hopover finds.
-  const groups = linux ? el('div', { class: 'hint' }, t('linux-backup-what')) : groupsSection(go);
+  // On Linux the groups are the Linux restore's, and a hint says what a Linux Back up can't hold yet.
+  const groups = el('div', {}, groupsSection(go), linux ? el('div', { class: 'hint' }, t('linux-backup-what')) : null);
   renderHome(
     el('h2', {}, 'Back up'),
     el('div', { class: 'sub' }, `Hopover saves this PC's ${linux ? 'apps, their settings and your developer setup' : 'apps, settings and files'} into one encrypted file. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.`),

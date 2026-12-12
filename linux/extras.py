@@ -3,7 +3,7 @@
 archived as Backup-Extras.ps1 archives it on Windows. Python 3.10+, standard library only:
 
     python3 linux/extras.py --dest <folder> --settings <export folder> [--list-only] [--only dev-*]
-        [--include app-ssh]
+        [--include app-ssh] [--data <data folder>]
 
   - dev-folder-<name>: each folder in the dev root that isn't a repo, without its build output
     and the repos inside it, which are re-cloned instead
@@ -13,14 +13,17 @@ archived as Backup-Extras.ps1 archives it on Windows. Python 3.10+, standard lib
     and keys keeps it (SECRET_EXTRAS in linux/backup.py)
   - dev-uncommitted: each repo's uncommitted changes, as a patch and a zip of its new files
   - docker-volumes: Docker's named volumes (Docker must be running)
-  - app-ssh: the ~/.ssh folder, only when --include names it, as a Backup that includes passwords
-    and keys does (OPTIONAL_APP_DATA)
+  - app-ssh: the ~/.ssh folder, only when --include or the Options' appData.include names it and
+    appData.exclude doesn't, as a Backup that includes passwords and keys does (OPTIONAL_APP_DATA)
 
 Each item is a zip whose paths are relative to the dev root (app-ssh's to the home folder), listed
 in manifest.json with the fields the Windows extras write, so both restores read a Linux Backup's
 extras as a Windows one's.
 --list-only lists each item with what it would archive and its size, and archives nothing: the
-scan before a Back up."""
+scan before a Back up. Otherwise, --data's restore plan leaves out the items it turns off, as
+Backup-Extras.ps1 does (linux/plan.py's leaves_out): a dev-* item by the dev-extras step or its
+Skip key under "extras", docker-volumes by its step or each volume under "docker-volumes", and
+app-ssh by git-config, which restores it on Linux, and app-data, which restores it on Windows."""
 
 import argparse
 import json
@@ -33,6 +36,7 @@ from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+import plan as restore_plan
 from export_settings import SKIP_DIRS, capture_options, children, is_repo, run_command
 
 # A volume with a 64-hex name is anonymous, and belongs to a throwaway container.
@@ -46,10 +50,11 @@ def now():
 class Extras:
     """The extras folder and its manifest, whose entries a rerun of some items keeps."""
 
-    def __init__(self, destination, only=("*",), list_only=False):
+    def __init__(self, destination, only=("*",), list_only=False, plan=None):
         self.dest = Path(destination)
         self.only = [p.lower() for p in only]
         self.list_only = list_only
+        self.plan = plan
         self.manifest = self.dest / "manifest.json"
         self.entries = {}
         if self.manifest.is_file():
@@ -63,6 +68,17 @@ class Extras:
 
     def wanted(self, name):
         return any(fnmatchcase(name.lower(), p) for p in self.only)
+
+    def left_out(self, name, kind, restore_to):
+        """True, with the item recorded as skipped, when the plan unticks it or turns its step
+        off (a scan lists it all the same), as Backup-Extras.ps1's Test-LeftOut does."""
+        if self.list_only or self.plan is None:
+            return False
+        step, windows_step = restore_plan.extras_step(name)
+        if not restore_plan.leaves_out(self.plan, step, "extras", name, windows_step):
+            return False
+        self.save(name, kind, None, restore_to, 0, "skipped", "left out by the plan")
+        return True
 
     def save(self, name, kind, file, restore_to, count, status, note, size=None):
         """Records an item; `size` is what a listed item would archive, and an archived one's is
@@ -89,7 +105,7 @@ class Extras:
 
     def file_list(self, name, root, rel_paths, restore_to, note, kind="files"):
         """Zips the files `rel_paths` (relative to `root`, with /), stored at those paths."""
-        if not self.wanted(name):
+        if not self.wanted(name) or self.left_out(name, kind, restore_to):
             return
         if not rel_paths:
             self.save(name, "files", None, restore_to, 0, "skipped", "nothing to archive")
@@ -109,7 +125,7 @@ class Extras:
 
     def folder(self, name, source, restore_to):
         """Zips the folder `source` so it extracts as <its name>/... under its parent."""
-        if not self.wanted(name):
+        if not self.wanted(name) or self.left_out(name, "folder", restore_to):
             return
         source = Path(source)
         if not source.is_dir():
@@ -212,7 +228,7 @@ def git_out(run, repo, *args):
 
 def uncommitted(ex, dev_root, repos, use_only, restore_to, run):
     name = "dev-uncommitted"
-    if not ex.wanted(name):
+    if not ex.wanted(name) or ex.left_out(name, "patches", restore_to):
         return
     dirty = [
         r
@@ -249,7 +265,9 @@ def uncommitted(ex, dev_root, repos, use_only, restore_to, run):
 
 def docker_volumes(ex, run):
     name = "docker-volumes"
-    if not ex.wanted(name):
+    # Left out as a whole before asking Docker, as Backup-Extras.ps1 does: a stopped Docker
+    # needs no attention when the plan turns the volumes off.
+    if not ex.wanted(name) or ex.left_out(name, "docker", ""):
         return
     if run(["docker", "info", "--format", "{{.ServerVersion}}"])[0] != 0:
         ex.save(
@@ -264,6 +282,12 @@ def docker_volumes(ex, run):
         return
     _, out = run(["docker", "volume", "ls", "--format", "{{.Name}}"])
     vols = [v for v in out.splitlines() if v and not ANONYMOUS_VOLUME.match(v)]
+    if not ex.list_only and ex.plan is not None:
+        vols = [
+            v
+            for v in vols
+            if not restore_plan.leaves_out(ex.plan, "docker-volumes", "docker-volumes", v)
+        ]
     if ex.list_only:
         # Named, without sizes: Docker gives a volume's size only by reading all of it.
         ex.save(name, "docker", name, "", len(vols), "listed", f"{len(vols)} named volume(s)", 0)
@@ -308,23 +332,28 @@ def backup_extras(
     settings_dir,
     home=None,
     include=(),
+    exclude=(),
     list_only=False,
     only=("*",),
     use_only=(),
+    plan=None,
     run=run_command,
 ):
     """Archives the extras into `destination` and writes its manifest.json and README.md, with
-    the optional items `include` names (wildcards) from `home`. Returns the names of the items that
-    need attention (failed, partly archived or not run)."""
+    the optional items `include` names (wildcards) from `home`, but none `exclude` names (the
+    Options' appData.include and appData.exclude). What the restore plan `plan` turns off is left
+    out. Returns the names of the items that need attention (failed, partly archived or not
+    run)."""
     dest = Path(destination)
     dest.mkdir(parents=True, exist_ok=True)
-    ex = Extras(dest, only, list_only)
+    ex = Extras(dest, only, list_only, plan)
     dev_root = Path(dev_root)
     use_only = [str(u).replace("\\", "/") for u in use_only]
     print(f"Backing up to {dest}")
     home = Path(home) if home else Path.home()
     for name, folder, restore_to in OPTIONAL_APP_DATA:
-        if any(fnmatchcase(name, p.lower()) for p in include):  # names are lowercase
+        wanted = any(fnmatchcase(name, p.lower()) for p in include)  # names are lowercase
+        if wanted and not any(fnmatchcase(name, p.lower()) for p in exclude if p):
             ex.folder(name, home / folder, restore_to)
     if dev_root.is_dir():
         restore_to = dev_root.as_posix().rstrip("/") + "/"
@@ -371,7 +400,11 @@ def main(argv=None):
     p.add_argument(
         "--dev-root", help="the folder of your git checkouts (default: the linux.devRoot option)"
     )
-    p.add_argument("--data", help="the data folder whose config.json is read under the Options")
+    p.add_argument(
+        "--data",
+        help="the data folder whose config.json is read under the Options, and whose restore plan"
+        " leaves out what it turns off (but for --list-only)",
+    )
     p.add_argument(
         "--list-only", action="store_true", help="list each item and its size; archive nothing"
     )
@@ -390,9 +423,11 @@ def main(argv=None):
         dev_root=opts.dev_root,
         settings_dir=args.settings,
         list_only=args.list_only,
-        include=args.include or [],
+        include=(args.include or []) + opts.app_include,
+        exclude=opts.app_exclude,
         only=args.only or ["*"],
         use_only=opts.use_only,
+        plan=restore_plan.load_plan(args.data) if args.data else None,
     )
     if bad:
         print(f"Needs attention: {', '.join(bad)}")

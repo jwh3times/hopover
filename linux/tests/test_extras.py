@@ -345,6 +345,81 @@ class Scan(unittest.TestCase):
         self.assertEqual(m.docker_runs, [])
 
 
+class Plan(unittest.TestCase):
+    """What the restore plan turns off isn't archived, since no restore would put it back
+    (plan.leaves_out), as Backup-Extras.ps1 leaves it out on Windows; a scan still lists it."""
+
+    def plan(self, **p):
+        return {"SkipSteps": [], "LinuxSkipSteps": [], "Skip": {}, **p}
+
+    def test_leaves_out_an_item_the_plan_unticks(self):
+        m = Machine(self)
+        m.file("notes/plan.txt")
+        m.file("photos/cat.txt")
+        m.backup(plan=self.plan(Skip={"extras": ["dev-folder-photos"]}))
+        items = m.items()
+        self.assertEqual(items["dev-folder-notes"]["Status"], "ok")
+        self.assertEqual(items["dev-folder-photos"]["Status"], "skipped")
+        self.assertEqual(items["dev-folder-photos"]["Note"], "left out by the plan")
+        self.assertFalse((m.dest / "dev-folder-photos.zip").exists())
+
+    def test_leaves_out_a_step_off_on_both_restores_and_keeps_one_still_on_for_windows(self):
+        m = Machine(self)
+        m.file("notes/plan.txt")
+        m.backup(plan=self.plan(LinuxSkipSteps=["dev-extras"]))
+        self.assertEqual(m.items()["dev-folder-notes"]["Status"], "ok")
+        m.backup(plan=self.plan(LinuxSkipSteps=["dev-extras"], SkipSteps=["dev-extras"]))
+        self.assertEqual(m.items()["dev-folder-notes"]["Status"], "skipped")
+
+    def test_leaves_out_the_ssh_keys_with_git_config_here_and_app_data_on_windows(self):
+        m = Machine(self)
+        SshKeys().ssh(m)
+        m.backup(
+            include=["app-ssh"],
+            plan=self.plan(LinuxSkipSteps=["git-config"], SkipSteps=["app-data"]),
+        )
+        self.assertEqual(m.items()["app-ssh"]["Note"], "left out by the plan")
+        m.backup(include=["app-ssh"], plan=self.plan(LinuxSkipSteps=["git-config"]))
+        self.assertEqual(m.items()["app-ssh"]["Status"], "ok")
+
+    def test_leaves_out_the_docker_volumes_the_plan_unticks(self):
+        m = Machine(self)
+        m.docker_up = True
+        m.volumes = ["pgdata", "cache"]
+        m.backup(plan=self.plan(Skip={"docker-volumes": ["cache"]}))
+        self.assertEqual(
+            sorted(p.name for p in (m.dest / "docker-volumes").iterdir()), ["pgdata.tgz"]
+        )
+
+    def test_leaves_out_the_docker_volumes_step_off_without_asking_a_stopped_docker(self):
+        m = Machine(self)
+        off = self.plan(LinuxSkipSteps=["docker-volumes"], SkipSteps=["docker-volumes"])
+        self.assertEqual(m.backup(plan=off), [])
+        self.assertEqual(m.items()["docker-volumes"]["Note"], "left out by the plan")
+
+    def test_leaves_out_the_repos_uncommitted_changes_the_plan_unticks(self):
+        m = Machine(self)
+        app = m.repo("app")
+        (app / "README.md").write_text("changed\n", encoding="utf-8", newline="\n")
+        m.backup(plan=self.plan(Skip={"extras": ["dev-uncommitted"]}))
+        self.assertEqual(m.items()["dev-uncommitted"]["Note"], "left out by the plan")
+        self.assertFalse((m.dest / "dev-uncommitted.zip").exists())
+
+    def test_a_scan_lists_what_the_plan_turns_off(self):
+        m = Machine(self)
+        m.file("photos/cat.txt")
+        m.backup(list_only=True, plan=self.plan(Skip={"extras": ["dev-folder-photos"]}))
+        self.assertEqual(m.items()["dev-folder-photos"]["Status"], "listed")
+
+    def test_adds_an_optional_item_include_names_unless_exclude_names_it_too(self):
+        m = Machine(self)
+        SshKeys().ssh(m)
+        m.backup(include=["app-ssh"], exclude=["app-s*"])
+        self.assertNotIn("app-ssh", m.items())
+        m.backup(include=["app-*"])
+        self.assertEqual(m.items()["app-ssh"]["Status"], "ok")
+
+
 class Manifest(unittest.TestCase):
     def test_a_rerun_of_some_items_keeps_the_others(self):
         m = Machine(self)
