@@ -5,8 +5,10 @@ hopover.sh starts it; on its own:
     python3 linux/hopover_server.py
     python3 linux/hopover_server.py --port 8800 --no-browser
 
-Back up makes a Backup of this PC with its password, as a job in a child process (backup_job.py).
-Restore lists the Backups it finds on mounted drives (/media, /run/media, /mnt), in the Downloads
+Back up first looks through this PC (scan.py, a job of its own) for the groups and items a Back up
+would hold, which its "What to back up" and Customize show and turn off in the restore plan
+(plan.py); then it makes a Backup of this PC with its password, as a job in a child process
+(backup_job.py), leaving out what the plan turns off. Restore lists the Backups it finds on mounted drives (/media, /run/media, /mnt), in the Downloads
 folder (XDG_DOWNLOAD_DIR, else ~/Downloads) and beside Hopover's folder (or one chosen in a file
 dialog, or in the page's own folder browser where there is none), and restores the one picked
 with its password, as a job in a child process (restore_job.py): closing the browser tab doesn't
@@ -25,6 +27,7 @@ Options:
                         the drives and your folders
     --restore-script    for tests: the script a Restore runs in place of restore_linux.py
     --backup-script     for tests: the script a Back up runs in place of backup_job.py
+    --scan-script       for tests: the script a scan runs in place of scan.py
 
 Standard library only, Python 3.10+. Run it as your normal user, not with sudo.
 """
@@ -49,7 +52,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import backup
+import export_settings
 import jobs
+import plan
 import todo
 
 HERE = Path(__file__).resolve().parent
@@ -57,6 +62,10 @@ TOOL = HERE.parent
 PAGE = TOOL / "ui" / "index.html"
 RESTORE_JOB = HERE / "restore_job.py"
 BACKUP_JOB = HERE / "backup_job.py"
+SCAN_JOB = HERE / "scan.py"
+# Customize's part of the page API (Hopover.ps1 serves lib/Plan.ps1's), and the method each takes.
+# A Linux scan has no file or archive to view, and restore_linux.py no dry run of a Linux Backup.
+PLAN_ROUTES = {"/api/data": "GET", "/api/plan": "POST", "/api/plan/group": "POST"}
 PAGE_CSP = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'"
@@ -281,12 +290,15 @@ def _die_with_parent():
 class Hopover:
     """The server's state: its token, the jobs it started, and what it serves."""
 
-    def __init__(self, search_folder=None, restore_script=None, backup_script=None):
+    def __init__(
+        self, search_folder=None, restore_script=None, backup_script=None, scan_script=None
+    ):
         self.token = secrets.token_hex(16)
         self.running = {}  # job id -> the Popen of a job this server started
         self.search_folder = search_folder
         self.restore_script = restore_script
         self.backup_script = backup_script
+        self.scan_script = scan_script
 
     # ---------------------------------------------------------------- jobs
     def sync_job(self, folder):
@@ -328,6 +340,87 @@ class Hopover:
             if (jobs.read_job(folder) or {}).get("kind") != "scan":
                 return self.sync_job(folder)
         return None
+
+    def last_scan_dir(self):
+        """The latest scan's folder, whatever its state, or None when this user has none."""
+        return next(
+            (f for f in jobs.job_dirs() if (jobs.read_job(f) or {}).get("kind") == "scan"), None
+        )
+
+    def scan_folder(self):
+        """What Customize plans: the latest scan that finished, or None before one has."""
+        folder = self.last_scan_dir()
+        if not folder or (self.sync_job(folder) or {}).get("status") != "finished":
+            return None
+        return folder / "scan"
+
+    def start_scan(self, req):
+        """A scan of this PC for Back up's groups and Customize, as Hopover.ps1's Start-ScanJob
+        starts it. Only the latest scan is kept: it holds the settings export (redacted)."""
+        if self.active_job():
+            return req.send_error_code(409, "job-running")
+        for old in jobs.job_dirs():
+            shutil.rmtree(old / "scan", ignore_errors=True)
+        job_id = jobs.new_job_id()
+        folder = jobs.jobs_root() / job_id
+        job = {"id": job_id, "kind": "scan", "started": jobs.now_utc(), "name": computer_name()}
+        jobs.write_job(folder, job)
+        events = jobs.events_path(folder)
+        jobs.add_job_event(events, "job-started", code="scan-started")
+        script = self.scan_script or str(SCAN_JOB)
+        cmd = [sys.executable, script, "--destination", str(folder / "scan")]
+        cmd += ["--event-log", str(events)]
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, preexec_fn=_die_with_parent)
+        except OSError as e:
+            jobs.close_ended_job(folder, "scan-failed", {"reason": str(e)})
+            raise
+        self.running[job_id] = proc
+        print("Looking through this PC for what a Back up would hold...", flush=True)
+        req.send_json({"job": self.sync_job(folder)})
+
+    # ---------------------------------------------------------------- the plan
+    def catalog(self, scan_folder, data):
+        return plan.scan_catalog(
+            scan_folder,
+            data / "restore-plan.json",
+            dev_root=export_settings.capture_options(data).dev_root,
+            computer=computer_name(),
+        )
+
+    def plan_request(self, req, method, path, text, body):
+        """Customize's part of the page API, as lib/Plan.ps1's Invoke-PlanRequest answers it: the
+        latest scan's catalog, saving the plan Customize wrote, and turning a group off or on."""
+        if PLAN_ROUTES[path] != method:
+            return req.send_error_code(405, "wrong-method")
+        scan_folder = self.scan_folder()
+        if scan_folder is None:
+            return req.send_error_code(404, "scan-needed")
+        data = Path(os.environ.get("HOPOVER_DATA") or TOOL / "data")
+        plan_path = data / "restore-plan.json"
+        if path == "/api/data":
+            return req.send_json(self.catalog(scan_folder, data))
+        if path == "/api/plan":
+            if not (isinstance(body, dict) and "SkipSteps" in body and "Skip" in body):
+                return req.send_error_code(400, "plan-invalid")
+            plan.save_plan_text(plan_path, text)
+            print(f"Saved {plan_path}", flush=True)
+            groups = self.catalog(scan_folder, data)["groups"]
+            return req.send_json({"ok": True, "path": str(plan_path), "groups": groups})
+        group = str((body or {}).get("group") or "") if isinstance(body, dict) else ""
+        catalog = self.catalog(scan_folder, data)
+        try:
+            p = plan.set_plan_group(
+                plan.read_plan(catalog["planText"]), catalog, group, off=body.get("off") is True
+            )
+        except ValueError:
+            return req.send_error_code(400, "group-unknown", {"group": group})
+        p.setdefault("Note", plan.PLAN_NOTE)
+        p["Updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        saved = plan.save_plan_text(plan_path, json.dumps(p, indent=2, ensure_ascii=False))
+        print(f"Saved {plan_path}", flush=True)
+        groups = plan.plan_groups(catalog, plan.read_plan(saved))
+        return req.send_json({"ok": True, "planText": saved, "groups": groups})
 
     def close_interrupted_jobs(self):
         for folder in jobs.job_dirs():
@@ -518,7 +611,7 @@ class Hopover:
             "suggestedDestination": "",
             "activeJob": self.active_job(),
             "lastJob": self.last_job(),
-            "scan": None,
+            "scan": self.sync_job(scan) if (scan := self.last_scan_dir()) else None,
             "todo": todo.todo_state(),
         }
 
@@ -546,6 +639,7 @@ class Hopover:
             return req.send_text(403, "text/plain", "Forbidden")
 
         body = None
+        text = ""
         if method == "POST":
             text = req.read_body()
             if text.strip():
@@ -553,6 +647,10 @@ class Hopover:
                     body = json.loads(text)
                 except ValueError:
                     return req.send_error_code(400, "not-json")
+
+        # Customize: the latest scan's items, the plan and its groups (plan.py).
+        if path in PLAN_ROUTES:
+            return self.plan_request(req, method, path, text, body)
 
         m = JOB_ROUTE.match(path)
         if m:
@@ -597,6 +695,8 @@ class Hopover:
             return self.set_todo(req, body)
         if route == "POST /api/restore/finish":
             return self.finish_restore(req)
+        if route == "POST /api/scan":
+            return self.start_scan(req)
         return req.send_error_code(404, "not-found")
 
 
@@ -702,6 +802,7 @@ def main(argv=None):
     ap.add_argument("--search-folder")
     ap.add_argument("--restore-script")
     ap.add_argument("--backup-script")
+    ap.add_argument("--scan-script")
     args = ap.parse_args(argv)
     if os.geteuid() == 0 and os.environ.get("SUDO_USER"):
         print(
@@ -741,7 +842,7 @@ def main(argv=None):
         )
         return 1
 
-    hopover = Hopover(args.search_folder, args.restore_script, args.backup_script)
+    hopover = Hopover(args.search_folder, args.restore_script, args.backup_script, args.scan_script)
     hopover.close_interrupted_jobs()
     server = listen(args.port)
     server.RequestHandlerClass = make_handler(hopover)

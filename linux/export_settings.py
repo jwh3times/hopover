@@ -222,19 +222,30 @@ class Export:
         return hits
 
 
-CaptureOptions = namedtuple("CaptureOptions", "dev_root repo_depth use_only")
+CaptureOptions = namedtuple(
+    "CaptureOptions", "dev_root repo_depth use_only app_include app_exclude"
+)
 
 
 def capture_options(data=None, dev_root=None):
     """What the Options say a capture reads: the Linux dev root (linux.devRoot, ~/dev, unless
-    `dev_root` is given), how deep to look for repos, and the use-only repos, with /. `data` is a
-    data folder whose config.json is read under options.json."""
+    `dev_root` is given), how deep to look for repos, the use-only repos, with /, and the optional
+    app-data items to add or leave out (appData.include and appData.exclude, wildcards). `data` is
+    a data folder whose config.json is read under options.json."""
     options = restore_linux.load_options(Path(data) if data else Path("/nonexistent"))
     linux = options.get("linux") if isinstance(options.get("linux"), dict) else {}
+    app_data = options.get("appData") if isinstance(options.get("appData"), dict) else {}
+
+    def names(key):
+        value = app_data.get(key)
+        return [str(v) for v in (value if isinstance(value, list) else [value]) if v]
+
     return CaptureOptions(
         restore_linux.expand(dev_root or linux.get("devRoot") or "~/dev"),
         int(options.get("repoDepth") or 3),
         [str(u).replace("\\", "/") for u in options.get("useOnlyRepos") or []],
+        names("include"),
+        names("exclude"),
     )
 
 
