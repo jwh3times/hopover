@@ -9,6 +9,12 @@ fragment; the workflow stamps them into the merge's dated section and tags the m
 (`changelog.d/README.md`; [ADR 0001](../adr/0001-stamp-changelog-on-tag.md)). `Unreleased` stays
 an empty placeholder.
 
+## Skipped tags
+
+none
+
+- **Ignore:** `v0.0.0`
+
 ## Version file
 
 `VERSION` — the bare `<major>.<minor>.<build>` release line. It starts at `0.1.0`; `v0.0.0`, on the
