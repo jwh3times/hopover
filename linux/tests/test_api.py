@@ -660,6 +660,66 @@ class SearchPlacesTests(unittest.TestCase):
         self.assertEqual(found, expected)
 
 
+class FileViewTests(unittest.TestCase):
+    """What Customize's viewer shows of a scan's data folder (GET /api/file), as lib/Plan.ps1
+    serves it on Windows: a file inside the folder, never one under a .git folder, nor one a path
+    or a link takes outside it, and none too large to show. Any OS: it reads only files."""
+
+    def setUp(self):
+        import hopover_server
+
+        self.view = hopover_server.view_file
+        self.root = Path(tempfile.mkdtemp(prefix="hopover-view-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.data = self.root / "scan" / "data"
+        (self.data / "settings" / "dev").mkdir(parents=True)
+        (self.data / "settings" / "dev" / "gitconfig").write_text(
+            "[core]\n\tautocrlf = input\n", encoding="utf-8", newline="\n"
+        )
+        (self.data / ".git").mkdir()
+        (self.data / ".git" / "config").write_text("[remote]\n", encoding="utf-8")
+        (self.root / "scan" / "secret.txt").write_text("not for the page\n", encoding="utf-8")
+
+    def test_shows_a_file_of_the_data_folder(self):
+        self.assertEqual(
+            self.view(self.data, "settings/dev/gitconfig"), (200, "[core]\n\tautocrlf = input\n")
+        )
+
+    def test_shows_a_file_saved_with_a_byte_order_mark_without_it(self):
+        (self.data / "settings" / "bom.json").write_bytes(b'\xef\xbb\xbf{ "a": 1 }')
+        self.assertEqual(self.view(self.data, "settings/bom.json"), (200, '{ "a": 1 }'))
+
+    def test_finds_nothing_outside_the_data_folder_under_git_or_that_is_not_a_file(self):
+        for rel in (
+            "",
+            "../secret.txt",
+            "settings/../../secret.txt",
+            str(self.root / "scan" / "secret.txt"),
+            ".git/config",
+            "settings/.git/../../.git/config",
+            "settings/dev",
+            ".",
+            "settings/missing.json",
+            "settings/\x00",
+        ):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.view(self.data, rel), (404, "Not found"))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "symbolic links, as Linux makes them")
+    def test_finds_nothing_a_link_in_the_data_folder_points_at_outside_it(self):
+        (self.data / "settings" / "link.txt").symlink_to(self.root / "scan" / "secret.txt")
+        self.assertEqual(self.view(self.data, "settings/link.txt"), (404, "Not found"))
+
+    def test_refuses_a_file_too_large_to_show_and_shows_one_of_4_mb_exactly(self):
+        # lib/Plan.ps1 refuses a file over 4 MB (-gt 4MB), so one of 4 MB exactly is shown.
+        for size, status in ((4 * 1024 * 1024 + 1, 413), (4 * 1024 * 1024, 200)):
+            with self.subTest(size=size):
+                big = self.data / "settings" / "big.json"
+                with big.open("wb") as f:
+                    f.truncate(size)
+                self.assertEqual(self.view(self.data, "settings/big.json")[0], status)
+
+
 class StringTableTests(unittest.TestCase):
     """Every message code the Linux server, its Restore and restore_linux.py send is worded in the
     page's one string table, as tests/Api.Tests.ps1 checks for the Windows scripts."""

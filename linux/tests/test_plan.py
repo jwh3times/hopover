@@ -303,6 +303,22 @@ class ScanCatalog(unittest.TestCase):
         self.assertEqual(sizes["dev/gitconfig"], len("[user]\n  name = Me\n"))
         self.assertIsNone(sizes["Mozilla.Firefox"])
 
+    def test_lets_each_config_file_be_viewed_and_nothing_it_only_lists(self):
+        views = {
+            i["key"]: (i["view"], i["viewKind"])
+            for s in self.catalog["steps"]
+            for g in s["groups"]
+            for i in g["items"]
+        }
+        # A config file is viewed from the scan's data folder, as lib/Plan.ps1's views are.
+        self.assertEqual(views["dev/gitconfig"], ("settings/dev/gitconfig", "file"))
+        self.assertEqual(views["vscode/settings.json"], ("settings/vscode/settings.json", "file"))
+        self.assertEqual(views["codex/config.toml"], ("settings/codex/config.toml", "file"))
+        # The extras a scan lists aren't archived, so there is nothing of theirs to view.
+        self.assertEqual(views["dev-folder-notes"], ("", ""))
+        self.assertEqual(views["app-ssh"], ("", ""))
+        self.assertEqual(views["Mozilla.Firefox"], ("", ""))
+
     def test_finds_the_groups_of_what_it_lists_and_has_no_plan_yet(self):
         groups = {g["id"]: g for g in self.catalog["groups"]}
         self.assertTrue(groups["apps"]["found"])
