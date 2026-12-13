@@ -13,6 +13,7 @@ The server is Linux's, and its Restore runs restore_linux.py, so these run on Li
 Linux runner installs the 7zip package.
 """
 
+import contextlib
 import fnmatch
 import json
 import os
@@ -23,6 +24,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import unittest.mock
@@ -709,6 +711,24 @@ class FileViewTests(unittest.TestCase):
     def test_finds_nothing_a_link_in_the_data_folder_points_at_outside_it(self):
         (self.data / "settings" / "link.txt").symlink_to(self.root / "scan" / "secret.txt")
         self.assertEqual(self.view(self.data, "settings/link.txt"), (404, "Not found"))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "named pipes, as Linux makes them")
+    def test_finds_nothing_that_is_a_pipe_without_waiting_on_it(self):
+        # Reading a named pipe waits for a writer, so the viewer must refuse it, not read it.
+        pipe = self.data / "settings" / "pipe"
+        os.mkfifo(pipe)
+        answer = []
+        reader = threading.Thread(
+            target=lambda: answer.append(self.view(self.data, "settings/pipe")), daemon=True
+        )
+        reader.start()
+        reader.join(5)
+        if reader.is_alive():
+            # It waits on the pipe: open and close it for writing, so the read ends.
+            with contextlib.suppress(OSError):
+                os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+            reader.join(5)
+        self.assertEqual(answer, [(404, "Not found")], "view_file read the pipe")
 
     def test_refuses_a_file_too_large_to_show_and_shows_one_of_4_mb_exactly(self):
         # lib/Plan.ps1 refuses a file over 4 MB (-gt 4MB), so one of 4 MB exactly is shown.
