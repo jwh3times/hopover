@@ -15,9 +15,11 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   Its POSIX-only tests (permissions, sessions, finding `7z`/`7zz`/`7za` on `PATH`) skip on
   Windows: prove them in a Linux container, such as `docker run` of `ubuntu:22.04` with the
   worktree mounted, after `apt-get install -y python3 7zip`.
-  `linux/tests/test_backup_job.py` opens real Backups the same way, so it needs a 7-Zip and
-  `CI=1` too (and `HOPOVER_TEST_7Z` on Windows); its check that the staging folder is `0700` runs
-  only on POSIX: prove it in that container.
+  `linux/tests/test_backup_job.py`'s `MakesTheBackup` opens real Backups the same way, so it
+  needs a 7-Zip and `CI=1` too (and `HOPOVER_TEST_7Z` on Windows); its `ClearsWhatABackUpLeft`
+  needs no 7-Zip. Its check that the staging folder is `0700` is made only on POSIX, inside the
+  test, so on Windows the test passes without it, which proves nothing about that check: prove
+  it in that container.
   `linux/tests/test_restore_linux.py`'s POSIX-only tests (file modes, a bash read-back) skip on
   Windows too, and need no 7-Zip: run them in Docker from the checkout or worktree with
   `MSYS_NO_PATHCONV=1 docker run --rm -v "$(cygpath -w "$PWD"):/src:ro" -w /src python:3.10-slim python -m unittest linux/tests/test_restore_linux.py`
@@ -25,15 +27,16 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   temporary folders. `linux/tests/test_apps.py` builds a scratch filesystem root and a stand-in
   package manager, so it runs on any OS, but its `CommandTests` (which run `linux/apps.py` itself)
   skip on Windows: prove them the same way, with `linux/tests/test_apps.py` in that command.
-  `test_api.py`'s server tests, `test_backup.py` and `test_backup_job.py` still skip in that
-  image, which has no 7-Zip.
+  `test_api.py`'s server tests, `test_backup.py` and `test_backup_job.py`'s `MakesTheBackup`
+  still skip in that image, which has no 7-Zip.
   `linux/tests/test_extras.py`, `linux/tests/test_export_settings.py` and
   `linux/tests/test_capture_restore.py` make real git repos, so they need `git`, which
   `python:3.10-slim` lacks (every such test there errors with `No such file or directory: 'git'`):
   run them in `python:3.10`, which has it. `test_capture_restore.py`'s check that a restored SSH
-  key is `0600` runs only on POSIX. `test_extras.py` and `test_export_settings.py` each have a
-  test, `test_carries_on_past_a_folder_it_cannot_read`, that skips unless it runs on POSIX as a
-  user other than root, who reads any folder: Docker's default root user skips it, which proves
+  key is `0600` is made only on POSIX, inside the test, the same way: Windows passes without it.
+  `test_extras.py` and `test_export_settings.py` each have a test,
+  `test_carries_on_past_a_folder_it_cannot_read`, that skips unless it runs on POSIX as a user
+  other than root, who reads any folder: Docker's default root user skips it, which proves
   nothing. Run that container as a normal user, `docker run --user 1000:1000 -e USER=<name>`, as
   below.
   `linux/tests/test_api.py` is the Linux page server's: its `ApiCases` (each case of
