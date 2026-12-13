@@ -14,6 +14,14 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.18.3] - 2026-12-13
+
+### Fixed
+
+- For contributors, `docs/agents/releases.md` lists `v0.0.0`, the tag the first release counted
+  from, under its `Skipped tags` setting's **Ignore** list. It has no changelog section, so the
+  records audit no longer reports it as a tag without one.
+
 ## [0.18.2] - 2026-12-13
 
 ### Fixed
