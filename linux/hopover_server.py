@@ -289,9 +289,10 @@ def browse(text):
 
 
 def view_file(root, rel):
-    """A file of the scan's data folder `root` for Customize's viewer, as (status, text), as
-    lib/Plan.ps1's GET /api/file answers: only a file inside the folder, after any link is
-    followed, never one under a .git folder, and none over VIEW_LIMIT."""
+    """A file of the scan's data folder `root` for Customize's viewer, as (status, text), with
+    lib/Plan.ps1's statuses and texts for GET /api/file: only a file inside the folder, never one
+    under a .git folder in it, and none over VIEW_LIMIT. Stricter than Windows' on links: a path
+    a link takes outside the folder is refused, where GetFullPath there doesn't follow links."""
     not_found = (404, "Not found")
     if not rel:
         return not_found
