@@ -1,7 +1,8 @@
 """A stand-in for scan.py, for linux/tests/test_api.py, as tests/fixtures/Stub-Scan.ps1 is for
 Measure-Backup.ps1: scan.py's parameters, and events written the way it writes them. It "finds" a
-Linux PC with one app (Firefox, a Flatpak), a secret environment variable (GH_TOKEN), and one dev
-folder of 2 MB, dev-folder-notes: so the groups found are Apps, Settings and Developer tools."""
+Linux PC with one app (Firefox, a Flatpak), a secret environment variable (GH_TOKEN), Git's config
+(25 bytes, for Customize's file viewer) and one dev folder of 2 MB, dev-folder-notes: so the groups
+found are Apps, Settings and Developer tools."""
 
 import argparse
 import json
@@ -39,6 +40,9 @@ for step in ("catalog", "settings", "extras"):
             data / "settings" / "windows" / "env-user.json",
             {"Variables": {}, "SecretNames": ["GH_TOKEN"]},
         )
+        gitconfig = data / "settings" / "dev" / "gitconfig"
+        gitconfig.parent.mkdir(parents=True, exist_ok=True)
+        gitconfig.write_text("[core]\n\tautocrlf = input\n", encoding="utf-8", newline="\n")
     else:
         item = {
             "Name": "dev-folder-notes",

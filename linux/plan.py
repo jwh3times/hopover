@@ -254,7 +254,8 @@ class _Scan:
         self.manifest = _load(self.folder / "extras" / "manifest.json") or {}
 
     def file_item(self, rel, dst=""):
-        """One config file of the settings export; its key is its path under settings/."""
+        """One config file of the settings export; its key is its path under settings/, and the
+        page views it by its path in the data folder (GET /api/file)."""
         f = self.settings / rel
         try:
             redacted = "<redacted" in f.read_text(encoding="utf-8", errors="replace")
@@ -263,7 +264,10 @@ class _Scan:
         detail = f"-> {dst}" if dst else ""
         if redacted:
             detail += "  (has <redacted> values to fill in)"
-        return new_item(rel, detail=detail.strip(), size=f.stat().st_size)
+        item = new_item(rel, detail=detail.strip(), size=f.stat().st_size)
+        item["view"] = f"settings/{rel}"
+        item["viewKind"] = "file"
+        return item
 
     def files(self, rel, dst, names=None):
         """Named files in a settings folder, or (no names) every file under it."""
@@ -446,7 +450,8 @@ def _docker_volumes(scan):
 def scan_catalog(scan_folder, plan_path, dev_root="~/dev", computer=None):
     """The catalog Customize shows for a scan of this PC: every step of the Linux restore with the
     items the scan found for it, the plan `plan_path` holds, and the groups found. The same shape
-    as lib/Plan.ps1's Get-PlanCatalog; a scan has no file or archive to view, and nothing in it is
+    as lib/Plan.ps1's Get-PlanCatalog. Its config files can be viewed (from the scan's data
+    folder); its extras are only listed, so there is no archive to view, and nothing in it is
     compared with this PC."""
     scan = _Scan(scan_folder)
     builders = {

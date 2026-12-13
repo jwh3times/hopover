@@ -65,8 +65,16 @@ RESTORE_JOB = HERE / "restore_job.py"
 BACKUP_JOB = HERE / "backup_job.py"
 SCAN_JOB = HERE / "scan.py"
 # Customize's part of the page API (Hopover.ps1 serves lib/Plan.ps1's), and the method each takes.
-# A Linux scan has no file or archive to view, and restore_linux.py no dry run of a Linux Backup.
-PLAN_ROUTES = {"/api/data": "GET", "/api/plan": "POST", "/api/plan/group": "POST"}
+# A Linux scan's config files can be viewed, but it archives nothing, so there is no archive to
+# view, and restore_linux.py can't preview a Linux PC's Backup yet (#35), so there is no dry run.
+PLAN_ROUTES = {
+    "/api/data": "GET",
+    "/api/file": "GET",
+    "/api/plan": "POST",
+    "/api/plan/group": "POST",
+}
+# The largest file Customize's viewer shows, as lib/Plan.ps1's.
+VIEW_LIMIT = 4 * 1024 * 1024
 PAGE_CSP = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'"
@@ -280,6 +288,27 @@ def browse(text):
     return listing, None
 
 
+def view_file(root, rel):
+    """A file of the scan's data folder `root` for Customize's viewer, as (status, text), with
+    lib/Plan.ps1's statuses and texts for GET /api/file: only a file inside the folder, never one
+    under a .git folder in it, and none over VIEW_LIMIT. Stricter than Windows' on links: a path
+    a link takes outside the folder is refused, where GetFullPath there doesn't follow links."""
+    not_found = (404, "Not found")
+    if not rel:
+        return not_found
+    try:
+        base = Path(root).resolve()
+        full = (base / rel).resolve()
+        inside = full.is_relative_to(base) and full != base
+        if not inside or ".git" in full.relative_to(base).parts or not full.is_file():
+            return not_found
+        if full.stat().st_size > VIEW_LIMIT:
+            return 413, "File too large to show"
+        return 200, full.read_text(encoding="utf-8-sig", errors="replace")
+    except (OSError, ValueError, RuntimeError):
+        return not_found
+
+
 def _die_with_parent():
     """In a job's process, before it runs: its own process group (a Stop ends all of it, and the
     terminal's Ctrl+C doesn't reach it), and an end when the server ends, however that ends."""
@@ -389,9 +418,10 @@ class Hopover:
             computer=computer_name(),
         )
 
-    def plan_request(self, req, method, path, text, body):
+    def plan_request(self, req, method, path, text, body, query=""):
         """Customize's part of the page API, as lib/Plan.ps1's Invoke-PlanRequest answers it: the
-        latest scan's catalog, saving the plan Customize wrote, and turning a group off or on."""
+        latest scan's catalog, a config file of it to view, saving the plan Customize wrote, and
+        turning a group off or on."""
         if PLAN_ROUTES[path] != method:
             return req.send_error_code(405, "wrong-method")
         scan_folder = self.scan_folder()
@@ -401,6 +431,12 @@ class Hopover:
         plan_path = data / "restore-plan.json"
         if path == "/api/data":
             return req.send_json(self.catalog(scan_folder, data))
+        if path == "/api/file":
+            # Views are relative to the scan's data folder, as the catalog gives them.
+            rel = (parse_qs(query).get("path") or [""])[0]
+            status, shown = view_file(scan_folder / "data", rel)
+            kind = "text/plain; charset=utf-8" if status == 200 else "text/plain"
+            return req.send_text(status, kind, shown)
         if path == "/api/plan":
             if not (isinstance(body, dict) and "SkipSteps" in body and "Skip" in body):
                 return req.send_error_code(400, "plan-invalid")
@@ -649,9 +685,9 @@ class Hopover:
                 except ValueError:
                     return req.send_error_code(400, "not-json")
 
-        # Customize: the latest scan's items, the plan and its groups (plan.py).
+        # Customize: the latest scan's items and its config files, the plan and its groups (plan.py).
         if path in PLAN_ROUTES:
-            return self.plan_request(req, method, path, text, body)
+            return self.plan_request(req, method, path, text, body, url.query)
 
         m = JOB_ROUTE.match(path)
         if m:
