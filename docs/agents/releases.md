@@ -18,7 +18,8 @@ none
 ## Version file
 
 `VERSION` — the bare `<major>.<minor>.<build>` release line. It starts at `0.1.0`; `v0.0.0`, on the
-last commit before the scheme, is the baseline the first stamp counts from and has no Release.
+last commit before the scheme, was the baseline the first stamp counted from. It has no Release and
+no changelog section, so `Skipped tags` lists it under **Ignore**.
 
 ## Ask before bumping
 
