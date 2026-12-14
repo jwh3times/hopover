@@ -208,20 +208,22 @@ Describe 'Turning a group off' {
 
 Describe 'A Back up leaves out what the plan turns off' {
     BeforeAll {
-        # Two app-data folders of the user's own (appData.custom), and a dev root with a folder
-        # that isn't in git. -Only keeps the catalog's real app data out of the test.
+        # Two app-data folders of the user's own (appData.custom), one standing in for the SSH
+        # keys (app-ssh), and a dev root with a folder that isn't in git. -Only keeps the
+        # catalog's real app data out of the test.
         function Invoke-Extras($Plan) {
             $pc = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
             $data = Join-Path $pc 'data'
-            foreach ($d in 'kept', 'dropped', 'dev\notes') { New-Item -ItemType Directory -Path (Join-Path $pc $d) -Force | Out-Null; Set-Content -LiteralPath (Join-Path $pc "$d\a.txt") -Value 'x' -Encoding ASCII }
+            foreach ($d in 'kept', 'dropped', 'ssh', 'dev\notes') { New-Item -ItemType Directory -Path (Join-Path $pc $d) -Force | Out-Null; Set-Content -LiteralPath (Join-Path $pc "$d\a.txt") -Value 'x' -Encoding ASCII }
             New-Item -ItemType Directory -Path $data | Out-Null
             $config = [ordered]@{ devRoot = (Join-Path $pc 'dev'); excludedTypeRoots = @(); appData = [ordered]@{ custom = @(
                 [ordered]@{ name = 'app-fixture-kept'; app = 'Fixture'; paths = @(Join-Path $pc 'kept') },
-                [ordered]@{ name = 'app-fixture-dropped'; app = 'Fixture'; paths = @(Join-Path $pc 'dropped') }) } }
+                [ordered]@{ name = 'app-fixture-dropped'; app = 'Fixture'; paths = @(Join-Path $pc 'dropped') },
+                [ordered]@{ name = 'app-ssh'; app = 'OpenSSH'; paths = @(Join-Path $pc 'ssh') }) } }
             [IO.File]::WriteAllText((Join-Path $data 'config.json'), (ConvertTo-Json -Depth 5 -InputObject $config), $Utf8)
             [IO.File]::WriteAllText((Join-Path $data 'restore-plan.json'), (ConvertTo-Json -Depth 5 -InputObject $Plan), $Utf8)
             $out = Join-Path $pc 'extras'
-            & (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination $out -Only 'app-fixture-*', 'dev-folder-*' *>&1 | Out-Null
+            & (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination $out -Only 'app-fixture-*', 'app-ssh', 'dev-folder-*' *>&1 | Out-Null
             $items = @((Read-JsonFile (Join-Path $out 'manifest.json')).Items)
             $status = @{}
             foreach ($i in $items) { $status[$i.Name] = $i.Status }
@@ -247,6 +249,84 @@ Describe 'A Back up leaves out what the plan turns off' {
     It 'still archives a step the Linux restore puts back, until the plan turns it off there too' {
         (Invoke-Extras @{ SkipSteps = @('dev-extras'); Skip = @{} }).Status['dev-folder-notes'] | Should -Be 'ok'
         (Invoke-Extras @{ SkipSteps = @('dev-extras'); LinuxSkipSteps = @('dev-extras'); Skip = @{} }).Status['dev-folder-notes'] | Should -Be 'skipped'
+    }
+
+    It 'keeps the SSH keys while the Linux restore''s git-config step, which puts them back there, is on' {
+        $r = Invoke-Extras @{ SkipSteps = @('app-data'); Skip = @{} }
+        $r.Status['app-ssh'] | Should -Be 'ok'
+        Test-Path -LiteralPath (Join-Path $r.Folder 'app-ssh.zip') | Should -BeTrue
+        $r.Status['app-fixture-kept'] | Should -Be 'skipped' -Because 'only the Windows restore puts other app data back'
+    }
+
+    It 'leaves the SSH keys out once git-config is off on Linux too' {
+        $r = Invoke-Extras @{ SkipSteps = @('app-data'); LinuxSkipSteps = @('git-config'); Skip = @{} }
+        $r.Status['app-ssh'] | Should -Be 'skipped'
+        ($r.Items | Where-Object Name -EQ 'app-ssh').Note | Should -Be 'left out by the plan'
+    }
+}
+
+Describe 'The SSH keys, which each restore puts back in a step of another group' {
+    BeforeAll {
+        # A PC whose extras hold app data of Settings only (app-data is Settings' own step) and
+        # the SSH keys, which Windows restores in app-data and Linux in git-config, and a dev
+        # folder, which both restore in dev-extras.
+        $pc = New-FixturePc
+        $man = Join-Path $pc.Root 'extras\manifest.json'
+        $m = Read-JsonFile $man
+        $items = @($m.Items) + [pscustomobject]@{ Name = 'app-ssh'; Kind = 'folder'; File = 'app-ssh.zip'; RestoreTo = '%USERPROFILE%\.ssh'; Admin = $false; Files = 2; SizeMB = 0; Bytes = 900; Status = 'ok' } +
+            [pscustomobject]@{ Name = 'dev-folder-notes'; Kind = 'folder'; File = 'dev-folder-notes.zip'; RestoreTo = 'notes'; Admin = $false; Files = 1; SizeMB = 0; Bytes = 100; Status = 'ok' }
+        [IO.File]::WriteAllText($man, (ConvertTo-Json -Depth 4 -InputObject ([ordered]@{ Computer = $m.Computer; Updated = $m.Updated; Items = $items })), $Utf8)
+        $catalog = Get-FixtureCatalog $pc
+        $empty = [ordered]@{ SkipSteps = @(); Skip = [ordered]@{} }
+        function Test-KeysLeftOut($Plan) {
+            $s = Get-ExtrasStep 'app-ssh'
+            Test-PlanLeavesOut $Plan $s.Windows 'extras' 'app-ssh' -LinuxStep $s.Linux
+        }
+    }
+
+    It 'names the step each restore puts an extras item back in' {
+        $s = Get-ExtrasStep 'app-ssh'
+        $s.Windows | Should -Be 'app-data'
+        $s.Linux | Should -Be 'git-config'
+        (Get-ExtrasStep 'app-notepadplusplus').Linux | Should -BeNullOrEmpty
+        (Get-ExtrasStep 'dev-folder-notes').Windows | Should -Be 'dev-extras'
+        (Get-ExtrasStep 'dev-folder-notes').Linux | Should -Be 'dev-extras'
+        (Get-ExtrasStep 'docker-volumes').Linux | Should -Be 'docker-volumes'
+    }
+
+    It 'marks only an item the Linux restore puts back in another step with that step' {
+        (Find-PlanItem $catalog 'app-data' 'app-ssh').linuxStep | Should -Be 'git-config'
+        (Find-PlanItem $catalog 'app-data' 'app-notepadplusplus').Contains('linuxStep') | Should -BeFalse -Because 'only the Windows restore puts it back'
+        (Find-PlanItem $catalog 'dev-extras' 'dev-folder-notes').Contains('linuxStep') | Should -BeFalse -Because 'both restores put it back in dev-extras'
+    }
+
+    It 'turns a group''s step off as a whole when the Linux restore puts its item back in a step of the same group' {
+        $item = [ordered]@{ key = 'dev-folder-notes'; linuxStep = 'dev-extras' }
+        $one = @{ steps = @(@{ name = 'dev-extras'; group = 'developer-tools'; groups = @(@{ id = 'extras'; items = @($item) }) }) }
+        $parts = Get-GroupParts $one (Get-Groups | Where-Object id -EQ 'developer-tools')
+        @($parts.Items).Count | Should -Be 0
+    }
+
+    It 'unticks them when Settings is turned off, so a Back up leaves them out, and ticks them again when it is turned on' {
+        $off = Set-PlanGroup -Plan $empty -Catalog $catalog -Group 'settings' -Off
+        @($off.SkipSteps) | Should -Contain 'app-data'
+        @($off.Skip.extras) | Should -Contain 'app-ssh'
+        Test-KeysLeftOut $off | Should -BeTrue
+        (Find-Group (Get-PlanGroups $catalog $off) 'settings').state | Should -Be 'off'
+        $on = Set-PlanGroup -Plan $off -Catalog $catalog -Group 'settings'
+        @($on.Skip.extras) | Should -Not -Contain 'app-ssh'
+        Test-KeysLeftOut $on | Should -BeFalse
+    }
+
+    It 'keeps them when Developer tools is turned off, since the Windows restore puts them back in app-data' {
+        $plan = Set-PlanGroup -Plan $empty -Catalog $catalog -Group 'developer-tools' -Off
+        @($plan.Skip.extras) | Should -Not -Contain 'app-ssh'
+        Test-KeysLeftOut $plan | Should -BeFalse
+    }
+
+    It 'keeps them with only the app-data step off, and leaves them out with git-config off on Linux too' {
+        Test-KeysLeftOut ([ordered]@{ SkipSteps = @('app-data'); Skip = [ordered]@{} }) | Should -BeFalse
+        Test-KeysLeftOut ([ordered]@{ SkipSteps = @('app-data'); LinuxSkipSteps = @('git-config'); Skip = [ordered]@{} }) | Should -BeTrue
     }
 }
 

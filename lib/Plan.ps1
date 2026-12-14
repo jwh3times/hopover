@@ -93,7 +93,11 @@ function Get-ExtrasItems([scriptblock]$Filter) {
         $status = if ($i.Status -eq 'PARTIAL') { 'differs' } else { '' }
         $bytes = if ($null -ne $i.Bytes) { [long]$i.Bytes } else { [long]([double]$i.SizeMB * 1MB) }
         $view = if ($i.Status -eq 'listed') { '' } else { $i.Name }
-        New-PlanItem -Key $i.Name -Label $i.Name -Detail $detail -Status $status -View $view -ViewKind $(if ($view) { 'archive' } else { '' }) -Size $bytes -Group (Get-AppDataGroup $i.Name)
+        $item = New-PlanItem -Key $i.Name -Label $i.Name -Detail $detail -Status $status -View $view -ViewKind $(if ($view) { 'archive' } else { '' }) -Size $bytes -Group (Get-AppDataGroup $i.Name)
+        # The Linux restore's step for it, when that is another (app-ssh's git-config).
+        $step = Get-ExtrasStep $i.Name
+        if ($step.Linux -and $step.Linux -ne $step.Windows) { $item.linuxStep = $step.Linux }
+        $item
     }
 }
 function Get-ExtrasNote {
@@ -411,7 +415,10 @@ function ConvertTo-Plan($Plan) {
 
 # What a group holds in a catalog: the steps it owns on each restore, and each item that is its
 # own, as { list = the item's plan group id; key }. A step that also holds another group's items
-# can't be turned off for this group: its own items are unticked one by one instead.
+# can't be turned off for this group: its own items are unticked one by one instead. So is an item
+# the Linux restore puts back in a step of another group (linuxStep, as app-ssh in git-config),
+# since turning this group's steps off wouldn't leave it out of a Back up. linux/plan.py's
+# group_parts is the same from Linux' side.
 function Get-GroupParts($Catalog, $Group) {
     $foreign = @{}   # step -> $true when it holds an item of another group
     $mine = New-Object System.Collections.Generic.List[object]
@@ -420,13 +427,16 @@ function Get-GroupParts($Catalog, $Group) {
             foreach ($i in @($list.items)) {
                 $owner = if ($i.group) { $i.group } else { $st.group }
                 if ($owner -ne $st.group) { $foreign[$st.name] = $true }
-                if ($owner -eq $Group.id) { $mine.Add([pscustomobject]@{ Step = $st.name; List = $list.id; Key = [string]$i.key; Size = $i.size }) }
+                if ($owner -eq $Group.id) {
+                    $elsewhere = [bool]$i.linuxStep -and @($Group.linux) -notcontains $i.linuxStep
+                    $mine.Add([pscustomobject]@{ Step = $st.name; List = $list.id; Key = [string]$i.key; Size = $i.size; Elsewhere = $elsewhere })
+                }
             }
         }
     }
     $windows = @(@($Group.windows) | Where-Object { $_ -and -not $foreign[$_] })
     $all = $mine.ToArray()   # @() of an empty generic list breaks the [pscustomobject] cast below
-    $items = @($all | Where-Object { -not ($windows -contains $_.Step) })
+    $items = @($all | Where-Object { -not ($windows -contains $_.Step) -or $_.Elsewhere })
     [pscustomobject]@{ Windows = $windows; Linux = @(@($Group.linux) | Where-Object { $_ }); Items = $items; All = $all }
 }
 
@@ -474,14 +484,28 @@ function Set-PlanGroup {
 }
 
 # Whether a Back up leaves something out because the plan turns it off: an item the plan unticks
-# ($List and $Key, as in Skip), or anything of a step off for every restore that has it. A step
-# the Linux restore has too (catalog\groups.json) stays in until LinuxSkipSteps turns it off there.
-function Test-PlanLeavesOut($Plan, [string]$Step, [string]$List = '', [string]$Key = '') {
+# ($List and $Key, as in Skip), or anything of a step off for every restore that has it. The Linux
+# restore puts the same thing back in $LinuxStep (by default the step of the same name); while
+# that step is on there (catalog\groups.json), it stays in until LinuxSkipSteps turns it off.
+# linux/plan.py's leaves_out is the same rule from Linux' side.
+function Test-PlanLeavesOut($Plan, [string]$Step, [string]$List = '', [string]$Key = '', [string]$LinuxStep = '') {
     $Plan = ConvertTo-Plan $Plan
     if ($List -and $Key -and (@($Plan.Skip[$List]) | Where-Object { $_ -eq $Key })) { return $true }
     if ($Plan.SkipSteps -notcontains $Step) { return $false }
-    $onLinux = [bool](@(Get-Groups | Where-Object { @($_.linux) -contains $Step }).Count)
-    return (-not $onLinux -or $Plan.LinuxSkipSteps -contains $Step)
+    $stepOnLinux = if ($LinuxStep) { $LinuxStep } else { $Step }
+    $onLinux = [bool](@(Get-Groups | Where-Object { @($_.linux) -contains $stepOnLinux }).Count)
+    return (-not $onLinux -or $Plan.LinuxSkipSteps -contains $stepOnLinux)
+}
+
+# The restore steps that put an extras item back, which the plan can turn off as a whole: Windows'
+# (Restore.ps1) and Linux' (restore_linux.py), $null for an item the Linux restore doesn't put
+# back (Windows app data). linux/plan.py's extras_step is the same map from Linux' side.
+function Get-ExtrasStep([string]$Name) {
+    if ($Name -like 'dev-*') { return [pscustomobject]@{ Windows = 'dev-extras'; Linux = 'dev-extras' } }
+    if ($Name -eq 'docker-volumes') { return [pscustomobject]@{ Windows = 'docker-volumes'; Linux = 'docker-volumes' } }
+    # The SSH keys: Restore.ps1 puts them back in app-data, restore_linux.py in git-config.
+    if ($Name -eq 'app-ssh') { return [pscustomobject]@{ Windows = 'app-data'; Linux = 'git-config' } }
+    return [pscustomobject]@{ Windows = 'app-data'; Linux = $null }
 }
 
 # The plan a data folder holds (restore-plan.json), or an empty one.

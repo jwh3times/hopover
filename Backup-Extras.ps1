@@ -100,16 +100,16 @@ if (Test-Path -LiteralPath $manifestPath) {
 
 function Test-Wanted([string]$Name) { foreach ($p in $Only) { if ($Name -like $p) { return $true } }; return $false }
 
-# The restore step that puts an item back, which the plan can turn off as a whole.
-function Get-ExtrasStep([string]$Name) { if ($Name -like 'dev-*') { 'dev-extras' } elseif ($Name -eq 'docker-volumes') { 'docker-volumes' } else { 'app-data' } }
-
-# True, with the item recorded as skipped, when the plan unticks it or turns its step off.
+# True, with the item recorded as skipped, when the plan unticks it or turns its step off in
+# every restore that puts it back (Get-ExtrasStep in lib\Plan.ps1).
 function Test-LeftOut([string]$Name, [string]$Kind, [string]$RestoreTo, [bool]$Admin) {
     if ($NoPasswordsAndKeys -and $SecretExtras -contains $Name) {
         Save-Entry $Name $Kind $null $RestoreTo $Admin 0 'skipped' 'left out: passwords and keys'
         return $true
     }
-    if ($ListOnly -or -not (Test-PlanLeavesOut $Plan (Get-ExtrasStep $Name) 'extras' $Name)) { return $false }
+    if ($ListOnly) { return $false }
+    $step = Get-ExtrasStep $Name
+    if (-not (Test-PlanLeavesOut $Plan $step.Windows 'extras' $Name -LinuxStep $step.Linux)) { return $false }
     Save-Entry $Name $Kind $null $RestoreTo $Admin 0 'skipped' 'left out by the plan'
     return $true
 }
