@@ -14,6 +14,15 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.18.5] - 2026-12-14
+
+### Fixed
+
+- A Back up on Windows keeps your SSH keys while a restore onto Linux would still put them back:
+  turning the app-data step off in **Customize…** no longer drops them while **Developer tools**
+  is on. Turning **Settings** off on Windows unticks the keys, so that switch still leaves them
+  out, as turning **Developer tools** off does on Linux.
+
 ## [0.18.4] - 2026-12-14
 
 ### Fixed
