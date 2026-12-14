@@ -36,8 +36,10 @@
 - `GLOSSARY.md`: the project's language, one tight definition per term with the words to avoid,
   and no implementation detail. Update when a term is settled or renamed while designing a change.
 - `docs/adr/*.md`: architecture decision records, one decision each with the reason it was made.
-  Add one when a decision is hard to reverse and would surprise a reader; supersede rather than
-  rewrite.
+  When to add one, its format, and what to do when the code moves on from one follow the shared
+  `domain-modeling` skill's `.agents/skills/domain-modeling/ADR-FORMAT.md`. The `status:` front
+  matter of the first three predates that format: new ADRs carry none, and those three keep theirs
+  until one is replaced.
 - `AGENTS.md`: guidance for every coding agent: the layout, the private companion, the rules for
   changes, the commands, the development flow and the agent skills. Update when a command, a
   folder or a cross-file rule (plan keys, the groups in `catalog/groups.json`, the page API
