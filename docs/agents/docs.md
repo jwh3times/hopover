@@ -35,9 +35,12 @@
   `VERSION` file.
 - `GLOSSARY.md`: the project's language, one tight definition per term with the words to avoid,
   and no implementation detail. Update when a term is settled or renamed while designing a change.
-- `docs/adr/*.md`: architecture decision records, one decision each with the reason it was made.
-  Add one when a decision is hard to reverse and would surprise a reader; supersede rather than
-  rewrite.
+- `docs/adr/*.md`: architecture decision records, one decision each with the reason it was made,
+  in the shared `domain-modeling` skill's format (`.agents/skills/domain-modeling/ADR-FORMAT.md`).
+  Add one when a decision is hard to reverse and would surprise a reader. When the code moves on
+  from one, write a new ADR that lists the old approach under Considered Options, and delete the
+  old one: git keeps it. The `status:` front matter of the first three predates that format; leave
+  it until one is replaced.
 - `AGENTS.md`: guidance for every coding agent: the layout, the private companion, the rules for
   changes, the commands, the development flow and the agent skills. Update when a command, a
   folder or a cross-file rule (plan keys, the groups in `catalog/groups.json`, the page API
