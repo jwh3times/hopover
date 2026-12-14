@@ -282,8 +282,9 @@ class YourFilesTests(UnpackedCopyCase):
 
     def test_changes_nothing_in_a_dry_run(self):
         ctx = self.ctx(self.copy_with_documents(), dry_run=True)
-        restore_linux.step_your_files(ctx)
+        status = restore_linux.step_your_files(ctx)
         self.assertFalse((self.home / "Documents").exists())
+        self.assertEqual(status, "would restore 2 file(s) into 1 folder(s)")
 
 
 class PasswordsAndKeysTests(UnpackedCopyCase):

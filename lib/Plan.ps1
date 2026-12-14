@@ -111,8 +111,12 @@ function Get-ExtrasNote {
 
 # Marks a plan item as a synced folder: it starts unticked, and comes back when the user signs in.
 $SyncServiceNames = @{ 'onedrive' = 'OneDrive'; 'dropbox' = 'Dropbox'; 'google-drive' = 'Google Drive' }
+function Get-SyncServiceName([string]$Service) {
+    if ($SyncServiceNames[$Service]) { return $SyncServiceNames[$Service] }
+    return $Service
+}
 function Add-SyncedNote($Item, [string]$Service) {
-    $name = if ($SyncServiceNames[$Service]) { $SyncServiceNames[$Service] } else { $Service }
+    $name = Get-SyncServiceName $Service
     $Item.synced = $Service
     $Item.detail = "$($Item.detail); synced with $name, so it comes back when you sign in to $name".TrimStart('; ')
 }

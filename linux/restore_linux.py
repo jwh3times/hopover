@@ -2001,7 +2001,7 @@ def step_your_files(ctx):
     your-files step on Linux."""
     root, items = extras_items(ctx, ["files-"])
     if root is None:
-        return "skipped: extras archive not found (plug in the migration drive, or pass --extras <folder>)"
+        return "skipped: the Backup's extras weren't found (pass --backup or --extras <folder>)"
     items = [i for i in items if ctx.planned("extras", i["Name"])]
     if not items:
         return "skipped: no folders in the extras archive"
@@ -2022,7 +2022,8 @@ def step_your_files(ctx):
         written += w
         kept += k
         n += 1
-    return f"restored {written} file(s) into {n} folder(s)" + (
+    verb = "would restore" if ctx.dry else "restored"
+    return f"{verb} {written} file(s) into {n} folder(s)" + (
         f"; {kept} already there, kept" if kept else ""
     )
 

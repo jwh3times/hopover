@@ -401,7 +401,8 @@ $StepList = @(
         try { $r = Expand-FolderZip $zip $into -Skip $skip -DryRun:$DryRun } catch { Write-Host "    failed: $($_.Exception.Message)" -ForegroundColor Yellow; continue }
         $written += $r.Written; $kept += $r.Kept; $n++
     }
-    "restored $written file(s) into $n folder(s)$(if ($kept) { "; $kept already there, kept" })" } }
+    $verb = if ($DryRun) { 'would restore' } else { 'restored' }
+    "$verb $written file(s) into $n folder(s)$(if ($kept) { "; $kept already there, kept" })" } }
 
 @{ Name = 'env-machine'; Admin = $true; Text = 'Machine environment variables and PATH'; Run = { Restore-Env 'Machine' } }
 @{ Name = 'env-user';    Admin = $false; Text = 'User environment variables and PATH'; Run = { Restore-Env 'User' } }

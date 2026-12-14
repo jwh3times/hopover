@@ -239,6 +239,7 @@ Describe 'Your files put back by the Windows restore' {
         $out = Invoke-RestoreFiles $c -DryRun
         Test-Path -LiteralPath $c.New | Should -BeFalse
         $out | Should -Match ([regex]::Escape("would: put back files-documents.zip -> $($c.Folders.Documents)"))
+        $out | Should -Match 'would restore 3 file\(s\) into 2 folder\(s\)'
     }
 
     It 'leaves out a folder inside one that the plan unticks' {

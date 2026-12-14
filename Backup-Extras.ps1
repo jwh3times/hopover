@@ -431,7 +431,7 @@ function Backup-UserFolder([string]$Folder, [string]$Path) {
     $full = (Resolve-Path -LiteralPath $Path).ProviderPath.TrimEnd('\')
     $service = Get-SyncService $full
     if ($service -and -not $ListOnly -and -not (Test-PlanIncludes $Plan 'extras' $name)) {
-        Save-Entry $name 'user-folder' $null $restoreTo $false 0 'skipped' "left out: synced with $service, so it comes back when you sign in"
+        Save-Entry $name 'user-folder' $null $restoreTo $false 0 'skipped' "left out: synced with $(Get-SyncServiceName $service), so it comes back when you sign in"
         $entries[$name] | Add-Member -NotePropertyName Folder -NotePropertyValue $Folder -Force
         $entries[$name] | Add-Member -NotePropertyName Synced -NotePropertyValue $service -Force
         return
@@ -449,11 +449,13 @@ function Backup-UserFolder([string]$Folder, [string]$Path) {
         $key = "$Folder/$($child.Name)"
         # Inside a synced folder the whole folder is synced, and ticked as one.
         $subService = if ($service) { '' } else { Get-SyncService $child.FullName }
-        $out = -not $ListOnly -and ((Test-PlanLeavesOut $Plan 'your-files' 'your-files' $key -LinuxStep 'your-files') -or
+        $leftOut = -not $ListOnly -and ((Test-PlanLeavesOut $Plan 'your-files' 'your-files' $key -LinuxStep 'your-files') -or
             ($subService -and -not (Test-PlanIncludes $Plan 'your-files' $key)))
-        $sub = if ($out) { $null } else { Get-FolderFiles $full $child.FullName }
+        $sub = if ($leftOut) { $null } else { Get-FolderFiles $full $child.FullName }
         if ($sub) { foreach ($f in $sub.Files) { $files.Add($f) }; $bytes += $sub.Bytes }
-        $subfolders += [pscustomobject]@{ Name = $child.Name; Key = $key; Files = $(if ($sub) { $sub.Files.Count } else { 0 }); Bytes = $(if ($sub) { $sub.Bytes } else { 0 }); LeftOut = [bool]$out; Synced = $subService }
+        $subFiles = 0; $subBytes = 0
+        if ($sub) { $subFiles = $sub.Files.Count; $subBytes = $sub.Bytes }
+        $subfolders += [pscustomobject]@{ Name = $child.Name; Key = $key; Files = $subFiles; Bytes = $subBytes; LeftOut = [bool]$leftOut; Synced = $subService }
     }
     $found = [pscustomobject]@{ Files = $files.ToArray(); Bytes = $bytes }
     if (-not $found.Files.Count) { Save-Entry $name 'user-folder' $null $restoreTo $false 0 'skipped' 'empty' }
