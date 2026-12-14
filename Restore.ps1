@@ -18,7 +18,7 @@
 
         # 1. elevated: drivers, drive letters, machine prefs, Chocolatey, machine env, hosts
         powershell -ExecutionPolicy Bypass -File .\Restore.ps1
-        # 2. normal: winget apps, env, git, repos, dev tools, VS Code, Terminal, Claude, Codex, app data
+        # 2. normal: winget apps, Your files, env, git, repos, dev tools, VS Code, Terminal, Claude, Codex, app data
         powershell -ExecutionPolicy Bypass -File .\Restore.ps1
         # 3. elevated again once apps are installed: app data under Program Files
         powershell -ExecutionPolicy Bypass -File .\Restore.ps1 -Steps app-data
