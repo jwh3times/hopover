@@ -492,9 +492,9 @@ function Test-PlanLeavesOut($Plan, [string]$Step, [string]$List = '', [string]$K
     $Plan = ConvertTo-Plan $Plan
     if ($List -and $Key -and (@($Plan.Skip[$List]) | Where-Object { $_ -eq $Key })) { return $true }
     if ($Plan.SkipSteps -notcontains $Step) { return $false }
-    $other = if ($LinuxStep) { $LinuxStep } else { $Step }
-    $onLinux = [bool](@(Get-Groups | Where-Object { @($_.linux) -contains $other }).Count)
-    return (-not $onLinux -or $Plan.LinuxSkipSteps -contains $other)
+    $stepOnLinux = if ($LinuxStep) { $LinuxStep } else { $Step }
+    $onLinux = [bool](@(Get-Groups | Where-Object { @($_.linux) -contains $stepOnLinux }).Count)
+    return (-not $onLinux -or $Plan.LinuxSkipSteps -contains $stepOnLinux)
 }
 
 # The restore steps that put an extras item back, which the plan can turn off as a whole: Windows'
