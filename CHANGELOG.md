@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.18.6] - 2026-12-14
+
+### Changed
+
+- build(deps): Bump `ruff` from `0.17.6` to `0.17.7` in the python-minor-and-patch group (#107)
+
 ## [0.18.5] - 2026-12-14
 
 ### Fixed
