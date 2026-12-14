@@ -634,6 +634,23 @@ class HopoverVersionTests(TempDir):
         self.assertEqual(backup.hopover_version(self.folder()), "unknown")
 
 
+class GroupsTests(TempDir):
+    def groups_of(self, items):
+        stage = self.folder()
+        write_tree(stage, {"extras/manifest.json": json.dumps({"Items": items})})
+        return backup.backup_groups(stage, [])
+
+    def test_names_your_files_when_the_backup_holds_one_of_the_folders(self):
+        archived = {"Name": "files-documents", "File": "files-documents.zip", "Status": "ok"}
+        self.assertIn("your-files", self.groups_of([archived]))
+        # A synced folder the Back up left out has no archive.
+        synced = {"Name": "files-documents", "Status": "skipped", "Synced": "onedrive"}
+        self.assertNotIn("your-files", self.groups_of([synced]))
+        # An archive that failed holds nothing to trust.
+        failed = {"Name": "files-documents", "File": "files-documents.zip", "Status": "FAILED"}
+        self.assertNotIn("your-files", self.groups_of([failed]))
+
+
 class SecretExtrasTests(unittest.TestCase):
     def test_names_the_same_secret_extras_items_as_lib_backup_ps1(self):
         ps1 = (Path(__file__).resolve().parents[2] / "lib" / "Backup.ps1").read_text(

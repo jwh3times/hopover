@@ -57,6 +57,7 @@ USER_AGENT = "hopover-restore-linux"
 
 STEPS = [
     ("packages", "Apps: vendor repos, packages, AppImages, Flatpaks"),
+    ("your-files", "Your files: Desktop, Documents, Pictures, Music, Videos and Downloads"),
     ("env-user", "Secret user environment variables from the Backup's passwords and keys"),
     ("dev-packages", "npm, .NET, Go, Cargo, uv and PowerShell packages"),
     ("git-config", "Git config, translated from Windows"),
@@ -1938,6 +1939,94 @@ def extract_zip(ctx, zpath, into):
     return n
 
 
+# Your files' folders, by their XDG names (the xdg-user-dirs ones Windows' Known Folders match).
+XDG_FOLDERS = {
+    "Desktop": "DESKTOP",
+    "Documents": "DOCUMENTS",
+    "Pictures": "PICTURES",
+    "Music": "MUSIC",
+    "Videos": "VIDEOS",
+    "Downloads": "DOWNLOAD",
+}
+
+
+def user_folders(home):
+    """This account's own folders, as xdg-user-dir reads them from ~/.config/user-dirs.dirs, or
+    ~/<Name> where it names none (or names the home folder itself, which turns one off)."""
+    named = {}
+    dirs = home / ".config" / "user-dirs.dirs"
+    if dirs.is_file():
+        for line in dirs.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = re.match(r'\s*XDG_([A-Z]+)_DIR\s*=\s*"(.*)"\s*$', line)
+            if m:
+                value = m.group(2).replace("$HOME", str(home))
+                named[m.group(1)] = Path(value) if os.path.isabs(value) else home / value
+    out = {}
+    for name, xdg in XDG_FOLDERS.items():
+        p = named.get(xdg)
+        out[name] = p if p and p.resolve() != home.resolve() else home / name
+    return out
+
+
+def extract_folder_zip(ctx, zpath, into, skip=()):
+    """Extract a Your files archive without replacing a file already there, leaving out the
+    folders inside it that `skip` names. Returns (written, kept)."""
+    written = kept = 0
+    into = Path(into).resolve()
+    skip = {s.lower() for s in skip}
+    with zipfile.ZipFile(zpath) as z:
+        for member in z.infolist():
+            name = member.filename.replace("\\", "/")
+            parts = Path(name).parts
+            if member.is_dir() or not name or name.startswith("/") or ".." in parts:
+                continue
+            if len(parts) > 1 and parts[0].lower() in skip:
+                continue
+            target = (into / name).resolve()
+            if not str(target).startswith(str(into) + os.sep):
+                continue
+            if target.exists():
+                kept += 1
+                continue
+            if not ctx.dry:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(member) as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+            written += 1
+    return written, kept
+
+
+def step_your_files(ctx):
+    """Your files, into this account's own folders whatever its user name: Restore.ps1's
+    your-files step on Linux."""
+    root, items = extras_items(ctx, ["files-"])
+    if root is None:
+        return "skipped: extras archive not found (plug in the migration drive, or pass --extras <folder>)"
+    items = [i for i in items if ctx.planned("extras", i["Name"])]
+    if not items:
+        return "skipped: no folders in the extras archive"
+    folders = user_folders(ctx.sys.home)
+    unticked = ctx.skip.get("your-files", set())
+    written = kept = n = 0
+    for i in items:
+        into = folders.get(str(i.get("Folder") or ""))
+        if into is None:
+            info(f"{i['Name']}: no {i.get('Folder')} folder here")
+            continue
+        # The folders inside it that the plan unticks, by name.
+        prefix = f"{str(i['Folder']).lower()}/"
+        skip = [k[len(prefix) :] for k in unticked if k.startswith(prefix)]
+        ctx.plan_hits += len(skip)
+        w, k = extract_folder_zip(ctx, root / i["File"], into, skip)
+        info(f"{i['Name']}: {w} file(s){' would be' if ctx.dry else ''} restored into {into}")
+        written += w
+        kept += k
+        n += 1
+    return f"restored {written} file(s) into {n} folder(s)" + (
+        f"; {kept} already there, kept" if kept else ""
+    )
+
+
 def step_dev_extras(ctx):
     root, items = extras_items(ctx, ["dev-"])
     if root is None:
@@ -2258,6 +2347,7 @@ def step_codex(ctx):
 
 STEP_FUNCS = {
     "packages": step_packages,
+    "your-files": step_your_files,
     "env-user": step_env_user,
     "dev-packages": step_dev_packages,
     "git-config": step_git_config,

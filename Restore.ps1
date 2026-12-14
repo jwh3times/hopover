@@ -71,7 +71,9 @@ param(
     [string]$TodoFile,
     [string]$RestartFile,
     [string]$After,
-    [string]$RestartAfter
+    [string]$RestartAfter,
+    # For tests: Your files' folders on this PC (name -> path; default Get-UserFolders).
+    [System.Collections.IDictionary]$UserFolders
 )
 
 $ErrorActionPreference = 'Continue'
@@ -378,6 +380,28 @@ $StepList = @(
     })
     Update-SessionPath
     'done' } }
+
+@{ Name = 'your-files'; Admin = $false; Text = 'Your files: Desktop, Documents, Pictures, Music, Videos, Downloads'; Run = {
+    $items = @(Get-ExtrasItems | Where-Object { $_.Name -like 'files-*' -and $_.File -and $_.Status -in $ArchivedStatus } | Where-Object { Test-Planned 'extras' $_.Name })
+    if (-not $items.Count) { return "skipped: no folders in $Extras\manifest.json" }
+    # This account's own folders, wherever it keeps them: the user name may have changed, and
+    # Documents may have moved to another drive.
+    $folders = if ($UserFolders) { $UserFolders } else { Get-UserFolders }
+    $skipped = $PlanSkip['your-files']
+    $written = 0; $kept = 0; $n = 0
+    foreach ($i in $items) {
+        $into = [string]$folders[[string]$i.Folder]
+        if (-not $into) { Write-Step "$($i.Name): this PC has no $($i.Folder) folder"; continue }
+        # The folders inside it that the plan unticks, by name.
+        $skip = @(if ($skipped) { foreach ($k in $skipped) { if ($k.StartsWith("$($i.Folder)/", [StringComparison]::OrdinalIgnoreCase)) { $script:PlanHits++; $k.Substring($i.Folder.Length + 1) } } })
+        $zip = Join-Path $Extras $i.File
+        if ($DryRun) { Write-Host "  would: put back $($i.File) -> $into" -ForegroundColor DarkCyan } else { Write-Host "  put back $($i.File) -> $into" -ForegroundColor Gray }
+        # A scan's items have no archive yet: a dry run of one only says where they would go.
+        if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { $n++; continue }
+        try { $r = Expand-FolderZip $zip $into -Skip $skip -DryRun:$DryRun } catch { Write-Host "    failed: $($_.Exception.Message)" -ForegroundColor Yellow; continue }
+        $written += $r.Written; $kept += $r.Kept; $n++
+    }
+    "restored $written file(s) into $n folder(s)$(if ($kept) { "; $kept already there, kept" })" } }
 
 @{ Name = 'env-machine'; Admin = $true; Text = 'Machine environment variables and PATH'; Run = { Restore-Env 'Machine' } }
 @{ Name = 'env-user';    Admin = $false; Text = 'User environment variables and PATH'; Run = { Restore-Env 'User' } }

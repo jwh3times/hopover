@@ -213,6 +213,79 @@ class UnpackedCopyCase(unittest.TestCase):
         return [i["code"] for i in ctx.items]
 
 
+class YourFilesTests(UnpackedCopyCase):
+    """Your files: a Windows Backup's Documents, put into this account's XDG folders."""
+
+    def copy_with_documents(self, plan=None):
+        root = self.make_copy("your-files", secrets=False)
+        with zipfile.ZipFile(root / "extras" / "files-documents.zip", "w") as z:
+            z.writestr("letter.txt", "old letter")
+            z.writestr("Taxes/2025.txt", "old taxes")
+        manifest = root / "extras" / "manifest.json"
+        m = json.loads(manifest.read_text(encoding="utf-8"))
+        m["Items"].append(
+            {
+                "Name": "files-documents",
+                "Kind": "user-folder",
+                "File": "files-documents.zip",
+                "Status": "ok",
+                "Folder": "Documents",
+                "RestoreTo": "%USERPROFILE%\\Documents",
+            }
+        )
+        manifest.write_text(json.dumps(m), encoding="utf-8")
+        if plan is not None:
+            (root / "data" / "restore-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        return root
+
+    def test_puts_a_folder_into_the_xdg_folder_the_desktop_names(self):
+        config = self.home / ".config"
+        config.mkdir()
+        (config / "user-dirs.dirs").write_text(
+            '# written by xdg-user-dirs-update\nXDG_DOCUMENTS_DIR="$HOME/Dokumente"\n',
+            encoding="utf-8",
+        )
+        ctx = self.ctx(self.copy_with_documents())
+        status = restore_linux.step_your_files(ctx)
+        self.assertEqual((self.home / "Dokumente" / "Taxes" / "2025.txt").read_text(), "old taxes")
+        self.assertEqual(status, "restored 2 file(s) into 1 folder(s)")
+
+    def test_puts_it_into_the_home_folder_of_its_name_when_xdg_turns_that_folder_off(self):
+        # xdg-user-dirs turns a folder off by naming the home folder itself.
+        config = self.home / ".config"
+        config.mkdir()
+        (config / "user-dirs.dirs").write_text('XDG_DOCUMENTS_DIR="$HOME/"\n', encoding="utf-8")
+        ctx = self.ctx(self.copy_with_documents())
+        restore_linux.step_your_files(ctx)
+        self.assertEqual((self.home / "Documents" / "letter.txt").read_text(), "old letter")
+        self.assertFalse((self.home / "letter.txt").exists())
+
+    def test_puts_it_into_the_home_folder_of_its_name_without_xdg_user_dirs(self):
+        ctx = self.ctx(self.copy_with_documents())
+        restore_linux.step_your_files(ctx)
+        self.assertEqual((self.home / "Documents" / "letter.txt").read_text(), "old letter")
+
+    def test_never_replaces_a_file_already_there_and_counts_it(self):
+        (self.home / "Documents").mkdir()
+        (self.home / "Documents" / "letter.txt").write_text("newer letter")
+        ctx = self.ctx(self.copy_with_documents())
+        status = restore_linux.step_your_files(ctx)
+        self.assertEqual((self.home / "Documents" / "letter.txt").read_text(), "newer letter")
+        self.assertEqual(status, "restored 1 file(s) into 1 folder(s); 1 already there, kept")
+
+    def test_leaves_out_a_folder_inside_one_that_the_plan_unticks(self):
+        plan = {"SkipSteps": [], "Skip": {"your-files": ["Documents/Taxes"]}}
+        ctx = self.ctx(self.copy_with_documents(plan))
+        restore_linux.step_your_files(ctx)
+        self.assertTrue((self.home / "Documents" / "letter.txt").exists())
+        self.assertFalse((self.home / "Documents" / "Taxes").exists())
+
+    def test_changes_nothing_in_a_dry_run(self):
+        ctx = self.ctx(self.copy_with_documents(), dry_run=True)
+        restore_linux.step_your_files(ctx)
+        self.assertFalse((self.home / "Documents").exists())
+
+
 class PasswordsAndKeysTests(UnpackedCopyCase):
     def test_finds_the_part_beside_a_backups_data_folder_only(self):
         root = self.make_copy("with")

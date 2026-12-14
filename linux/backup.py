@@ -437,11 +437,16 @@ def backup_groups(source, apps):
     rule of Get-BackupGroups in lib/Backup.ps1."""
     settings = Path(source) / "data" / "settings"
     groups = []
+    _, items = extras_manifest(source)
     if apps:
         groups.append("apps")
+    # Your files: a folder the Back up archived (a synced one left out has no archive).
+    if any(
+        item_name(i).startswith("files-") and i.get("Status") in ("ok", "PARTIAL") for i in items
+    ):
+        groups.append("your-files")
     if any((settings / d).exists() for d in ("windows", "vscode", "terminal")):
         groups.append("settings")
-    _, items = extras_manifest(source)
     dev = any((settings / d).exists() for d in ("dev/repos.json", "claude", "codex"))
     dev_extras = [
         i for i in items if item_name(i).startswith("dev-") or item_name(i) == "docker-volumes"

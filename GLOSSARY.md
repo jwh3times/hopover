@@ -27,7 +27,7 @@ An optional private git repository holding the redacted settings of each Backup,
 _Avoid_: data repo, private repo, data folder
 
 **Your files**:
-The user's own folders (Desktop, Documents, Pictures, Music, Videos, Downloads) as a part of a Backup.
+The user's own folders (Desktop, Documents, Pictures, Music, Videos, Downloads) as a part of a Backup. Each folder is an item, and so is each folder directly inside one. They come back into the new account's own folders, whatever its user name, and never replace a file already there.
 _Avoid_: user data, personal data
 
 **Passwords and keys**:
@@ -43,7 +43,7 @@ The go/no-go test before wiping: that a Backup will survive the wipe, opens with
 _Avoid_: wipe check, preflight
 
 **Synced folder**:
-A folder that a cloud backup service keeps online, which comes back when the user signs in to that service. A Backup lists it but leaves it out unless the user ticks it.
+A folder that a cloud backup service (OneDrive, Dropbox or Google Drive) keeps online, which comes back when the user signs in to that service. A Backup lists it but leaves it out unless the user ticks it, and the plan remembers that tick.
 _Avoid_: cloud folder, OneDrive folder
 
 ### Choosing what comes back

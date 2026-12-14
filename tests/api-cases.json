@@ -348,6 +348,17 @@
       ]
     },
     {
+      "name": "keeps the folders a plan includes when a group is turned off",
+      "os": [ "windows" ],
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/scan" }, "expect": { "status": 200, "json": { "job": { "kind": "scan", "status": "running" } } }, "save": { "scan": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{scan}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" }, "events": [ { "type": "job-started", "code": "scan-started" }, { "type": "job-finished", "ok": true, "code": "scan-made" } ] } } },
+        { "request": { "method": "POST", "path": "/api/plan", "body": { "SkipSteps": [], "LinuxSkipSteps": [], "Skip": {}, "Include": { "extras": [ "files-documents" ] } } }, "expect": { "status": 200, "json": { "ok": true } } },
+        { "request": { "method": "POST", "path": "/api/plan/group", "body": { "group": "games", "off": true } }, "expect": { "status": 200, "json": { "planText": "*\"Include\"*\"files-documents\"*" } } },
+        { "request": { "method": "GET", "path": "/api/data" }, "expect": { "status": 200, "json": { "planText": "*\"Include\"*\"files-documents\"*" } } }
+      ]
+    },
+    {
       "name": "scans this Linux PC, then shows only the groups it found in the Linux restore's steps, each item with its size",
       "os": [ "linux" ],
       "steps": [
@@ -379,6 +390,17 @@
         { "request": { "method": "POST", "path": "/api/plan", "body": { "SkipSteps": [], "LinuxSkipSteps": [], "Skip": { "extras": [ "dev-folder-notes" ] } } }, "expect": { "status": 200, "json": { "ok": true, "groups": [ { "id": "settings", "state": "on" }, { "id": "developer-tools", "state": "some" } ] } }, "files": { "present": [ "{data}/restore-plan.json" ] } },
         { "request": { "method": "POST", "path": "/api/plan", "body": { "Skip": {} } }, "expect": { "status": 400, "json": { "error": "plan-invalid" } } },
         { "request": { "method": "POST", "path": "/api/plan", "body": { "SkipSteps": [] } }, "expect": { "status": 400, "json": { "error": "plan-invalid" } } }
+      ]
+    },
+    {
+      "name": "keeps the folders a plan includes when a group is turned off on Linux",
+      "os": [ "linux" ],
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/scan" }, "expect": { "status": 200, "json": { "job": { "kind": "scan", "status": "running" } } }, "save": { "scan": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{scan}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" }, "events": [ { "type": "job-started", "code": "scan-started" }, { "type": "job-finished", "ok": true, "code": "scan-made" } ] } } },
+        { "request": { "method": "POST", "path": "/api/plan", "body": { "SkipSteps": [], "LinuxSkipSteps": [], "Skip": {}, "Include": { "extras": [ "files-documents" ] } } }, "expect": { "status": 200, "json": { "ok": true } } },
+        { "request": { "method": "POST", "path": "/api/plan/group", "body": { "group": "developer-tools", "off": true } }, "expect": { "status": 200, "json": { "planText": "*\"Include\"*\"files-documents\"*" } } },
+        { "request": { "method": "GET", "path": "/api/data" }, "expect": { "status": 200, "json": { "planText": "*\"Include\"*\"files-documents\"*" } } }
       ]
     },
     {

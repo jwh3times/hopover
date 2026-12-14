@@ -109,6 +109,14 @@ function Get-ExtrasNote {
     return ''
 }
 
+# Marks a plan item as a synced folder: it starts unticked, and comes back when the user signs in.
+$SyncServiceNames = @{ 'onedrive' = 'OneDrive'; 'dropbox' = 'Dropbox'; 'google-drive' = 'Google Drive' }
+function Add-SyncedNote($Item, [string]$Service) {
+    $name = if ($SyncServiceNames[$Service]) { $SyncServiceNames[$Service] } else { $Service }
+    $Item.synced = $Service
+    $Item.detail = "$($Item.detail); synced with $name, so it comes back when you sign in to $name".TrimStart('; ')
+}
+
 $script:FeatureCache = $null
 function Get-EnabledFeatures {
     if ($null -eq $script:FeatureCache) {
@@ -308,6 +316,27 @@ $PlanBuilders = @{
         $items = Get-ExtrasItems { $_.Name -like 'app-*' -or $_.Name -like 'excluded-types-*' }
         New-StepInfo -Groups @((New-Group 'extras' 'Archives' $items)) -Note (Get-ExtrasNote)
     }
+    'your-files' = {
+        # Each folder (list extras), and the folders inside each (list your-files, keyed
+        # Documents/Taxes). A synced one starts unticked: the plan's Include ticks it.
+        $man = @((Get-ExtrasManifest).Items | ForEach-Object { $_ } | Where-Object { $_.Name -like 'files-*' })
+        $folders = @(foreach ($item in @(Get-ExtrasItems { $_.Name -like 'files-*' })) {
+            $entry = @($man | Where-Object Name -EQ $item.key)[0]
+            if ($entry.Folder) { $item.label = [string]$entry.Folder }
+            if ($entry.Synced) { Add-SyncedNote $item ([string]$entry.Synced) }
+            $item
+        })
+        # A synced folder is ticked as a whole, so the folders inside it aren't listed.
+        $lists = foreach ($entry in @($man | Where-Object { $_.Status -in 'ok', 'PARTIAL', 'listed' -and $_.File -and -not $_.Synced })) {
+            $inside = foreach ($sub in @($entry.Subfolders | Where-Object { $_ -and -not $_.LeftOut })) {
+                $item = New-PlanItem -Key $sub.Key -Label $sub.Key.Replace('/', '\') -Detail "$($sub.Files) file(s)" -Size ([long]$sub.Bytes)
+                if ($sub.Synced) { Add-SyncedNote $item ([string]$sub.Synced) }
+                $item
+            }
+            New-Group 'your-files' "Folders in $($entry.Folder)" $inside
+        }
+        New-StepInfo -Groups @(@((New-Group 'extras' 'Folders' $folders)) + @($lists)) -Note (Get-ExtrasNote)
+    }
     'docker-volumes' = {
         # A Back up's archives, or the volumes a scan found (named in the manifest, sizes unknown).
         $dir = Join-Path $Extras 'docker-volumes'
@@ -410,7 +439,22 @@ function ConvertTo-Plan($Plan) {
     $skip = [ordered]@{}
     if ($out['Skip']) { foreach ($g in @($out['Skip'].Keys)) { $skip[$g] = @(@($out['Skip'][$g]) | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ }) } }
     $out['Skip'] = $skip
+    # Include: the items that start off (a synced folder) which the user ticked, by list as in Skip.
+    # It is written only once it names one.
+    if ($out.Contains('Include')) {
+        $include = [ordered]@{}
+        if ($out['Include']) { foreach ($g in @($out['Include'].Keys)) { $include[$g] = @(@($out['Include'][$g]) | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ }) } }
+        $out['Include'] = $include
+    }
     return $out
+}
+
+# Whether the plan ticks an item that starts off: a synced folder, which comes back when the user
+# signs in, so a Back up leaves it out unless the user ticked it.
+function Test-PlanIncludes($Plan, [string]$List, [string]$Key) {
+    $Plan = ConvertTo-Plan $Plan
+    if (-not $Plan.Contains('Include')) { return $false }
+    return [bool](@($Plan.Include[$List]) | Where-Object { $_ -eq $Key })
 }
 
 # What a group holds in a catalog: the steps it owns on each restore, and each item that is its
@@ -429,7 +473,7 @@ function Get-GroupParts($Catalog, $Group) {
                 if ($owner -ne $st.group) { $foreign[$st.name] = $true }
                 if ($owner -eq $Group.id) {
                     $elsewhere = [bool]$i.linuxStep -and @($Group.linux) -notcontains $i.linuxStep
-                    $mine.Add([pscustomobject]@{ Step = $st.name; List = $list.id; Key = [string]$i.key; Size = $i.size; Elsewhere = $elsewhere })
+                    $mine.Add([pscustomobject]@{ Step = $st.name; List = $list.id; Key = [string]$i.key; Size = $i.size; Elsewhere = $elsewhere; Synced = [bool]$i.synced })
                 }
             }
         }
@@ -448,6 +492,10 @@ function Get-PlanGroups($Catalog, $Plan) {
     $Plan = ConvertTo-Plan $Plan
     foreach ($g in Get-Groups) {
         $parts = Get-GroupParts $Catalog $g
+        # A synced folder the plan doesn't include is left out as it starts, so it counts neither
+        # toward the group's size nor as a choice that makes the group partly on.
+        $counted = @($parts.All | Where-Object { -not $_.Synced -or (Test-PlanIncludes $Plan $_.List $_.Key) })
+        $parts = [pscustomobject]@{ Windows = $parts.Windows; Linux = $parts.Linux; Items = @($parts.Items | Where-Object { $counted -contains $_ }); All = $counted; Found = $parts.All.Count }
         $size = [long]0
         foreach ($p in $parts.All) { if ($null -ne $p.Size) { $size += [long]$p.Size } }
         $offSteps = @($parts.Windows | Where-Object { $Plan.SkipSteps -contains $_ }).Count + @($parts.Linux | Where-Object { $Plan.LinuxSkipSteps -contains $_ }).Count
@@ -458,7 +506,7 @@ function Get-PlanGroups($Catalog, $Plan) {
         $state = if ($offSteps -eq 0 -and $offItems -eq 0) { 'on' }
                  elseif ($offSteps -eq $steps -and @($parts.Items | Where-Object { -not (& $isOff $_) }).Count -eq 0) { 'off' }
                  else { 'some' }
-        [ordered]@{ id = [string]$g.id; found = [bool]$parts.All.Count; state = $state; items = $parts.All.Count; size = $size; steps = @($g.windows) }
+        [ordered]@{ id = [string]$g.id; found = [bool]$parts.Found; state = $state; items = $parts.All.Count; size = $size; steps = @($g.windows) }
     }
 }
 
@@ -503,6 +551,7 @@ function Test-PlanLeavesOut($Plan, [string]$Step, [string]$List = '', [string]$K
 function Get-ExtrasStep([string]$Name) {
     if ($Name -like 'dev-*') { return [pscustomobject]@{ Windows = 'dev-extras'; Linux = 'dev-extras' } }
     if ($Name -eq 'docker-volumes') { return [pscustomobject]@{ Windows = 'docker-volumes'; Linux = 'docker-volumes' } }
+    if ($Name -like 'files-*') { return [pscustomobject]@{ Windows = 'your-files'; Linux = 'your-files' } }
     # The SSH keys: Restore.ps1 puts them back in app-data, restore_linux.py in git-config.
     if ($Name -eq 'app-ssh') { return [pscustomobject]@{ Windows = 'app-data'; Linux = 'git-config' } }
     return [pscustomobject]@{ Windows = 'app-data'; Linux = $null }
@@ -598,7 +647,7 @@ function Invoke-PlanRequest($Ctx, [string]$Method, [string]$Path, [string]$Text,
             if (-not (@(Get-Groups | Where-Object { $_.id -eq $id }).Count)) { Send-Error $Ctx 400 'group-unknown' @{ group = $id }; return $true }
             $catalog = Get-SourceCatalog $Source
             $plan = Set-PlanGroup -Plan (ConvertFrom-PlanText $catalog.planText) -Catalog $catalog -Group $id -Off:($b.off -eq $true)
-            if (-not $plan.Contains('Note')) { $plan.Note = 'Written by Hopover. Restore.ps1 skips the steps in SkipSteps and the items in Skip (by group), restore_linux.py the steps in LinuxSkipSteps and the same items; everything else is restored, and a Back up leaves out what they skip.' }
+            if (-not $plan.Contains('Note')) { $plan.Note = 'Written by Hopover. Restore.ps1 skips the steps in SkipSteps and the items in Skip (by group), restore_linux.py the steps in LinuxSkipSteps and the same items; everything else is restored, and a Back up leaves out what they skip. A synced folder is left out unless Include names it.' }
             $plan.Updated = (Get-Date -Format 'yyyy-MM-dd HH:mm')
             $catalog = Save-PlanText $Source (ConvertTo-Json -Depth 6 -InputObject $plan)
             Send-Json $Ctx ([ordered]@{ ok = $true; planText = $catalog.planText; groups = $catalog.groups })

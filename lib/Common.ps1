@@ -238,6 +238,73 @@ function Get-StepGroup([string]$Step) {
     return $null
 }
 
+# Your files (GLOSSARY.md): the user's own folders, in the order the page shows them, each with
+# where this account keeps it. Windows tracks them as Known Folders, which follow a move to another
+# drive or into OneDrive; .NET names five of them, and Downloads is read from the registry.
+$UserFolderNames = @('Desktop', 'Documents', 'Pictures', 'Music', 'Videos', 'Downloads')
+function Get-UserFolders {
+    $special = @{ Desktop = 'Desktop'; Documents = 'MyDocuments'; Pictures = 'MyPictures'; Music = 'MyMusic'; Videos = 'MyVideos' }
+    $downloadsId = '{374DE290-123F-4565-9164-39C4925E467B}'
+    $out = [ordered]@{}
+    foreach ($n in $UserFolderNames) {
+        if ($n -eq 'Downloads') {
+            $p = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name $downloadsId -ErrorAction SilentlyContinue).$downloadsId
+            $out[$n] = if ($p) { [Environment]::ExpandEnvironmentVariables([string]$p) } else { Join-Path $env:USERPROFILE 'Downloads' }
+        } else {
+            $out[$n] = [Environment]::GetFolderPath($special[$n], 'DoNotVerify')
+        }
+    }
+    return $out
+}
+
+# Your files' archives are made and opened with .NET, not Windows' tar: tar reads a file list in
+# the ANSI code page and can't extract a UTF-8 name, so a name like "Cafe" with an accent would be
+# lost. Entries are stored (photos and videos are compressed already, and the Backup is again);
+# .NET writes zip64 for a file over 4 GB. Returns what was written and what couldn't be read.
+function Write-FolderZip([string]$Zip, [string]$Root, [string[]]$RelPaths) {
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $written = 0; $failed = @()
+    $fs = [IO.File]::Open($Zip, [IO.FileMode]::Create)
+    try {
+        $archive = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($rel in $RelPaths) {
+                try {
+                    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, (Join-Path $Root $rel), $rel.Replace('\', '/'), [IO.Compression.CompressionLevel]::NoCompression)
+                    $written++
+                } catch { $failed += "${rel}: $($_.Exception.InnerException.Message)" }
+            }
+        } finally { $archive.Dispose() }
+    } finally { $fs.Dispose() }
+    [pscustomobject]@{ Written = $written; Failed = $failed }
+}
+
+# Extracts a Your files archive into $Into, never replacing a file already there. Entries leading
+# out of $Into are ignored, and so are those in the folders inside it that $Skip names. -DryRun
+# counts without writing. Returns what it wrote and what it kept.
+function Expand-FolderZip([string]$Zip, [string]$Into, [string[]]$Skip = @(), [switch]$DryRun) {
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $root = [IO.Path]::GetFullPath($Into).TrimEnd('\') + '\'
+    $written = 0; $kept = 0
+    $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
+    try {
+        foreach ($e in $archive.Entries) {
+            if (-not $e.Name) { continue }   # a folder entry
+            $top = $e.FullName.Replace('\', '/').Split('/')[0]
+            if ($e.FullName.Replace('\', '/').Contains('/') -and ($Skip | Where-Object { $_ -eq $top })) { continue }
+            $target = [IO.Path]::GetFullPath((Join-Path $root $e.FullName.Replace('/', '\')))
+            if (-not $target.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if (Test-Path -LiteralPath $target) { $kept++; continue }
+            if (-not $DryRun) {
+                New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $target)
+            }
+            $written++
+        }
+    } finally { $archive.Dispose() }
+    [pscustomobject]@{ Written = $written; Kept = $kept }
+}
+
 # Folders never searched for repos: build output and package caches.
 $RepoSkipDirs = @('node_modules', '.git', 'bin', 'obj', '.venv', 'venv', 'target', 'dist', 'build', '.next', '.turbo', '.cache')
 
