@@ -268,11 +268,13 @@ Describe 'A Back up leaves out what the plan turns off' {
 Describe 'The SSH keys, which each restore puts back in a step of another group' {
     BeforeAll {
         # A PC whose extras hold app data of Settings only (app-data is Settings' own step) and
-        # the SSH keys, which Windows restores in app-data and Linux in git-config.
+        # the SSH keys, which Windows restores in app-data and Linux in git-config, and a dev
+        # folder, which both restore in dev-extras.
         $pc = New-FixturePc
         $man = Join-Path $pc.Root 'extras\manifest.json'
         $m = Read-JsonFile $man
-        $items = @($m.Items) + [pscustomobject]@{ Name = 'app-ssh'; Kind = 'folder'; File = 'app-ssh.zip'; RestoreTo = '%USERPROFILE%\.ssh'; Admin = $false; Files = 2; SizeMB = 0; Bytes = 900; Status = 'ok' }
+        $items = @($m.Items) + [pscustomobject]@{ Name = 'app-ssh'; Kind = 'folder'; File = 'app-ssh.zip'; RestoreTo = '%USERPROFILE%\.ssh'; Admin = $false; Files = 2; SizeMB = 0; Bytes = 900; Status = 'ok' } +
+            [pscustomobject]@{ Name = 'dev-folder-notes'; Kind = 'folder'; File = 'dev-folder-notes.zip'; RestoreTo = 'notes'; Admin = $false; Files = 1; SizeMB = 0; Bytes = 100; Status = 'ok' }
         [IO.File]::WriteAllText($man, (ConvertTo-Json -Depth 4 -InputObject ([ordered]@{ Computer = $m.Computer; Updated = $m.Updated; Items = $items })), $Utf8)
         $catalog = Get-FixtureCatalog $pc
         $empty = [ordered]@{ SkipSteps = @(); Skip = [ordered]@{} }
@@ -290,6 +292,19 @@ Describe 'The SSH keys, which each restore puts back in a step of another group'
         (Get-ExtrasStep 'dev-folder-notes').Windows | Should -Be 'dev-extras'
         (Get-ExtrasStep 'dev-folder-notes').Linux | Should -Be 'dev-extras'
         (Get-ExtrasStep 'docker-volumes').Linux | Should -Be 'docker-volumes'
+    }
+
+    It 'marks only an item the Linux restore puts back in another step with that step' {
+        (Find-PlanItem $catalog 'app-data' 'app-ssh').linuxStep | Should -Be 'git-config'
+        (Find-PlanItem $catalog 'app-data' 'app-notepadplusplus').Contains('linuxStep') | Should -BeFalse -Because 'only the Windows restore puts it back'
+        (Find-PlanItem $catalog 'dev-extras' 'dev-folder-notes').Contains('linuxStep') | Should -BeFalse -Because 'both restores put it back in dev-extras'
+    }
+
+    It 'turns a group''s step off as a whole when the Linux restore puts its item back in a step of the same group' {
+        $item = [ordered]@{ key = 'dev-folder-notes'; linuxStep = 'dev-extras' }
+        $one = @{ steps = @(@{ name = 'dev-extras'; group = 'developer-tools'; groups = @(@{ id = 'extras'; items = @($item) }) }) }
+        $parts = Get-GroupParts $one (Get-Groups | Where-Object id -EQ 'developer-tools')
+        @($parts.Items).Count | Should -Be 0
     }
 
     It 'unticks them when Settings is turned off, so a Back up leaves them out, and ticks them again when it is turned on' {
