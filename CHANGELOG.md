@@ -14,6 +14,25 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.18.5] - 2026-12-14
+
+### Fixed
+
+- A Back up on Windows keeps your SSH keys while a restore onto Linux would still put them back:
+  turning the app-data step off in **Customize…** no longer drops them while **Developer tools**
+  is on. Turning **Settings** off on Windows unticks the keys, so that switch still leaves them
+  out, as turning **Developer tools** off does on Linux.
+
+## [0.18.4] - 2026-12-14
+
+### Fixed
+
+- For contributors, `AGENTS.md` names every stand-in the Linux API tests give the page server,
+  the scan's `tests\fixtures\stub_scan.py` included, and says that `test_backup_job.py`'s
+  `MakesTheBackup` needs a 7-Zip as `test_backup.py` does. `docs/agents/docs.md` now follows the
+  shared ADR format for an ADR the code has moved on from: a new ADR names the old approach, and
+  the old one is deleted rather than marked superseded.
+
 ## [0.18.3] - 2026-12-13
 
 ### Fixed

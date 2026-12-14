@@ -172,7 +172,7 @@ def set_plan_group(p, catalog, group_id, off):
 def extras_step(name):
     """The Linux restore step that puts an extras item back, which the plan can turn off as a
     whole, and the Windows restore's step for it when that is another (None when it is the same):
-    Backup-Extras.ps1's Get-ExtrasStep from Linux' side."""
+    lib/Plan.ps1's Get-ExtrasStep from Linux' side."""
     if name.startswith("dev-"):
         return "dev-extras", None
     if name == "docker-volumes":
@@ -186,8 +186,8 @@ def leaves_out(p, step, list_id="", key="", windows_step=None):
     plan unticks (`list_id` and `key`, as in Skip), or anything of a Linux restore step off for
     every restore that has it. The Windows restore puts the same item back in `windows_step` (by
     default the step of the same name); while that step is on there, the item stays in. lib/
-    Plan.ps1's Test-PlanLeavesOut is the rule from Windows' side, though it checks a Linux step
-    of the item's Windows step's name only (app-ssh's app-data, where Linux has git-config)."""
+    Plan.ps1's Test-PlanLeavesOut is the same rule from Windows' side, with the item's Linux step
+    (its -LinuxStep, as app-ssh's git-config)."""
     p = to_plan(p)
     if list_id and key and _skips(p, list_id, key):
         return True
