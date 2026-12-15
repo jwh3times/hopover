@@ -8,7 +8,10 @@
 BeforeDiscovery {
     $file = Join-Path $PSScriptRoot 'api-cases.json'
     # The cases for this server: those for every server, and those for Windows.
-    $ApiCases = @((Get-Content -LiteralPath $file -Raw | ConvertFrom-Json).cases | Where-Object { -not $_.os -or @($_.os) -contains 'windows' } |
+    # HOPOVER_API_CASE, a wildcard, runs only the cases whose names match it: Pester's own name
+    # filter is read before these tests are named.
+    $only = if ($env:HOPOVER_API_CASE) { $env:HOPOVER_API_CASE } else { '*' }
+    $ApiCases = @((Get-Content -LiteralPath $file -Raw | ConvertFrom-Json).cases | Where-Object { (-not $_.os -or @($_.os) -contains 'windows') -and $_.name -like $only } |
         ForEach-Object { @{ Title = $_.name; Case = $_ } })
 }
 
