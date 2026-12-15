@@ -352,6 +352,29 @@ function Export-WifiNetworks([string]$Folder, [switch]$WithKeys, $Netsh = 'netsh
     }
 }
 
+# The browsers a Back up takes bookmarks and extension lists from (lib\Browsers.ps1), in the order
+# they're listed, with the name the page and the to-do list show.
+$BrowserNames = [ordered]@{ chrome = 'Chrome'; edge = 'Edge'; firefox = 'Firefox' }
+
+# The printers to set up again (the settings export's windows\printers.json): each printer
+# Get-Printer gives, { name; driver; port; shared (\\server\name, for one connected from another
+# PC) }, leaving out those Windows makes itself (Print to PDF, XPS, OneNote, Fax).
+function ConvertTo-PrinterList($Printers) {
+    # OneNote for Windows 10's printer uses Microsoft Software Printer Driver, and the printers an
+    # app adds of itself (a print support app's, such as OneNote's protected one) the Virtual Print
+    # Class Driver: they come back with the app.
+    $own = '^(Microsoft Print To PDF|Microsoft XPS Document Writer|Send to Microsoft OneNote|Microsoft Shared Fax Driver|Microsoft Software Printer Driver|Microsoft Virtual Print Class Driver)'
+    foreach ($p in @($Printers | Sort-Object Name)) {
+        if (-not $p -or [string]$p.DriverName -match $own) { continue }
+        [ordered]@{ name = [string]$p.Name; driver = [string]$p.DriverName; port = [string]$p.PortName; shared = $(if ([string]$p.Type -eq 'Connection') { [string]$p.Name } else { '' }) }
+    }
+}
+
+# How to set a printer of that list up again: connect to a shared one, or its driver and port.
+function Get-PrinterHow($Printer) {
+    if ($Printer.shared) { "connect to $($Printer.shared)" } else { "$($Printer.driver), on $($Printer.port)" }
+}
+
 # Whether this PC has a Wi-Fi adapter Windows can use (an 802.11 one, whatever its name).
 function Test-WifiAdapter {
     [bool]@(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.NdisPhysicalMedium -eq 9 }).Count
