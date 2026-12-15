@@ -197,7 +197,9 @@ function Get-SavePlaces($Probe, $Options) {
     foreach ($s in $synced) {
         $folder = [string]$s.path
         $drive = if ($folder -match '^([A-Za-z]):') { $byLetter[$Matches[1].ToUpper()] } else { $null }
-        & $place (Join-Path $folder 'Hopover Backups') 'synced' ([string]$s.service) (Split-Path -Leaf $folder.TrimEnd('\')) $drive $false
+        # Path text, not Join-Path or Split-Path: Windows PowerShell 5.1's refuse a drive that isn't there.
+        $trimmed = $folder.TrimEnd('\')
+        & $place "$trimmed\Hopover Backups" 'synced' ([string]$s.service) ([IO.Path]::GetFileName($trimmed)) $drive $false
     }
     foreach ($d in @($shown | Where-Object { -not $_.removable })) {
         $l = ([string]$d.letter).ToUpper()

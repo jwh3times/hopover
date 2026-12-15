@@ -144,7 +144,8 @@ Describe 'Get-SavePlaces' {
             drives = @(
                 (New-Drive 'C' -System -Free 80GB)
                 (New-Drive 'D' -Label 'Data' -Free 900GB)
-                (New-Drive 'E' -FileSystem 'FAT32' -Label 'Google Drive' -Free 15GB)
+                # Q:, a letter no test PC is likely to have: the places must not need the drive there.
+                (New-Drive 'Q' -FileSystem 'FAT32' -Label 'Google Drive' -Free 15GB)
                 (New-Drive 'G' -FileSystem 'FAT32' -Removable -Label 'STICK' -Free 30GB)
                 (New-Drive 'H' -FileSystem 'exFAT' -Removable -Label 'Passport' -Free 1500GB)
                 (New-Drive 'I' -FileSystem '' -Removable -Free 0 -Size 0)
@@ -152,13 +153,13 @@ Describe 'Get-SavePlaces' {
                 (New-Drive 'S' -Label 'Games' -Free 200GB))
             syncedFolders = @(
                 [pscustomobject]@{ service = 'onedrive'; path = 'C:\Users\someone\OneDrive' }
-                [pscustomobject]@{ service = 'google-drive'; path = 'E:\' })
+                [pscustomobject]@{ service = 'google-drive'; path = 'Q:\' })
         }
     }
 
     It 'lists removable drives, then synced folders, then the other internal drives, each with its free space' {
         $places = @(Get-SavePlaces -Probe $Probe -Options @{})
-        @($places | ForEach-Object path) | Should -Be @('G:\', 'H:\', 'C:\Users\someone\OneDrive\Hopover Backups', 'E:\Hopover Backups', 'D:\', 'S:\')
+        @($places | ForEach-Object path) | Should -Be @('G:\', 'H:\', 'C:\Users\someone\OneDrive\Hopover Backups', 'Q:\Hopover Backups', 'D:\', 'S:\')
         @($places | ForEach-Object kind) | Should -Be @('removable', 'removable', 'synced', 'synced', 'drive', 'drive')
         $places[0].label | Should -Be 'STICK'
         $places[0].freeBytes | Should -Be ([long]30GB)
@@ -175,7 +176,7 @@ Describe 'Get-SavePlaces' {
         $letters | Should -Not -Contain 'C'
         $letters | Should -Not -Contain 'I'
         $letters | Should -Not -Contain 'K'
-        $letters | Should -Not -Contain 'E'
+        $letters | Should -Not -Contain 'Q'
     }
 
     It 'marks the drives the user said they''ll wipe, but not a synced folder on one' {
