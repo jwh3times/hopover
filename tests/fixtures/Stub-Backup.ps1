@@ -15,6 +15,7 @@ param(
     [string[]]$Steps = @('all'),
     [int]$SplitMB = 0,
     [string]$StagingDir,
+    [string]$ScanDir,
     [string]$DataDir,
     [string]$EventLog,
     [string]$AdminHelper
@@ -26,7 +27,7 @@ $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $root 'lib\Jobs.ps1')
 
 $line = [Console]::In.ReadLine()
-$received = [ordered]@{ commandLine = [Environment]::CommandLine; stdin = $line; steps = @($Steps); passwordsAndKeys = -not $NoPasswordsAndKeys }
+$received = [ordered]@{ commandLine = [Environment]::CommandLine; stdin = $line; steps = @($Steps); passwordsAndKeys = -not $NoPasswordsAndKeys; scanDir = $ScanDir }
 [IO.File]::WriteAllText((Join-Path (Split-Path -Parent $EventLog) 'received.json'), (ConvertTo-Json -InputObject $received), $Utf8)
 
 if ($env:HOPOVER_STUB -eq 'waits') {

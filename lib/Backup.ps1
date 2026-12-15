@@ -341,6 +341,163 @@ function New-Backup {
     return [pscustomobject]@{ Path = $first; Files = @(Get-BackupFiles $Destination $Name | ForEach-Object FullName); Encrypted = -not $NoEncryption; LeftOut = $leftOut }
 }
 
+# The free space and the file system of a drive (its root, as C:\), or $null and '' when they
+# can't be read: a network share, or a drive that isn't ready.
+function Get-FreeBytes([string]$Root) {
+    try { return [long]([IO.DriveInfo]::new($Root)).AvailableFreeSpace } catch { return $null }
+}
+function Get-FileSystem([string]$Root) {
+    try { return [string]([IO.DriveInfo]::new($Root)).DriveFormat } catch { return '' }
+}
+
+# Whether a Back up of about $Bytes fits, checked before anything is staged. Each place (the
+# staging folder, the save folder) needs $Bytes and a tenth more, at least 1 GB more, and places
+# on one drive need their sum: the unencrypted staging copy and the Backup are there at once.
+# Returns each drive short of room as { Drive; Needed; Free }, in bytes; a place whose free space
+# can't be read isn't checked.
+function Test-BackupRoom([long]$Bytes, [string[]]$Places, [scriptblock]$FreeBytes = { param($Root) Get-FreeBytes $Root }) {
+    $each = $Bytes + [math]::Max([long][math]::Ceiling($Bytes * 0.1), [long]1GB)
+    $needs = [ordered]@{}
+    foreach ($p in $Places) {
+        $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($p)).ToUpper()
+        if ($needs.Contains($root)) { $needs[$root] += $each } else { $needs[$root] = $each }
+    }
+    foreach ($root in @($needs.Keys)) {
+        $free = & $FreeBytes $root
+        if ($null -ne $free -and [long]$free -lt $needs[$root]) { [pscustomobject]@{ Drive = $root; Needed = [long]$needs[$root]; Free = [long]$free } }
+    }
+}
+
+# The size of each piece of a Backup saved on a drive of this file system: -SplitMB when given,
+# else 4000 MB on FAT32 (no file there can pass 4 GB), else 0, for one whole file.
+function Get-AutoSplitBytes([string]$FileSystem, [int]$SplitMB = 0) {
+    if ($SplitMB -gt 0) { return [long]$SplitMB * 1MB }
+    if ($FileSystem -eq 'FAT32') { return [long]4000MB }
+    return [long]0
+}
+
+# The size of the driver packages Save-Drivers.ps1 saves (every one not Windows' own, oem*.inf),
+# read from the driver store without administrator rights; 0 when it can't be read.
+function Get-DriverStoreBytes {
+    $total = [long]0
+    try {
+        $repo = Join-Path $env:SystemRoot 'System32\DriverStore\FileRepository'
+        foreach ($k in @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\DriverDatabase\DriverInfFiles' -ErrorAction Stop | Where-Object { $_.PSChildName -like 'oem*.inf' })) {
+            # The package of that name in use (Active), else the last one installed.
+            $id = [string]$k.GetValue('Active')
+            if (-not $id) { $id = [string](@($k.GetValue('')) | Select-Object -Last 1) }
+            if (-not $id) { continue }
+            $dir = Join-Path $repo $id
+            if (-not (Test-Path -LiteralPath $dir)) { continue }
+            $sum = (Get-ChildItem -LiteralPath $dir -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+            if ($sum) { $total += [long]$sum }
+        }
+    } catch { Write-Verbose "Couldn't size the drivers: $($_.Exception.Message)" }
+    return $total
+}
+
+# The file Hopover writes in each Hopover folder it leaves beside a Backup: only a folder holding
+# it is one Hopover replaces.
+$ToolCopyMarker = '.hopover-copy'
+
+# The tool, left in a Hopover folder beside a Backup so a new PC can open it with no network: what
+# the release zip holds, with the pinned 7-Zip as lib\7zr.exe and the version written into
+# lib\version.txt. From a clone that is what git archive gives, under the rules .gitattributes sets
+# for the zip; a clone git can't read gets no folder (an error), never a copy of its whole tree.
+# From a release copy it is every file, less its data folder (and -DataDir, when it is inside),
+# its Backups and the Hopover folders it holds. A Hopover folder already there is replaced only
+# when Hopover wrote it ($ToolCopyMarker) and it holds no data folder; any other is left alone.
+# The new folder is built beside the old one and swapped in once whole. Returns
+# { Written; Path; Reason }.
+function Copy-ToolFolder([string]$Destination, [string]$ToolRoot, [string]$SevenZip, [string]$DataDir) {
+    $tool = Join-Path $Destination 'Hopover'
+    $from = (Resolve-Path -LiteralPath $ToolRoot).ProviderPath.TrimEnd('\')
+    # Run from that Hopover folder, it is the tool already.
+    if ($from -eq [IO.Path]::GetFullPath($tool).TrimEnd('\')) { return [pscustomobject]@{ Written = $true; Path = $tool; Reason = 'running-from-it' } }
+    if (Test-Path -LiteralPath $tool) {
+        $ours = (Test-Path -LiteralPath (Join-Path $tool $ToolCopyMarker) -PathType Leaf) -and -not (Test-Path -LiteralPath (Join-Path $tool 'data'))
+        if (-not $ours) { return [pscustomobject]@{ Written = $false; Path = $tool; Reason = 'not-hopover' } }
+    }
+    $new = Join-Path $Destination "Hopover.partial-$PID"
+    $zip = Join-Path $env:TEMP "hopover-tool-$PID.zip"
+    try {
+        if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force }
+        New-Item -ItemType Directory -Path $new | Out-Null
+        if (Test-Path -LiteralPath (Join-Path $from '.git')) {
+            # In Windows PowerShell 5.1 a native command's stderr is an error under ErrorAction Stop,
+            # even redirected: git's exit says whether it worked, not a warning it prints.
+            $ErrorActionPreference = 'Continue'
+            $global:LASTEXITCODE = 0
+            try { git -C $from archive --format=zip -o $zip HEAD 2>$null } catch { $global:LASTEXITCODE = 1 }
+            $ErrorActionPreference = 'Stop'
+            if ($LASTEXITCODE -or -not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw "git couldn't give the tool's files in $from" }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory($zip, $new)
+        } else {
+            $skip = @()
+            if ($DataDir -and (Test-Path -LiteralPath $DataDir)) { $skip += (Resolve-Path -LiteralPath $DataDir).ProviderPath.TrimEnd('\') }
+            foreach ($top in @(Get-ChildItem -LiteralPath $from -Force)) {
+                if ($top.Name -in 'data', '.git', 'START HERE.txt' -or $top.Name -like 'Hopover' -or $top.Name -like 'Hopover.partial-*') { continue }
+                $found = if ($top.PSIsContainer) { @(Get-ChildItem -LiteralPath $top.FullName -Recurse -File -Force) } else { @($top) }
+                foreach ($f in $found) {
+                    if ($f.Name -match '\.hopover\.7z(\.\d{3})?$') { continue }
+                    if (@($skip | Where-Object { $f.FullName.StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
+                    $dst = Join-Path $new $f.FullName.Substring($from.Length + 1)
+                    $dir = Split-Path -Parent $dst
+                    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+                    Copy-Item -LiteralPath $f.FullName -Destination $dst -Force
+                }
+            }
+        }
+        New-Item -ItemType Directory -Path (Join-Path $new 'lib') -Force | Out-Null
+        Copy-Item -LiteralPath $SevenZip -Destination (Join-Path $new 'lib\7zr.exe') -Force
+        [IO.File]::WriteAllText((Join-Path $new 'lib\version.txt'), (Get-HopoverVersion $from), $Utf8)
+        [IO.File]::WriteAllText((Join-Path $new $ToolCopyMarker), "Hopover saved this copy of itself beside a Backup. It replaces this folder when it saves another Backup here.`r`n", $Utf8)
+        if (Test-Path -LiteralPath $tool) { Remove-Item -LiteralPath $tool -Recurse -Force }
+        Rename-Item -LiteralPath $new -NewName 'Hopover'
+    } catch {
+        Remove-Item -LiteralPath $new -Recurse -Force -ErrorAction SilentlyContinue
+        throw
+    } finally {
+        Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+    }
+    return [pscustomobject]@{ Written = $true; Path = $tool; Reason = '' }
+}
+
+# START HERE.txt beside the Backups in a folder: each one there, with when it was made, and how to
+# put one back on Windows and on Linux, from the Hopover folder beside them, or from the download
+# when there is none ($ToolThere false). Each Back up into the folder writes it again.
+function Write-StartHere([string]$Destination, [bool]$ToolThere) {
+    $backups = @(Get-ChildItem -LiteralPath $Destination -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.hopover\.7z(\.001)?$' } | Sort-Object LastWriteTime)
+    $lines = @('Hopover Backups', '===============', '', 'This folder holds these Backups of a PC, made by Hopover:', '')
+    foreach ($b in $backups) {
+        $pieces = if ($b.Name.EndsWith('.001')) { ' (the first of its pieces: keep them all together)' } else { '' }
+        $lines += "  $($b.Name)   made $($b.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))$pieces"
+    }
+    $lines += ''
+    if ($ToolThere) {
+        $lines += @(
+            'To put one back on a fresh Windows PC:',
+            '  1. Open the Hopover folder beside this file.',
+            '  2. Double-click Hopover.cmd. Your browser opens Hopover''s page.',
+            '  3. Choose Restore. It lists the Backups in this folder; if one isn''t listed,',
+            '     use Choose file... and pick it here.',
+            '',
+            'To put one back on Linux, open a terminal in this folder and run:',
+            '  bash Hopover/hopover.sh',
+            'then choose Restore in the page it opens.')
+    } else {
+        $lines += @(
+            'There is no Hopover folder here. Download Hopover from',
+            '  https://github.com/jwh3times/hopover/releases/latest',
+            'and unzip it. On Windows, double-click Hopover.cmd in it; on Linux, run bash hopover.sh',
+            'in it. Then choose Restore, and Choose file... to pick a Backup from this folder.')
+    }
+    $lines += @('', 'A Backup made with a password is locked with it. Without that password nobody can open',
+        'it, and a forgotten password can''t be recovered.')
+    [IO.File]::WriteAllText((Join-Path $Destination 'START HERE.txt'), (($lines -join "`r`n") + "`r`n"), $Utf8)
+}
+
 # Every Backup under the given folders, at most -Depth folders down: files named *.hopover.7z, or
 # a split Backup's first piece (*.hopover.7z.001), whose Size is all its pieces together. Nothing
 # inside a Backup can be read without its password, so Backups are recognized by name.

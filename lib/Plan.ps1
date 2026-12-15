@@ -586,6 +586,30 @@ function Get-ExtrasStep([string]$Name) {
     return [pscustomobject]@{ Windows = 'app-data'; Linux = $null }
 }
 
+# What a Back up would carry, in bytes before compression, from a scan's extras manifest and the
+# plan: each extras item the plan keeps (a synced folder only once ticked, less the folders inside
+# one that the plan unticks, or that are synced and not ticked), with the drivers when their step
+# runs. The catalog and the settings export are small: the room check's margin covers them.
+function Get-BackupEstimate($Manifest, $Plan, [string[]]$Steps, [long]$DriverBytes = 0) {
+    $Plan = ConvertTo-Plan $Plan
+    $total = [long]0
+    if ($Steps -contains 'drivers') { $total += $DriverBytes }
+    if ($Steps -notcontains 'extras') { return $total }
+    foreach ($i in @(@($Manifest.Items) | Where-Object { $_ -and $_.Status -in 'listed', 'ok', 'PARTIAL' })) {
+        $name = [string]$i.Name
+        $step = Get-ExtrasStep $name
+        if (Test-PlanLeavesOut $Plan $step.Windows 'extras' $name -LinuxStep $step.Linux) { continue }
+        if ($i.Synced -and -not (Test-PlanIncludes $Plan 'extras' $name)) { continue }
+        $bytes = if ($null -ne $i.Bytes) { [long]$i.Bytes } else { [long]([double]$i.SizeMB * 1MB) }
+        foreach ($sub in @(@($i.Subfolders) | Where-Object { $_ -and -not $_.LeftOut })) {
+            $key = [string]$sub.Key
+            if ((Test-PlanSkips $Plan 'your-files' $key) -or ($sub.Synced -and -not (Test-PlanIncludes $Plan 'your-files' $key))) { $bytes -= [long]$sub.Bytes }
+        }
+        $total += $bytes
+    }
+    return $total
+}
+
 # The plan a data folder holds (restore-plan.json), or an empty one.
 function Read-PlanFile([string]$DataDir) {
     $file = Join-Path $DataDir 'restore-plan.json'

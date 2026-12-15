@@ -6,6 +6,13 @@
     lot, AES-256 encrypted with its file names hidden, using the pinned 7-Zip (lib\7zip.json,
     downloaded and hash-checked on first use).
 
+    Before it stages anything it checks there's room: about the size of what the Backup will hold,
+    measured first (or a scan's, -ScanDir), a tenth more and at least 1 GB more, where it stages
+    and where it saves, both together on one drive. Short of room, it stops and says how much each
+    drive needs. On a FAT32 drive it saves the Backup in 4000 MB pieces, since no file there can
+    pass 4 GB. Beside the Backup it leaves a Hopover folder, the tool with its 7-Zip, and START
+    HERE.txt, which says how to put the Backup back, so a fresh PC can open it with no network.
+
     Saving the drivers needs administrator rights. Windows asks for them once, as the Back up
     starts, and the drivers are saved in a window of their own (Invoke-AdminSteps.ps1); everything
     else runs as you. Say No, and the Backup is made without the drivers. From PowerShell opened
@@ -32,8 +39,10 @@
         -NoEncryption   make a Backup anyone can open, without passwords and keys
         -NoPasswordsAndKeys  leave passwords and keys out of an encrypted Backup
         -Steps a,b      capture only these: catalog, settings, extras, drivers (default: all)
-        -SplitMB n      write the Backup in pieces of n MB (.001, .002, ...)
+        -SplitMB n      write the Backup in pieces of n MB (.001, .002, ...); on FAT32, 4000 MB unless given
         -StagingDir     where to build it first (default: %TEMP%); a folder is made inside and removed after
+        -ScanDir        a scan's folder (Measure-Backup.ps1 -Destination): the room check reads its sizes
+                        instead of measuring; Hopover's page passes its latest scan
         -EventLog       also append progress events to this file, one JSON object per line (lib\Jobs.ps1);
                         Hopover's page runs it this way
         -AdminHelper    for tests: a script run in place of the administrator helper, without asking
@@ -51,6 +60,7 @@ param(
     [string[]]$Steps = @('all'),
     [int]$SplitMB = 0,
     [string]$StagingDir,
+    [string]$ScanDir,
     # Data folder (default: $env:HOPOVER_DATA, else .\data).
     [string]$DataDir,
     [string]$EventLog,
@@ -94,6 +104,37 @@ if (-not (Test-Path -LiteralPath $drive)) { throw "$drive isn't connected." }
 if (-not $Name) { $Name = "$env:COMPUTERNAME $(Get-Date -Format 'yyyy-MM-dd')" }
 if ($Name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0) { throw "A Backup's name can't contain any of: \ / : * ? "" < > |" }
 if ((Get-BackupFiles $Destination $Name).Count) { throw "There is already a Backup called ""$Name"" in $Destination. Choose another -Name." }
+$base = if ($StagingDir) { $StagingDir } else { $env:TEMP }
+
+# Room for it, before anything is staged: what the plan keeps of the extras, from a scan or
+# measured now (listed, not archived), and the drivers.
+$manifest = $null
+if ($Steps -contains 'extras') {
+    if ($ScanDir) {
+        $manifest = Read-JsonFile (Join-Path $ScanDir 'extras\manifest.json')
+    } else {
+        Write-Host 'Measuring what this Backup will hold...' -ForegroundColor Cyan
+        $measure = Join-Path $base "hopover-measure-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$PID"
+        $measureArgs = @{ DataDir = $DataDir; Destination = $measure; ListOnly = $true }
+        if ($NoEncryption -or $NoPasswordsAndKeys) { $measureArgs.NoPasswordsAndKeys = $true } else { $measureArgs.Include = $SecretOptional }
+        try {
+            & (Join-Path $scriptDir 'Backup-Extras.ps1') @measureArgs *> $null
+            $manifest = Read-JsonFile (Join-Path $measure 'manifest.json')
+        } finally { Remove-Item -LiteralPath $measure -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+$driverBytes = if ($Steps -contains 'drivers') { Get-DriverStoreBytes } else { 0 }
+$estimate = Get-BackupEstimate -Manifest $manifest -Plan (Read-PlanFile $DataDir) -Steps $Steps -DriverBytes $driverBytes
+$short = @(Test-BackupRoom -Bytes $estimate -Places $base, $Destination)
+if ($short.Count) {
+    $gb = { param($b) '{0:N1} GB' -f ($b / 1GB) }
+    Write-Host "There isn't room for this Backup (about $(& $gb $estimate) before compression). Nothing was backed up." -ForegroundColor Red
+    foreach ($d in $short) { Write-Host "  $($d.Drive) needs $(& $gb $d.Needed) free, and has $(& $gb $d.Free)." -ForegroundColor Red }
+    Write-Host 'Free some space, save the Backup on another drive (-Destination), or stage it elsewhere (-StagingDir).'
+    $drives = @($short | ForEach-Object { [ordered]@{ drive = $_.Drive; needed = $_.Needed; free = $_.Free } })
+    Send-Event -Type 'job-finished' -Ok $false -Code 'no-room' -Details @{ bytes = $estimate; drives = $drives }
+    exit 1
+}
 
 # The password: from standard input when something pipes it in, else typed twice.
 $password = $null
@@ -113,7 +154,10 @@ if ($NoEncryption) {
 }
 
 $sevenZip = Get-SevenZip
-$base = if ($StagingDir) { $StagingDir } else { $env:TEMP }
+
+# On FAT32 no file can pass 4 GB: the Backup goes in pieces.
+$splitBytes = Get-AutoSplitBytes -FileSystem (Get-FileSystem $drive) -SplitMB $SplitMB
+if ($splitBytes -and -not $SplitMB) { Write-Host "$drive is FAT32, so the Backup is saved in pieces of $($splitBytes / 1MB) MB (.001, .002, ...)." -ForegroundColor Cyan }
 $staging = Join-Path $base "hopover-backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$PID"
 $stagingData = Join-Path $staging 'data'
 New-Item -ItemType Directory -Path $stagingData -Force | Out-Null
@@ -212,7 +256,7 @@ try {
     # In the steps' own order, whichever ran first.
     $captured = @($known | Where-Object { $captured -contains $_ })
     $made = New-Backup -Source $staging -Destination $Destination -Name $Name -Password $password -NoEncryption:$NoEncryption `
-        -NoPasswordsAndKeys:$NoPasswordsAndKeys -SplitBytes ([long]$SplitMB * 1MB) -Captured $captured -SevenZip $sevenZip
+        -NoPasswordsAndKeys:$NoPasswordsAndKeys -SplitBytes $splitBytes -Captured $captured -SevenZip $sevenZip
     Send-Event -Type 'step-finished' -Step 'pack' -Ok $true
 } finally {
     # The staging folder is an unencrypted copy of everything: it must not stay behind unnoticed.
@@ -221,6 +265,26 @@ try {
         Write-Host "Couldn't remove the staging folder $staging. It holds an unencrypted copy of the Backup: delete it yourself." -ForegroundColor Red
         Send-Event -Type 'message' -Code 'staging-not-removed' -Details @{ path = $staging }
     }
+}
+
+# The tool and START HERE.txt beside the Backup, so a fresh PC can open it with no network. The
+# Backup is made by now: what goes wrong here is a problem, not a failed Backup.
+$toolThere = $false
+try {
+    $tool = Copy-ToolFolder -Destination $Destination -ToolRoot $scriptDir -SevenZip $sevenZip -DataDir $DataDir
+    $toolThere = $tool.Written
+    if (-not $tool.Written) {
+        $problems.Add("There is a Hopover folder in $Destination that isn't Hopover's, so the tool wasn't saved beside the Backup; START HERE.txt says where to download it.")
+        Send-Event -Type 'message' -Code 'tool-folder-taken' -Details @{ path = $tool.Path }
+    }
+} catch {
+    $problems.Add("Couldn't save the Hopover folder beside the Backup: $($_.Exception.Message)")
+    Send-Event -Type 'message' -Code 'tool-folder-failed' -Details @{ path = (Join-Path $Destination 'Hopover'); reason = $_.Exception.Message }
+}
+try { Write-StartHere -Destination $Destination -ToolThere $toolThere }
+catch {
+    $problems.Add("Couldn't write START HERE.txt beside the Backup: $($_.Exception.Message)")
+    Send-Event -Type 'message' -Code 'start-here-failed' -Details @{ path = (Join-Path $Destination 'START HERE.txt'); reason = $_.Exception.Message }
 }
 
 $size = (@($made.Files) | ForEach-Object { (Get-Item -LiteralPath $_).Length } | Measure-Object -Sum).Sum
