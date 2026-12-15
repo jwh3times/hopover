@@ -331,6 +331,18 @@ Describe 'The SSH keys, which each restore puts back in a step of another group'
     }
 }
 
+Describe 'A plan written by hand' {
+    It 'reads a plan that names only the steps it turns off, with no Skip' {
+        $pc = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $data = Join-Path $pc 'data'
+        New-Item -ItemType Directory -Path $data | Out-Null
+        [IO.File]::WriteAllText((Join-Path $data 'restore-plan.json'), '{ "SkipSteps": [ "app-data" ] }', $Utf8)
+        $catalog = Get-PlanCatalog -DataDir $data -MigrationRoot $pc
+        @($catalog.steps).Count | Should -BeGreaterThan 0
+        $catalog.planText | Should -Match 'app-data'
+    }
+}
+
 Describe 'A scan lists what a Back up would hold' {
     It 'lists each extras item with the size of what it would archive, and archives nothing' {
         $pc = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))

@@ -1,0 +1,263 @@
+// Drives ui/index.html in headless Edge over the DevTools protocol, against a scratch Hopover.ps1
+// that Start-PageServer.ps1 starts with the API tests' stand-ins and a fixture Backup. Clicks only
+// by the text a user sees, and fails on any script error the page throws. On a failure it saves a
+// screenshot and the page's text to HOPOVER_PAGE_ARTIFACTS (default: hopover-page in the temp
+// folder). Windows only; skipped where there's no Edge, except in CI, where that fails.
+//   node --test tests/page/
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const edgePath = [
+  process.env.HOPOVER_EDGE,
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+].find(p => p && fs.existsSync(p));
+const skip = process.platform !== 'win32' ? 'the page test runs on Windows'
+  : !edgePath && !process.env.CI ? 'no Microsoft Edge on this PC' : false;
+const artifacts = process.env.HOPOVER_PAGE_ARTIFACTS || path.join(os.tmpdir(), 'hopover-page');
+const PASSWORD = 'correct horse battery';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+let dir, server, edge, ws, msgId = 0;
+const waiting = new Map();
+const pageErrors = [];
+
+// One DevTools command, answered, failed, or given up on after 30 seconds or when Edge goes.
+function send(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const n = ++msgId;
+    const timer = setTimeout(() => { waiting.delete(n); reject(new Error(`${method}: no answer in 30s`)); }, 30000);
+    waiting.set(n, m => {
+      clearTimeout(timer);
+      if (m.error) reject(new Error(`${method}: ${m.error.message}`)); else resolve(m.result);
+    });
+    ws.send(JSON.stringify({ id: n, method, params }));
+  });
+}
+async function js(expression) {
+  const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(`page script failed: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
+  return r.result.value;
+}
+const text = () => js('document.body.innerText');
+// Waits for a condition the page can answer, or fails naming what it waited for. A question
+// asked while the page loads can fail; it is asked again.
+async function until(what, expression, ms = 30000) {
+  let last = '';
+  for (let t = 0; t < ms; t += 200) {
+    try {
+      if (await js(expression)) return;
+    } catch (e) { last = ` (last: ${e.message})`; }
+    await sleep(200);
+  }
+  assert.fail(`waited ${ms / 1000}s for ${what}${last}`);
+}
+const shows = s => `document.body.innerText.includes(${JSON.stringify(s)})`;
+// Clicks the visible button whose text, or whose bold title (a home card), is exactly $label.
+async function click(label) {
+  const r = await js(`(() => {
+    const want = ${JSON.stringify(label)};
+    const b = [...document.querySelectorAll('button')].filter(b => b.offsetParent !== null && !b.disabled)
+      .find(b => b.innerText.trim() === want || b.querySelector('strong')?.innerText.trim() === want);
+    if (!b) return false;
+    b.click();
+    return true;
+  })()`);
+  assert.ok(r, `no button "${label}" to click`);
+}
+// Picks the row of a list (a Backup to restore) whose name is exactly $name.
+async function pick(name) {
+  const r = await js(`(() => {
+    const row = [...document.querySelectorAll('.group-row')].filter(r => r.offsetParent !== null)
+      .find(r => r.querySelector('.body > div')?.innerText.trim() === ${JSON.stringify(name)});
+    if (!row) return false;
+    row.click();
+    return true;
+  })()`);
+  assert.ok(r, `no "${name}" to pick`);
+}
+// Types into the visible field with this accessible label.
+async function type(label, value) {
+  const r = await js(`(() => {
+    const i = [...document.querySelectorAll('input')].find(i => i.offsetParent !== null && i.getAttribute('aria-label') === ${JSON.stringify(label)});
+    if (!i) return false;
+    i.value = ${JSON.stringify(value)};
+    i.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+  assert.ok(r, `no field "${label}" to type in`);
+}
+// Opens the page afresh: the same address again would only change its #, and not reload it.
+async function home() {
+  await send('Page.navigate', { url: 'about:blank' });
+  await until('a blank page', `location.href === 'about:blank'`);
+  await send('Page.navigate', { url: server.url });
+  await until('the home page', shows('What would you like to do?'));
+}
+
+before(async () => {
+  if (skip) return;
+  assert.ok(edgePath, 'Microsoft Edge is needed in CI');
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hopover-page-'));
+  // Windows PowerShell 5.1, as a fresh install has it, without a PowerShell 7 module path.
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (k.toLowerCase() === 'psmodulepath') delete env[k];
+  // Started in the scratch folder, where any module cache 5.1 leaves is removed with it.
+  const start = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+    path.join(here, 'Start-PageServer.ps1'), '-Dir', dir], { env, cwd: dir, encoding: 'utf8', timeout: 180000 });
+  const line = (start.stdout || '').trim().split(/\r?\n/).pop();
+  assert.equal(start.status, 0, `Start-PageServer.ps1 failed:\n${start.stdout}\n${start.stderr}`);
+  server = JSON.parse(line);
+
+  // Edge picks a free port and writes it to DevToolsActivePort in its own profile, so this is
+  // always this Edge and never another one on the PC.
+  const profile = path.join(dir, 'edge');
+  edge = spawn(edgePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+    '--no-first-run', '--window-size=1200,1400', 'about:blank'], { stdio: 'ignore' });
+  let target;
+  for (let i = 0; i < 150 && !target; i++) {
+    await sleep(200);
+    try {
+      const port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split(/\r?\n/)[0];
+      target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page');
+    } catch { /* not up yet */ }
+  }
+  assert.ok(target, 'headless Edge did not start');
+  ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.addEventListener('open', resolve); ws.addEventListener('error', reject); });
+  // Edge gone: every command still waiting fails at once.
+  ws.addEventListener('close', () => {
+    for (const [n, answer] of waiting) { waiting.delete(n); answer({ error: { message: 'Edge closed the connection' } }); }
+  });
+  ws.addEventListener('message', e => {
+    const m = JSON.parse(e.data);
+    if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); }
+    if (m.method === 'Runtime.exceptionThrown') pageErrors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') pageErrors.push(m.params.args.map(a => a.value ?? a.description).join(' '));
+    // The page never asks; a dialog would hang the test, so it is answered and counted.
+    if (m.method === 'Page.javascriptDialogOpening') {
+      pageErrors.push(`a dialog opened: ${m.params.message}`);
+      send('Page.handleJavaScriptDialog', { accept: true });
+    }
+  });
+  await send('Runtime.enable');
+  await send('Page.enable');
+}, { timeout: 240000 });
+
+after(async () => {
+  if (ws) { try { await send('Browser.close'); } catch { /* gone */ } ws.close(); }
+  // Edge and every process it started, which would otherwise keep its profile locked.
+  if (edge) spawnSync('taskkill', ['/PID', String(edge.pid), '/T', '/F'], { stdio: 'ignore' });
+  if (server) {
+    spawnSync('taskkill', ['/PID', String(server.pid), '/T', '/F'], { stdio: 'ignore' });
+    spawnSync('reg', ['delete', server.runOnce.replace(/^HKCU:\\/, 'HKCU\\').replace(/\\RunOnce$/, ''), '/f'], { stdio: 'ignore' });
+  }
+  if (dir) {
+    for (let i = 0; i < 10; i++) {
+      try { fs.rmSync(dir, { recursive: true, force: true }); break; } catch { await sleep(500); }
+    }
+  }
+}, { timeout: 60000 });
+
+// The server's side of a failure: what GET /api/state answers, and every job's record and events,
+// every copy's marker and the to-do list, from the scratch folders. Never the fixture Backup.
+async function saveServerSide(name) {
+  const out = path.join(artifacts, `${name}-server`);
+  fs.mkdirSync(out, { recursive: true });
+  try { fs.writeFileSync(path.join(out, 'state.json'), await js(`api('/api/state').then(r => r.text())`)); } catch { /* the page may be gone */ }
+  const keep = new Set(['job.json', 'events.jsonl', '.hopover-unpacked.json', 'todo.json', 'restore-user.log', 'admin-steps.log']);
+  const walk = (folder, rel) => {
+    let entries = [];
+    try { entries = fs.readdirSync(folder, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const full = path.join(folder, e.name);
+      const here = rel ? `${rel}__${e.name}` : e.name;
+      if (e.isDirectory()) { if (e.name !== 'data' && e.name !== 'extras') walk(full, here); }
+      else if (keep.has(e.name)) fs.copyFileSync(full, path.join(out, here));
+    }
+  };
+  walk(path.join(dir, 'appdata', 'Hopover'), '');
+}
+
+// Runs a flow; on a failure, saves what the page showed and the server's side, then fails with
+// the reason.
+async function flow(name, body) {
+  pageErrors.length = 0;
+  try {
+    await body();
+    assert.deepEqual(pageErrors.splice(0), [], 'the page threw');
+  } catch (e) {
+    try {
+      fs.mkdirSync(artifacts, { recursive: true });
+      const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
+      fs.writeFileSync(path.join(artifacts, `${name}.png`), Buffer.from(shot.data, 'base64'));
+      fs.writeFileSync(path.join(artifacts, `${name}.txt`), await text());
+      await saveServerSide(name);
+    } catch { /* the reason below matters more */ }
+    throw e;
+  }
+}
+
+test('Back up lists the suggested places in order, and a copy gets a field of its own', { skip, timeout: 240000 }, () => flow('back-up', async () => {
+  await home();
+  await click('Back up');
+  await until('the suggested places', `document.querySelectorAll('.places button').length > 0`);
+  const visiblePlaces = `[...document.querySelectorAll('.places button')].filter(b => b.offsetParent !== null).map(b => b.title)`;
+  assert.deepEqual(await js(visiblePlaces), server.places, 'a USB stick, then the synced folder, then the other drive');
+  assert.ok(await js(shows('saved in 4 GB pieces (FAT32)')), 'the FAT32 stick says it takes pieces');
+  const copyField = `document.querySelector('input[aria-label="Where to save the copy"]').offsetParent !== null`;
+  assert.equal(await js(copyField), false, 'no field for the copy before the box is ticked');
+  await js(`(() => { const c = [...document.querySelectorAll('label.tick')].find(l => l.innerText.trim() === 'Also save a copy to').querySelector('input'); c.click(); return true; })()`);
+  assert.equal(await js(copyField), true, 'a field for the copy once it is ticked');
+  assert.deepEqual(await js(visiblePlaces), [...server.places, ...server.places], 'the copy offers the same places');
+  await js(`[...document.querySelectorAll('.places button')].find(b => b.offsetParent !== null).click()`);
+  assert.equal(await js(`document.querySelector('input[aria-label="Where to save it"]').value`), server.places[0], 'a place fills in Where to save it');
+}));
+
+test('Customize from Back up goes back to Back up and saves as it goes', { skip, timeout: 240000 }, () => flow('customize', async () => {
+  await home();
+  await click('Back up');
+  await until('the groups', `document.querySelectorAll('.group-row').length > 0`);
+  await click('Customize…');
+  await until('Customize', `document.getElementById('planView').style.display === '' && ${shows('How this works')}`);
+  assert.equal(await js(`document.getElementById('btnBack').innerText.trim()`), 'Back to Back up');
+  assert.equal(await js(`document.getElementById('btnSave').offsetParent === null`), true, 'no Save plan over Back up');
+  assert.equal(await js(`document.getElementById('dirty').offsetParent === null`), true, 'no Unsaved changes over Back up');
+  await click('Back to Back up');
+  await until('Back up again', shows('Where to save it'));
+}));
+
+test('Restore opens the Backup, offers its choices, and restores from it without the password again', { skip, timeout: 240000 }, () => flow('restore', async () => {
+  await home();
+  await click('Restore');
+  await until('the fixture Backup', shows('Fixture PC'));
+  await pick('Fixture PC');
+  await type('Password', PASSWORD);
+  await click('Open');
+  await until('the choices over the Backup', `${shows('is open. Choose what comes back')} && document.querySelectorAll('.group-row').length > 0`, 120000);
+  await click('Customize…');
+  await until('Customize over the Backup', `document.getElementById('planView').style.display === '' && ${shows('How this works')}`);
+  assert.equal(await js(`document.getElementById('btnBack').innerText.trim()`), 'Back to Restore');
+  await click('Back to Restore');
+  await until('the choices again', shows('is open. Choose what comes back'));
+  await click('Restore');
+  // The #55 message ends the wait at once: the Restore never starts after it.
+  await until('the Restore to finish', `${shows('Back to the start')} || ${shows('Choose the Backup to restore.')}`, 180000);
+  const page = await text();
+  assert.ok(!page.includes('Choose the Backup to restore.'), 'Restore after Open knew the open Backup (#55)');
+  assert.equal(await js(`document.querySelectorAll('.error').length`), 0, `no error: ${page}`);
+  assert.ok(page.includes('Restored from "Fixture PC".'), `the page says it restored: ${page}`);
+  assert.ok(fs.existsSync(server.restored), 'the fixture app data came back');
+}));
+
+test("Check I'm ready opens on its first view", { skip, timeout: 240000 }, () => flow('ready', async () => {
+  await home();
+  await click("Check I'm ready");
+  await until('its first view', shows('Hopover checks that the Backup will survive the wipe'));
+}));

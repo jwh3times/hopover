@@ -26,7 +26,8 @@ does not cover: their versions are pinned in `tests/Invoke-PowerShellChecks.ps1`
 install step, and move by hand, together.
 
 `.github/workflows/ci.yml` runs four jobs, all required on `main`: `windows` (sets up uv, whose Python
-runs `linux/backup.py` in `tests/Backup.Tests.ps1`, installs the two modules, then `tests/Invoke-PowerShellChecks.ps1` in Windows PowerShell 5.1 and in PowerShell 7),
+runs `linux/backup.py` in `tests/Backup.Tests.ps1`, installs the two modules, then `tests/Invoke-PowerShellChecks.ps1` in Windows PowerShell 5.1 and in PowerShell 7,
+then the page test, `node --test tests/page/`, in headless Edge on the Node in `.nvmrc`, uploading its screenshots with `actions/upload-artifact` on a failure),
 `linux` (the distro's `7zip` package, then `uv sync --frozen`, `ruff check`, `ruff format --check`, shellcheck, `bash -n` and
 `python -m unittest discover -s linux/tests` on Python 3.15 from `.python-version`, a release zip built and checked
 with `.github/build-release-zip.sh`, and the unit tests again on 3.10, the floor), `changelog`
@@ -72,6 +73,7 @@ with `.github/build-release-zip.sh`, and the unit tests again on 3.10, the floor
   `SC` code, which the fix or a `# shellcheck disable=SCxxxx` comment with a reason addresses.
 - **GitHub Actions major:** NEEDS EFFORT only when a removed or renamed input, or a changed default,
   reaches a `with:` input; name the step. The inputs in use: `actions/checkout` (`fetch-depth: 0`,
-  `ref: main`, `token`), `actions/setup-node` (`node-version-file: .nvmrc`), `astral-sh/setup-uv`
+  `ref: main`, `token`), `actions/setup-node` (`node-version-file: .nvmrc`),
+  `actions/upload-artifact` (`name`, `path`, `if-no-files-found: ignore`), `astral-sh/setup-uv`
   (none: uv reads `.python-version`) and `actions/create-github-app-token` (`client-id`,
   `private-key`, `permission-contents: write`).
