@@ -874,7 +874,8 @@ Describe 'The bundled 7zr.exe''s licence notice' {
     It 'is committed, while a bundled 7zr.exe is kept out of commits' {
         git -C $root check-ignore -q 'lib/7zr.exe'
         $LASTEXITCODE | Should -Be 0 -Because '.gitignore keeps a downloaded 7zr.exe out'
-        git -C $root check-ignore -q 'lib/7zr-license.txt'
+        # --no-index: check-ignore skips a tracked file otherwise, whatever the rules say.
+        git -C $root check-ignore -q --no-index 'lib/7zr-license.txt'
         $LASTEXITCODE | Should -Be 1 -Because 'the notice is text, committed'
     }
 }

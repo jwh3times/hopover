@@ -82,6 +82,16 @@ jobs:
             echo "::error::a zip was built with a 7zr.exe the pin doesn't match"; exit 1
           fi
           test ! -e "$RUNNER_TEMP/fake.zip"
+          # The check refuses a zip without 7zr.exe, and one that holds a development file.
+          git archive --format=zip --prefix=hopover-0.0.0-ci/ --output="$RUNNER_TEMP/plain.zip" HEAD
+          if bash .github/build-release-zip.sh check "$RUNNER_TEMP/plain.zip" 0.0.0-ci; then
+            echo "::error::the check passed a zip without lib/7zr.exe"; exit 1
+          fi
+          cp "$RUNNER_TEMP/hopover.zip" "$RUNNER_TEMP/dev.zip"
+          python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "a").writestr("hopover-0.0.0-ci/tests/x", "x")' "$RUNNER_TEMP/dev.zip"
+          if bash .github/build-release-zip.sh check "$RUNNER_TEMP/dev.zip" 0.0.0-ci; then
+            echo "::error::the check passed a zip holding tests/"; exit 1
+          fi
       - name: Unit tests on Python 3.10, the floor
         run: uv run --isolated --no-project --python 3.10 python -m unittest discover -s linux/tests -v
 
