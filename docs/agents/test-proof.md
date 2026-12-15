@@ -82,6 +82,15 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
 - Repo root: `scripts/*.test.mjs`, node's runner. One file: `node --test <file>`; one test:
   `node --test --test-name-pattern="<name>" <file>`. Worktree: none (the scripts need no
   dependencies).
+- Repo root: `tests/page/page.test.mjs`, node's runner, Windows only. All of it:
+  `node --test tests/page/`; one test: `node --test --test-name-pattern="<name>" tests/page/page.test.mjs`
+  (the pattern is a regular expression on the test's name). A test run alone still runs the
+  file's `before`, which starts the scratch Hopover and headless Edge. It skips without Microsoft Edge (`HOPOVER_EDGE` names one elsewhere), which proves nothing: set
+  `CI=1`, so a missing Edge fails instead, and read `# pass` and `# skipped` in what node prints.
+  `Start-PageServer.ps1` downloads the pinned `7zr.exe` unless `lib/7zr.exe` matches the pin, so
+  offline, with no matching copy, every test goes red in `before`, which proves nothing about the
+  guard. A red flow leaves its screenshot and the page's text in `HOPOVER_PAGE_ARTIFACTS` (default
+  `%TEMP%\hopover-page`): read them to see which step went red. Worktree: none.
 - `linux/tests/Test-LinuxCatalog.ps1`, `Test-LinuxRestore.ps1` and `Test-HopoverSh.ps1` (with the
   `check-hopover-sh.sh` it runs in each container) are not unit suites: the first reaches vendor
   URLs over the network, the other two need Docker Desktop and the network (they restore a fixture
