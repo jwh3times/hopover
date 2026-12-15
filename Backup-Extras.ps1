@@ -11,9 +11,13 @@
       - the dev root: folders not in git, loose root files, gitignored local
         files (.env and friends) and uncommitted changes as patches
       - Docker named volumes (Docker must be running)
+      - Your files: Desktop, Documents, Pictures, Music, Videos and Downloads, one
+        archive each (files-documents), leaving out folders a cloud service syncs
+        unless the plan's Include ticks them, and the dev root
 
-    Restore.ps1 -Steps app-data,dev-extras,docker-volumes reads manifest.json
-    and puts each archive back where it came from.
+    Restore.ps1 -Steps app-data,dev-extras,docker-volumes,your-files reads
+    manifest.json and puts each archive back where it came from (Your files into
+    the new account's own folders).
 
     Usage:
         powershell -ExecutionPolicy Bypass -File .\Backup-Extras.ps1
@@ -53,7 +57,12 @@ param(
 
     # Leave out the items that hold passwords and keys ($SecretExtras in lib\Backup.ps1:
     # dev-local-files, app-ssh), as New-Backup.ps1 does for a Backup made without them.
-    [switch]$NoPasswordsAndKeys
+    [switch]$NoPasswordsAndKeys,
+
+    # For tests: Your files' folders (name -> path, default Get-UserFolders in lib\Common.ps1)...
+    [System.Collections.IDictionary]$UserFolders,
+    # ...and the folders a cloud service syncs ({ service; path }, default the system probe's).
+    [object[]]$SyncedFolders
 )
 
 $ErrorActionPreference = 'Continue'
@@ -362,6 +371,113 @@ if ((Test-Wanted 'docker-volumes') -and -not (Test-LeftOut 'docker-volumes' 'doc
         Write-Host "  docker-volumes                     $($entries['docker-volumes'].Status)  $note"
     }
 }
+
+# ---------------------------------------------------------------------------
+# 5. Your files
+# ---------------------------------------------------------------------------
+# Each of the user's own folders is one item (files-documents), its archive holding the files
+# relative to the folder, so a restore puts them into the new account's own folder wherever that
+# is. Junctions (Documents' hidden "My Music" and the like) aren't followed.
+if (-not $PSBoundParameters.ContainsKey('UserFolders')) { $UserFolders = Get-UserFolders }
+# A folder a cloud service syncs comes back when the user signs in, so it is left out unless the
+# plan's Include ticks it. The probe's list (lib\Probe.ps1) is the Ready check's; the volumes come
+# from CIM, which answers at once where Get-Volume can take many seconds.
+if (-not $PSBoundParameters.ContainsKey('SyncedFolders')) {
+    . (Join-Path $scriptDir 'lib\Probe.ps1')
+    $volumes = @(Get-CimInstance Win32_LogicalDisk -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ FileSystemLabel = [string]$_.VolumeName; DriveLetter = ([string]$_.DeviceID).TrimEnd(':') } })
+    $SyncedFolders = @(Get-ProbeSyncedFolders $volumes)
+}
+$syncedRoots = @(@($SyncedFolders) | Where-Object { $_ -and $_.path } | ForEach-Object { [pscustomobject]@{ Service = [string]$_.service; Path = ([string]$_.path).TrimEnd('\') } })
+$devRootFull = if ($DevRoot) { [IO.Path]::GetFullPath($DevRoot).TrimEnd('\') } else { '' }
+
+# The service that syncs $Path (it is a synced folder, or inside one), or ''.
+function Get-SyncService([string]$Path) {
+    foreach ($s in $syncedRoots) {
+        if ($Path -eq $s.Path -or $Path.StartsWith($s.Path + '\', [StringComparison]::OrdinalIgnoreCase)) { return $s.Service }
+    }
+    return ''
+}
+# Folders a walk leaves alone: a synced folder deeper down, and the dev root, which the repos and
+# dev-extras steps bring back.
+function Test-WalkSkips([string]$Path) {
+    if ($devRootFull -and $Path -eq $devRootFull) { return $true }
+    foreach ($s in $syncedRoots) { if ($Path -eq $s.Path) { return $true } }
+    return $false
+}
+
+# The files under $Dir, relative to $Root, and their total size.
+function Get-FolderFiles([string]$Root, [string]$Dir) {
+    $files = New-Object System.Collections.Generic.List[string]
+    $bytes = [long]0
+    $stack = New-Object System.Collections.Stack
+    $stack.Push($Dir)
+    while ($stack.Count) {
+        foreach ($item in @(Get-ChildItem -LiteralPath $stack.Pop() -Force -ErrorAction SilentlyContinue)) {
+            $reparse = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+            if ($item.PSIsContainer) { if (-not $reparse -and -not (Test-WalkSkips $item.FullName)) { $stack.Push($item.FullName) }; continue }
+            $files.Add($item.FullName.Substring($Root.Length + 1))
+            $bytes += $item.Length
+        }
+    }
+    [pscustomobject]@{ Files = $files.ToArray(); Bytes = $bytes }
+}
+
+function Backup-UserFolder([string]$Folder, [string]$Path) {
+    $name = "files-$($Folder.ToLower())"
+    if (-not (Test-Wanted $name)) { return }
+    $restoreTo = Compress-EnvPath $Path
+    if (Test-LeftOut $name 'user-folder' $restoreTo $false) { return }
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Container)) { Save-Entry $name 'user-folder' $null $restoreTo $false 0 'skipped' 'not found'; return }
+    $full = (Resolve-Path -LiteralPath $Path).ProviderPath.TrimEnd('\')
+    $service = Get-SyncService $full
+    if ($service -and -not $ListOnly -and -not (Test-PlanIncludes $Plan 'extras' $name)) {
+        Save-Entry $name 'user-folder' $null $restoreTo $false 0 'skipped' "left out: synced with $(Get-SyncServiceName $service), so it comes back when you sign in"
+        $entries[$name] | Add-Member -NotePropertyName Folder -NotePropertyValue $Folder -Force
+        $entries[$name] | Add-Member -NotePropertyName Synced -NotePropertyValue $service -Force
+        return
+    }
+    # Its files directly inside, and each folder inside it: an item of the plan's your-files list
+    # (Documents/Taxes) that the plan can untick, or tick in Include when it is synced. A scan lists
+    # and sizes them all.
+    $files = New-Object System.Collections.Generic.List[string]
+    $bytes = [long]0
+    $subfolders = @()
+    foreach ($child in @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        if (-not $child.PSIsContainer) { $files.Add($child.Name); $bytes += $child.Length; continue }
+        if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        if ($devRootFull -and $child.FullName -eq $devRootFull) { continue }
+        $key = "$Folder/$($child.Name)"
+        # Inside a synced folder the whole folder is synced, and ticked as one.
+        $subService = if ($service) { '' } else { Get-SyncService $child.FullName }
+        $leftOut = -not $ListOnly -and ((Test-PlanLeavesOut $Plan 'your-files' 'your-files' $key -LinuxStep 'your-files') -or
+            ($subService -and -not (Test-PlanIncludes $Plan 'your-files' $key)))
+        $sub = if ($leftOut) { $null } else { Get-FolderFiles $full $child.FullName }
+        if ($sub) { foreach ($f in $sub.Files) { $files.Add($f) }; $bytes += $sub.Bytes }
+        $subFiles = 0; $subBytes = 0
+        if ($sub) { $subFiles = $sub.Files.Count; $subBytes = $sub.Bytes }
+        $subfolders += [pscustomobject]@{ Name = $child.Name; Key = $key; Files = $subFiles; Bytes = $subBytes; LeftOut = [bool]$leftOut; Synced = $subService }
+    }
+    $found = [pscustomobject]@{ Files = $files.ToArray(); Bytes = $bytes }
+    if (-not $found.Files.Count) { Save-Entry $name 'user-folder' $null $restoreTo $false 0 'skipped' 'empty' }
+    elseif ($ListOnly) { Save-Entry $name 'user-folder' "$name.zip" $restoreTo $false $found.Files.Count 'listed' '' $found.Bytes }
+    else {
+        $file = "$name.zip"
+        $status = 'FAILED'; $note = ''
+        try {
+            $made = Write-FolderZip (Join-Path $Destination $file) $full $found.Files
+            $status = if (-not $made.Written) { 'FAILED' } elseif ($made.Failed.Count) { 'PARTIAL' } else { 'ok' }
+            # A file another program holds open can't be read.
+            if ($made.Failed.Count) { $note = "$($made.Written) of $($found.Files.Count) files archived; couldn't read $($made.Failed[0])" }
+        } catch { $note = $_.Exception.Message }
+        Save-Entry $name 'user-folder' $file $restoreTo $false $found.Files.Count $status $note
+    }
+    $entries[$name] | Add-Member -NotePropertyName Folder -NotePropertyValue $Folder -Force
+    $entries[$name] | Add-Member -NotePropertyName Subfolders -NotePropertyValue @($subfolders) -Force
+    $entries[$name] | Add-Member -NotePropertyName Synced -NotePropertyValue $service -Force
+}
+
+Write-Host 'Your files:' -ForegroundColor Cyan
+foreach ($f in @($UserFolders.Keys)) { Backup-UserFolder ([string]$f) ([string]$UserFolders[$f]) }
 
 # ---------------------------------------------------------------------------
 # Manifest and README

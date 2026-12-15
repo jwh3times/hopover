@@ -194,6 +194,21 @@ Describe 'hopover.json' {
         & $SevenZip e "-o$unpacked" $made.Path 'hopover.json' | Out-Null
         @((Get-Content -LiteralPath (Join-Path $unpacked 'hopover.json') -Raw | ConvertFrom-Json).groups) | Should -Contain 'developer-tools'
     }
+
+    It 'names Your files when the Backup holds one of the folders, which is what the Ready check reads' {
+        $groupsOf = {
+            param($Items)
+            $s = New-TestStaging
+            Set-Content -LiteralPath (Join-Path $s 'extras\manifest.json') -Value (ConvertTo-Json -Depth 4 -InputObject @{ Items = @($Items) }) -Encoding UTF8
+            $made = New-Backup -Source $s -Destination (New-TestDestination) -Name 'files' -NoEncryption -SevenZip $SevenZip
+            $unpacked = New-TestDestination
+            & $SevenZip e "-o$unpacked" $made.Path 'hopover.json' | Out-Null
+            @((Get-Content -LiteralPath (Join-Path $unpacked 'hopover.json') -Raw | ConvertFrom-Json).groups)
+        }
+        & $groupsOf @(@{ Name = 'files-documents'; File = 'files-documents.zip'; Status = 'ok' }) | Should -Contain 'your-files'
+        & $groupsOf @(@{ Name = 'files-documents'; Status = 'skipped'; Synced = 'onedrive' }) | Should -Not -Contain 'your-files' -Because 'a synced folder left out isn''t in the Backup'
+        & $groupsOf @(@{ Name = 'files-documents'; File = 'files-documents.zip'; Status = 'FAILED' }) | Should -Not -Contain 'your-files' -Because 'an archive that failed holds nothing to trust'
+    }
 }
 
 Describe 'ConvertFrom-PipedPassword' {

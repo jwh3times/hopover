@@ -246,9 +246,12 @@ function Get-BackupGroups([string]$Source, $Apps) {
     $data = Join-Path $Source 'data'
     $groups = @()
     if (@($Apps).Count) { $groups += 'apps' }
+    # Your files: a folder the Back up archived (a synced one left out has no archive).
+    $extras = @((Read-JsonFile (Join-Path $Source 'extras\manifest.json')).Items)
+    if (@($extras | Where-Object { $_.Name -like 'files-*' -and $_.Status -in 'ok', 'PARTIAL' }).Count) { $groups += 'your-files' }
     if (@('windows', 'vscode', 'terminal') | Where-Object { Test-Path -LiteralPath (Join-Path $data "settings\$_") }) { $groups += 'settings' }
     $dev = @('dev\repos.json', 'claude', 'codex') | Where-Object { Test-Path -LiteralPath (Join-Path $data "settings\$_") }
-    $devExtras = @((Read-JsonFile (Join-Path $Source 'extras\manifest.json')).Items | Where-Object { $_.Name -like 'dev-*' -or $_.Name -eq 'docker-volumes' })
+    $devExtras = @($extras | Where-Object { $_.Name -like 'dev-*' -or $_.Name -eq 'docker-volumes' })
     if (@($dev).Count -or $devExtras.Count) { $groups += 'developer-tools' }
     return $groups
 }

@@ -101,6 +101,58 @@ class Groups(unittest.TestCase):
         self.assertEqual(g["settings"]["state"], "on")
 
 
+class YourFiles(unittest.TestCase):
+    """Your files in the plan: a synced folder starts unticked, and the plan's Include ticks it."""
+
+    def synced(self, key, size):
+        i = item(key, size)
+        i["synced"] = "dropbox"
+        return i
+
+    def groups(self, p):
+        catalog = {
+            "steps": [
+                step(
+                    "your-files",
+                    "your-files",
+                    ("extras", [item("files-documents", 100)]),
+                    ("your-files", [self.synced("Documents/Recipes", 5000)]),
+                )
+            ]
+        }
+        return {g["id"]: g for g in plan.plan_groups(catalog, plan.read_plan(json.dumps(p)))}
+
+    def test_keeps_include_only_once_it_names_something(self):
+        self.assertNotIn("Include", plan.read_plan('{"SkipSteps": []}'))
+        p = plan.read_plan('{"Include": {"your-files": ["Documents/Recipes", null]}}')
+        self.assertEqual(p["Include"], {"your-files": ["Documents/Recipes"]})
+
+    def test_counts_a_synced_folder_only_once_the_plan_includes_it(self):
+        g = self.groups({})["your-files"]
+        self.assertEqual((g["found"], g["state"], g["size"]), (True, "on", 100))
+        g = self.groups({"Include": {"your-files": ["Documents/Recipes"]}})["your-files"]
+        self.assertEqual((g["state"], g["size"]), ("on", 5100))
+        g = self.groups({"Skip": {"extras": ["files-documents"]}})["your-files"]
+        self.assertEqual(g["state"], "some")
+
+    def test_still_finds_a_group_that_holds_only_synced_folders(self):
+        catalog = {
+            "steps": [
+                step("your-files", "your-files", ("extras", [self.synced("files-documents", 900)]))
+            ]
+        }
+        g = {x["id"]: x for x in plan.plan_groups(catalog, plan.read_plan(None))}["your-files"]
+        self.assertEqual((g["found"], g["size"]), (True, 0))
+
+    def test_a_folder_is_left_out_once_the_your_files_step_is_off_in_both_restores(self):
+        self.assertEqual(plan.extras_step("files-documents"), ("your-files", None))
+        self.assertFalse(
+            plan.leaves_out(plan.to_plan({"LinuxSkipSteps": ["your-files"]}), "your-files")
+        )
+        both = {"SkipSteps": ["your-files"], "LinuxSkipSteps": ["your-files"]}
+        self.assertTrue(plan.leaves_out(plan.to_plan(both), "your-files"))
+
+
 class SetGroup(unittest.TestCase):
     def test_turns_a_group_off_in_both_restores_steps_and_on_again(self):
         off = plan.set_plan_group(plan.read_plan(None), CATALOG, "apps", off=True)

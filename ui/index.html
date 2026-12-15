@@ -195,6 +195,7 @@ let D = null;              // catalog from /api/data
 let skipSteps = new Set(); // the steps the catalog lists (this OS's restore's) turned off
 let otherSkipSteps = [];   // the other restore's steps turned off (by a group); kept as they are
 let skip = new Map();      // group id -> Map(lowercase key -> key as written)
+let include = new Map();   // the same, for items that start off (a synced folder) and were ticked
 let savedSnapshot = '';
 let view = { type: 'overview' };
 let query = '';
@@ -239,16 +240,28 @@ function setSkipped(g, k, on) {
   if (!skip.has(g)) skip.set(g, new Map());
   if (on) skip.get(g).set(lc(k), k); else skip.get(g).delete(lc(k));
 }
+function isIncluded(g, k) { const m = include.get(g); return !!(m && m.has(lc(k))); }
+function setIncluded(g, k, on) {
+  if (!include.has(g)) include.set(g, new Map());
+  if (on) include.get(g).set(lc(k), k); else include.get(g).delete(lc(k));
+}
+// An item is off when the plan unticks it, or when it is a synced folder (which comes back when you
+// sign in) that the plan doesn't include. Ticking a synced one includes it.
+function isOff(g, i) { return isSkipped(g, i.key) || (!!i.synced && !isIncluded(g, i.key)); }
+function setOff(g, i, off) {
+  if (i.synced) { setIncluded(g, i.key, !off); setSkipped(g, i.key, false); }
+  else setSkipped(g, i.key, off);
+}
 function allItems(step) { return step.groups.flatMap(g => g.items.map(i => ({ g, i }))); }
 function stepCounts(step) {
   const all = allItems(step);
-  return { total: all.length, on: all.filter(({ g, i }) => !isSkipped(g.id, i.key)).length };
+  return { total: all.length, on: all.filter(({ g, i }) => !isOff(g.id, i)).length };
 }
 function promptLabel(admin) { return admin === true ? 'elevated' : admin === false ? 'normal' : 'both'; }
 
 // ---------- plan ----------
 function loadPlan(text) {
-  skipSteps = new Set(); skip = new Map(); otherSkipSteps = [];
+  skipSteps = new Set(); skip = new Map(); include = new Map(); otherSkipSteps = [];
   if (!text) return;
   let p;
   try { p = JSON.parse(text); } catch (e) { toast('restore-plan.json is not valid JSON; starting from "restore everything".', true); return; }
@@ -257,6 +270,7 @@ function loadPlan(text) {
   for (const s of p[mine] || []) skipSteps.add(lc(s));
   otherSkipSteps = [...new Set((p[other] || []).map(lc))].sort();
   for (const [g, keys] of Object.entries(p.Skip || {})) for (const k of keys || []) setSkipped(g, k, true);
+  for (const [g, keys] of Object.entries(p.Include || {})) for (const k of keys || []) setIncluded(g, k, true);
 }
 function stepKeys() { return onLinux() ? ['LinuxSkipSteps', 'SkipSteps'] : ['SkipSteps', 'LinuxSkipSteps']; }
 // Keys for items no longer exported stay in the plan; they do no harm and survive a disconnected G:.
@@ -266,14 +280,21 @@ function buildPlan() {
     const keys = [...skip.get(g).values()].sort((a, b) => a.localeCompare(b));
     if (keys.length) Skip[g] = keys;
   }
+  const Include = {};
+  for (const g of [...include.keys()].sort()) {
+    const keys = [...include.get(g).values()].sort((a, b) => a.localeCompare(b));
+    if (keys.length) Include[g] = keys;
+  }
   const [mine, other] = stepKeys();
   const steps = { [mine]: [...skipSteps].sort(), [other]: otherSkipSteps };
-  return {
-    Note: 'Written by Hopover. Restore.ps1 skips the steps in SkipSteps and the items in Skip (by group), restore_linux.py the steps in LinuxSkipSteps and the same items; everything else is restored, and a Back up leaves out what they skip.',
+  const plan = {
+    Note: 'Written by Hopover. Restore.ps1 skips the steps in SkipSteps and the items in Skip (by group), restore_linux.py the steps in LinuxSkipSteps and the same items; everything else is restored, and a Back up leaves out what they skip. A synced folder is left out unless Include names it.',
     SkipSteps: steps.SkipSteps,
     LinuxSkipSteps: steps.LinuxSkipSteps,
     Skip
   };
+  if (Object.keys(Include).length) plan.Include = Include;
+  return plan;
 }
 const planJson = () => JSON.stringify(buildPlan());
 // Customize (home) keeps every choice as the group switches do, so it never says "Unsaved changes".
@@ -375,7 +396,7 @@ function renderOverview() {
   const rows = D.steps.map(s => {
     const c = stepCounts(s);
     const st = { same: 0, differs: 0, new: 0 };
-    for (const { g, i } of allItems(s)) if (!isSkipped(g.id, i.key) && st[i.status] != null) st[i.status]++;
+    for (const { g, i } of allItems(s)) if (!isOff(g.id, i) && st[i.status] != null) st[i.status]++;
     const parts = [];
     if (st.new) parts.push(`${st.new} not here yet`);
     if (st.differs) parts.push(`${st.differs} differ`);
@@ -400,7 +421,7 @@ function renderOverview() {
       el('strong', {}, 'How this works'),
       el('ol', {},
         el('li', {}, 'Pick a step on the left to see every item Hopover found on this PC, with its size. Untick anything you don\'t want back, or turn a whole step off.'),
-        el('li', {}, `Back to Back up keeps your choices, as the group switches keep theirs. The Back up leaves out the ${linux ? 'dev folders, SSH keys and Docker volumes' : 'app data, dev folders, Docker volumes and drivers'} you turned off, and the restore skips everything you turned off.`),
+        el('li', {}, `Back to Back up keeps your choices, as the group switches keep theirs. The Back up leaves out the ${linux ? 'dev folders, SSH keys and Docker volumes' : 'folders, app data, dev folders, Docker volumes and drivers'} you turned off, and the restore skips everything you turned off.`),
         linux ? null : el('li', {}, 'Preview restore shows what a restore onto this PC would change, and changes nothing.')),
       'Items over 50 GB are marked in amber: check you have room for them.') :
     el('div', { class: 'note steps-help' },
@@ -454,8 +475,8 @@ function renderStep(s) {
 
   for (const g of s.groups) {
     const shown = g.items.filter(matches);
-    const on = g.items.filter(i => !isSkipped(g.id, i.key)).length;
-    const setAll = val => { for (const i of shown) setSkipped(g.id, i.key, !val); markDirty(); render(); };
+    const on = g.items.filter(i => !isOff(g.id, i)).length;
+    const setAll = val => { for (const i of shown) setOff(g.id, i, !val); markDirty(); render(); };
     const box = el('div', { class: 'group' + (off ? ' off' : '') },
       el('div', { class: 'group-head' },
         el('h4', {}, g.title),
@@ -465,9 +486,9 @@ function renderStep(s) {
     if (g.note) box.append(el('div', { class: 'note', style: 'margin: 8px 12px' }, g.note));
     if (!shown.length) box.append(el('div', { class: 'empty' }, 'No items match.'));
     for (const i of shown) {
-      const ticked = !isSkipped(g.id, i.key);
+      const ticked = !isOff(g.id, i);
       const row = el('div', { class: 'item' + (ticked ? '' : ' unticked'),
-          onclick: e => { if (e.target.closest('button')) return; setSkipped(g.id, i.key, ticked); markDirty(); render(); } },
+          onclick: e => { if (e.target.closest('button')) return; setOff(g.id, i, ticked); markDirty(); render(); } },
         el('input', { type: 'checkbox', checked: ticked, onclick: e => e.preventDefault(), tabindex: '-1' }),
         el('div', { class: 'body' },
           el('div', { class: 'label' + (i.viewKind === 'file' || g.id !== 'prefs' ? ' mono' : '') }, i.label),

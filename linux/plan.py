@@ -28,7 +28,7 @@ import restore_linux
 PLAN_NOTE = (
     "Written by Hopover. Restore.ps1 skips the steps in SkipSteps and the items in Skip (by group), "
     "restore_linux.py the steps in LinuxSkipSteps and the same items; everything else is restored, "
-    "and a Back up leaves out what they skip."
+    "and a Back up leaves out what they skip. A synced folder is left out unless Include names it."
 )
 
 
@@ -47,6 +47,14 @@ def to_plan(value):
         str(g): [str(k) for k in (keys if isinstance(keys, list) else [keys]) if k is not None]
         for g, keys in skip.items()
     }
+    # Include: the items that start off (a synced folder) which the user ticked, by list as in
+    # Skip. It is kept only once the plan has it.
+    if "Include" in out:
+        include = out["Include"] if isinstance(out["Include"], dict) else {}
+        out["Include"] = {
+            str(g): [str(k) for k in (keys if isinstance(keys, list) else [keys]) if k is not None]
+            for g, keys in include.items()
+        }
     return out
 
 
@@ -70,6 +78,12 @@ def plan_text(path):
 
 def _skips(p, list_id, key):
     return str(key).lower() in {k.lower() for k in p["Skip"].get(list_id, [])}
+
+
+def includes(p, list_id, key):
+    """Whether the plan ticks an item that starts off: a synced folder, which comes back when the
+    user signs in. lib/Plan.ps1's Test-PlanIncludes."""
+    return str(key).lower() in {k.lower() for k in (p.get("Include") or {}).get(list_id, [])}
 
 
 def group_parts(catalog, group):
@@ -98,6 +112,7 @@ def group_parts(catalog, group):
                             "size": i.get("size"),
                             "elsewhere": bool(i.get("windowsStep"))
                             and i["windowsStep"] not in windows,
+                            "synced": bool(i.get("synced")),
                         }
                     )
     linux = [s for s in group.get("linux") or [] if s and s not in foreign]
@@ -116,6 +131,13 @@ def plan_groups(catalog, p):
     out = []
     for g in restore_linux.load_groups():
         parts = group_parts(catalog, g)
+        # A synced folder the plan doesn't include is left out as it starts, so it counts neither
+        # toward the group's size nor as a choice that makes the group partly on.
+        found = bool(parts["all"])
+        parts["all"] = [
+            x for x in parts["all"] if not x["synced"] or includes(p, x["list"], x["key"])
+        ]
+        parts["items"] = [x for x in parts["items"] if x in parts["all"]]
         size = sum(int(x["size"]) for x in parts["all"] if x["size"] is not None)
         off_steps = len([s for s in parts["windows"] if s in p["SkipSteps"]]) + len(
             [s for s in parts["linux"] if s in p["LinuxSkipSteps"]]
@@ -135,7 +157,7 @@ def plan_groups(catalog, p):
         out.append(
             {
                 "id": str(g["id"]),
-                "found": bool(parts["all"]),
+                "found": found,
                 "state": state,
                 "items": len(parts["all"]),
                 "size": size,
@@ -177,6 +199,8 @@ def extras_step(name):
         return "dev-extras", None
     if name == "docker-volumes":
         return "docker-volumes", None
+    if name.startswith("files-"):
+        return "your-files", None
     # app-ssh: restore_linux.py's git-config step puts ~/.ssh back; Restore.ps1's app-data.
     return "git-config", "app-data"
 
