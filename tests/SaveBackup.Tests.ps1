@@ -19,7 +19,7 @@ BeforeAll {
                 [pscustomobject]@{ Name = 'Taxes'; Key = 'Documents/Taxes'; Bytes = 300; LeftOut = $false; Synced = '' }
                 [pscustomobject]@{ Name = 'Shared'; Key = 'Documents/Shared'; Bytes = 200; LeftOut = $false; Synced = 'onedrive' }) }
             [pscustomobject]@{ Name = 'files-pictures'; Status = 'listed'; Bytes = 500; Folder = 'Pictures'; Synced = 'onedrive' }
-            [pscustomobject]@{ Name = 'app-gone'; Status = 'skipped'; Bytes = 0 }
+            [pscustomobject]@{ Name = 'app-gone'; Status = 'skipped'; Bytes = 7000 }
         ) }
     }
     function New-TestPlan($Plan = @{}) { ConvertTo-Plan $Plan }
@@ -72,9 +72,10 @@ Describe 'Get-BackupEstimate' {
         Get-BackupEstimate -Manifest (New-ScanManifest) -Plan $plan -Steps 'extras' | Should -Be 1600
     }
 
-    It 'leaves out a step the plan turns off on both restores' {
+    It 'leaves out a step the plan turns off on both restores, and keeps one the Linux restore still runs' {
         $plan = New-TestPlan @{ SkipSteps = @('your-files'); LinuxSkipSteps = @('your-files') }
         Get-BackupEstimate -Manifest (New-ScanManifest) -Plan $plan -Steps 'extras' | Should -Be 100
+        Get-BackupEstimate -Manifest (New-ScanManifest) -Plan (New-TestPlan @{ SkipSteps = @('your-files') }) -Steps 'extras' | Should -Be 900
     }
 
     It 'counts the drivers only when the drivers step runs, and the extras only when theirs does' {
@@ -143,7 +144,8 @@ Describe 'The room check in New-Backup.ps1' {
         $room = @($all | Where-Object { $_.code -eq 'no-room' })
         $room.Count | Should -Be 1
         $room[0].details.drives[0].drive | Should -Be $drive
-        [double]$room[0].details.drives[0].needed | Should -BeGreaterThan 1e16
+        # Staged and saved on one drive: both, each with a tenth more.
+        [double]$room[0].details.drives[0].needed | Should -BeGreaterOrEqual 2.2e16
         [double]$room[0].details.drives[0].free | Should -BeGreaterThan 0
         @($all | Where-Object { $_.type -eq 'job-finished' })[0].ok | Should -BeFalse
     }
