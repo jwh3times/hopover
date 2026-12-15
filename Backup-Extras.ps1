@@ -548,10 +548,11 @@ function Backup-Browsers {
                 Write-Host "  $($p.Key): couldn't read it: $($_.Exception.Message)" -ForegroundColor Yellow
                 continue
             }
+            if ($made.Problem) { Write-Host "  $($p.Key): $($made.Problem)" -ForegroundColor Yellow }
             if (-not $made.Bookmarks -and -not $made.Extensions) { continue }
             [pscustomobject]@{
                 Key = $p.Key; Browser = $p.Browser; Profile = $p.Profile; Name = $p.Name; Folder = $p.Folder
-                Bookmarks = $made.Bookmarks; Extensions = $made.Extensions; AsOf = $made.AsOf; Bytes = $made.Bytes
+                Bookmarks = $made.Bookmarks; Importable = $made.Importable; Extensions = $made.Extensions; AsOf = $made.AsOf; Bytes = $made.Bytes
                 Files = @($made.Files | ForEach-Object { "$($p.Folder)\$_" }); LeftOut = [bool]$leftOut
             }
         })
@@ -566,7 +567,7 @@ function Backup-Browsers {
             $status = if ($made.Written -eq $files.Count) { 'ok' } else { 'FAILED' }
             Save-Entry $name 'browsers' "$name.zip" '' $false $kept.Count $status ''
         }
-        $list = @($profiles | ForEach-Object { $_ | Select-Object Key, Browser, Profile, Name, Folder, Bookmarks, Extensions, AsOf, LeftOut })
+        $list = @($profiles | ForEach-Object { $_ | Select-Object Key, Browser, Profile, Name, Folder, Bookmarks, Importable, Extensions, AsOf, LeftOut })
         $entries[$name] | Add-Member -NotePropertyName Profiles -NotePropertyValue $list -Force
     } finally {
         Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue

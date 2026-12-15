@@ -2570,11 +2570,14 @@ def step_browsers(ctx):
     ]
     if not profiles:
         return "skipped: every profile unticked"
+    archive = root / item["File"]
+    if not archive.is_file():
+        return f"skipped: {archive} isn't there"
     save_to = user_folders(ctx.sys.home)["Documents"] / "Bookmarks from your old PC"
     state = browser_state(ctx)
     imported = written = kept = 0
     browsers = []
-    with zipfile.ZipFile(root / item["File"]) as z:
+    with zipfile.ZipFile(archive) as z:
         for p in profiles:
             browser = BROWSER_NAMES.get(p.get("Browser"))
             if not browser:
@@ -2586,7 +2589,7 @@ def step_browsers(ctx):
             s = state.get(p.get("Browser"))
             if (
                 p.get("Profile") == "Default"
-                and p.get("Bookmarks")
+                and p.get("Importable")
                 and s
                 and s["installed"]
                 and not s["running"]

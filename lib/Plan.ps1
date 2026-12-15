@@ -378,8 +378,7 @@ $PlanBuilders = @{
     }
     'printers' = {
         $items = foreach ($p in @(Read-JsonList (Join-Path $S 'windows\printers.json'))) {
-            $detail = if ($p.shared) { "connect to $($p.shared)" } else { "$($p.driver), on $($p.port)" }
-            New-PlanItem -Key ([string]$p.name) -Label ([string]$p.name) -Detail $detail
+            New-PlanItem -Key ([string]$p.name) -Label ([string]$p.name) -Detail (Get-PrinterHow $p)
         }
         New-StepInfo -Groups @((New-Group 'printers' 'Printers' $items)) -Note 'Never installed: each one goes on the to-do list to set up again.'
     }

@@ -4,18 +4,25 @@
 # extensions.html linking each extension to its store, made here. Never history, passwords,
 # cookies or sign-ins. Dot-source it after lib\Common.ps1.
 
-# The Chromium browsers among them ($BrowserNames in lib\Common.ps1 names them all).
-$ChromiumBrowsers = @('chrome', 'edge')
+# The Chromium browsers among them ($BrowserNames in lib\Common.ps1 names them all): each one's
+# user data folder under %LOCALAPPDATA%, its program (registered under App Paths), and the name
+# its process runs under.
+$ChromiumInfo = [ordered]@{
+    chrome = @{ UserData = 'Google\Chrome\User Data'; Exe = 'chrome.exe'; Process = 'chrome' }
+    edge   = @{ UserData = 'Microsoft\Edge\User Data'; Exe = 'msedge.exe'; Process = 'msedge' }
+}
+$ChromiumBrowsers = @($ChromiumInfo.Keys)
 
 # Where each browser keeps its profiles on Windows: a Chromium browser's user data folder, and
 # the Firefox folder holding profiles.ini.
 function Get-BrowserRoots {
-    @{
-        chrome  = Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data'
-        edge    = Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data'
-        firefox = Join-Path $env:APPDATA 'Mozilla\Firefox'
-    }
+    $roots = @{ firefox = Join-Path $env:APPDATA 'Mozilla\Firefox' }
+    foreach ($b in $ChromiumBrowsers) { $roots[$b] = Join-Path $env:LOCALAPPDATA $ChromiumInfo[$b].UserData }
+    $roots
 }
+
+# A name made safe as a Windows file or folder name.
+function ConvertTo-SafeName([string]$Name) { $Name -replace '[\\/:*?"<>|]', '_' }
 
 # Firefox's compressed JSON (a .jsonlz4 file): "mozLz40" and a NUL, the size unpacked (32 bits,
 # little-endian), then one LZ4 block. Returns the text.
@@ -48,6 +55,9 @@ function Read-MozLz4([string]$Path) {
 function New-BookmarkFolder([string]$Title, [object[]]$Children, [switch]$Toolbar) {
     [pscustomobject]@{ Title = $Title; Url = $null; Added = $null; Toolbar = [bool]$Toolbar; Children = @($Children) }
 }
+function New-Bookmark([string]$Title, [string]$Url, $Added) {
+    [pscustomobject]@{ Title = $Title; Url = $Url; Added = $Added; Toolbar = $false; Children = @() }
+}
 
 # A Chromium Bookmarks file's tree: the bar, Other bookmarks and Mobile bookmarks, each with
 # anything in it. Its dates count microseconds from 1601.
@@ -57,7 +67,7 @@ function Get-ChromiumBookmarks([string]$Path) {
         if ($Node.type -eq 'url') {
             $added = $null
             if ($Node.date_added) { $s = [long]([decimal]$Node.date_added / 1000000) - 11644473600; if ($s -gt 0) { $added = $s } }
-            return [pscustomobject]@{ Title = [string]$Node.name; Url = [string]$Node.url; Added = $added; Toolbar = $false; Children = @() }
+            return New-Bookmark ([string]$Node.name) ([string]$Node.url) $added
         }
         New-BookmarkFolder ([string]$Node.name) @(foreach ($c in @($Node.children)) { if ($c) { ConvertFrom-Node $c } })
     }
@@ -80,7 +90,7 @@ function Get-FirefoxBookmarks([string]$Json) {
         if ($Node.type -eq 'text/x-moz-place') {
             if ([string]$Node.uri -like 'place:*') { return }
             $added = if ($Node.dateAdded) { [long]([decimal]$Node.dateAdded / 1000000) } else { $null }
-            return [pscustomobject]@{ Title = [string]$Node.title; Url = [string]$Node.uri; Added = $added; Toolbar = $false; Children = @() }
+            return New-Bookmark ([string]$Node.title) ([string]$Node.uri) $added
         }
         if ($Node.type -ne 'text/x-moz-place-container') { return }
         $title = if ($Node.root -and $titles.ContainsKey([string]$Node.root)) { $titles[[string]$Node.root] } else { [string]$Node.title }
@@ -142,15 +152,15 @@ function Get-ChromiumExtensionName([string]$Dir, $Manifest) {
 # The extensions installed in a Chromium profile ({ Name; Link }), from its Extensions folder,
 # leaving out those the browser or the PC's maker put there themselves. A link goes to the store
 # the extension updates from, none for one installed from a folder.
-function Get-ChromiumExtensions([string]$Profile) {
+function Get-ChromiumExtensions([string]$ProfilePath) {
     $settings = @{}
     foreach ($f in 'Secure Preferences', 'Preferences') {
         $prefs = $null
-        try { $prefs = Read-JsonFile (Join-Path $Profile $f) } catch { }
+        try { $prefs = Read-JsonFile (Join-Path $ProfilePath $f) } catch { }
         if (-not $prefs -or -not $prefs.extensions -or -not $prefs.extensions.settings) { continue }
         foreach ($p in $prefs.extensions.settings.PSObject.Properties) { $settings[$p.Name] = $p.Value }
     }
-    $list = foreach ($ext in @(Get-ChildItem -LiteralPath (Join-Path $Profile 'Extensions') -Directory -ErrorAction SilentlyContinue)) {
+    $list = foreach ($ext in @(Get-ChildItem -LiteralPath (Join-Path $ProfilePath 'Extensions') -Directory -ErrorAction SilentlyContinue)) {
         $s = $settings[$ext.Name]
         if ($s -and ($s.was_installed_by_default -or $s.was_installed_by_oem -or $s.location -in 5, 10)) { continue }
         $dir = @(Get-ChildItem -LiteralPath $ext.FullName -Directory | Sort-Object { [regex]::Replace($_.Name, '\d+', { $args[0].Value.PadLeft(10, '0') }) })[-1]
@@ -169,9 +179,9 @@ function Get-ChromiumExtensions([string]$Profile) {
 
 # The add-ons (extensions and themes) a Firefox profile's user installed, from extensions.json,
 # each linked to its page on addons.mozilla.org, which finds one by its id.
-function Get-FirefoxExtensions([string]$Profile) {
+function Get-FirefoxExtensions([string]$ProfilePath) {
     $json = $null
-    try { $json = Read-JsonFile (Join-Path $Profile 'extensions.json') } catch { }
+    try { $json = Read-JsonFile (Join-Path $ProfilePath 'extensions.json') } catch { }
     if (-not $json) { return @() }
     $list = foreach ($a in @($json.addons)) {
         if (-not $a -or $a.location -ne 'app-profile' -or $a.type -notin 'extension', 'theme') { continue }
@@ -226,38 +236,78 @@ function Get-BrowserProfiles($Roots = (Get-BrowserRoots)) {
             if (-not $s.Name -or -not $s.Path) { continue }
             $path = if ($s.IsRelative -eq '1') { Join-Path $firefox $s.Path.Replace('/', '\') } else { $s.Path }
             if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
-            $safe = $s.Name -replace '[\\/:*?"<>|]', '_'
-            [pscustomobject]@{ Key = "firefox/$($s.Name)"; Browser = 'firefox'; Profile = $s.Name; Name = $s.Name; Path = $path; Folder = "firefox-$safe" }
+            [pscustomobject]@{ Key = "firefox/$($s.Name)"; Browser = 'firefox'; Profile = $s.Name; Name = $s.Name; Path = $path; Folder = "firefox-$(ConvertTo-SafeName $s.Name)" }
         }
     }
 }
 
-# What a Back up takes from one profile, written into $Into (its Folder in the archive) unless
-# -ListOnly: Chromium's Bookmarks file, and bookmarks.html and extensions.html. Returns the
-# counts, Firefox's backup date (AsOf), the files written and their size.
-function Export-BrowserProfile($Profile, [string]$Into, [switch]$ListOnly) {
-    $tree = $null; $asOf = $null; $raw = $null
-    if ($Profile.Browser -eq 'firefox') {
-        $newest = @(Get-ChildItem -LiteralPath (Join-Path $Profile.Path 'bookmarkbackups') -File -Filter '*.jsonlz4' -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -match '^bookmarks-(\d{4}-\d{2}-\d{2})' } | Sort-Object { ($_.Name -replace '^bookmarks-(\d{4}-\d{2}-\d{2}).*', '$1') }, Name)
-        if ($newest.Count) {
-            $file = $newest[-1]
-            $asOf = $file.Name -replace '^bookmarks-(\d{4}-\d{2}-\d{2}).*', '$1'
-            $tree = Get-FirefoxBookmarks (Read-MozLz4 $file.FullName)
+# A Chromium profile's bookmarks: its own Bookmarks file, and AccountBookmarks, where recent
+# Chrome keeps the bookmarks of an account signed in without sync, under a folder of their own.
+# Returns the tree, and how many of them are in the profile's own file (which a restore can put
+# into another profile as it is).
+function Get-ChromiumProfileBookmarks([string]$ProfilePath) {
+    $own = Join-Path $ProfilePath 'Bookmarks'
+    $tree = if (Test-Path -LiteralPath $own -PathType Leaf) { Get-ChromiumBookmarks $own } else { $null }
+    $ownCount = if ($tree) { Get-BookmarkCount $tree } else { 0 }
+    $accountFile = Join-Path $ProfilePath 'AccountBookmarks'
+    $account = if (Test-Path -LiteralPath $accountFile -PathType Leaf) { Get-ChromiumBookmarks $accountFile } else { $null }
+    if ($account -and (Get-BookmarkCount $account)) {
+        if (-not $ownCount) { $tree = $account }
+        else {
+            foreach ($f in $account.Children) { $f.Toolbar = $false }
+            $tree = New-BookmarkFolder 'Bookmarks' (@($tree.Children) + @(New-BookmarkFolder 'Bookmarks in your account' $account.Children))
         }
-    } else {
-        $raw = Join-Path $Profile.Path 'Bookmarks'
-        if (Test-Path -LiteralPath $raw -PathType Leaf) { $tree = Get-ChromiumBookmarks $raw } else { $raw = $null }
     }
-    $extensions = @(if ($Profile.Browser -eq 'firefox') { Get-FirefoxExtensions $Profile.Path } else { Get-ChromiumExtensions $Profile.Path })
+    [pscustomobject]@{ Tree = $tree; Own = [int]$ownCount; OwnFile = $own }
+}
+
+# The profile's own Bookmarks file as a Back up keeps it: without sync_metadata, Chrome's record of
+# its sync with the account, which is no bookmark.
+function Save-ChromiumBookmarksFile([string]$Source, [string]$Target) {
+    $json = Read-JsonFile $Source
+    if ($json.PSObject.Properties['sync_metadata']) {
+        $json.PSObject.Properties.Remove('sync_metadata')
+        [IO.File]::WriteAllText($Target, (ConvertTo-Json -Depth 100 -InputObject $json), $Utf8)
+    } else { Copy-Item -LiteralPath $Source -Destination $Target }
+}
+
+# What a Back up takes from one profile, written into $Into (its Folder in the archive) unless
+# -ListOnly: Chromium's own Bookmarks file, and bookmarks.html and extensions.html. Returns the
+# counts, whether a restore can put the bookmarks into a new profile as they are (Importable),
+# Firefox's backup date (AsOf), the files written, their size (a scan's estimate of it), and a
+# Problem when the bookmarks couldn't be read (the extensions are still taken).
+function Export-BrowserProfile($BrowserProfile, [string]$Into, [switch]$ListOnly) {
+    $tree = $null; $asOf = $null; $own = 0; $ownFile = $null; $problem = $null; $estimate = [long]0
+    try {
+        if ($BrowserProfile.Browser -eq 'firefox') {
+            $dated = '^bookmarks-(\d{4}-\d{2}-\d{2})'
+            $newest = @(Get-ChildItem -LiteralPath (Join-Path $BrowserProfile.Path 'bookmarkbackups') -File -Filter '*.jsonlz4' -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Name -match $dated } | Sort-Object { [regex]::Match($_.Name, $dated).Groups[1].Value }, Name)
+            if ($newest.Count) {
+                $file = $newest[-1]
+                $asOf = [regex]::Match($file.Name, $dated).Groups[1].Value
+                $json = Read-MozLz4 $file.FullName
+                $tree = Get-FirefoxBookmarks $json
+                $estimate = $json.Length
+            }
+        } else {
+            $read = Get-ChromiumProfileBookmarks $BrowserProfile.Path
+            $tree = $read.Tree; $own = $read.Own; $ownFile = $read.OwnFile
+            if ($own) { $estimate = 2 * (Get-Item -LiteralPath $ownFile).Length }
+        }
+    } catch {
+        $problem = "couldn't read its bookmarks: $($_.Exception.Message)"
+        $tree = $null; $own = 0
+    }
+    $extensions = @(if ($BrowserProfile.Browser -eq 'firefox') { Get-FirefoxExtensions $BrowserProfile.Path } else { Get-ChromiumExtensions $BrowserProfile.Path })
     $count = if ($tree) { Get-BookmarkCount $tree } else { 0 }
-    $files = @(); $bytes = [long]0
-    if ($count -and $raw) { $bytes += (Get-Item -LiteralPath $raw).Length }
+    $files = @()
+    $bytes = $estimate
     if (-not $ListOnly) {
         New-Item -ItemType Directory -Path $Into -Force | Out-Null
-        $title = "$($BrowserNames[$Profile.Browser]): $($Profile.Name)"
+        $title = "$($BrowserNames[$BrowserProfile.Browser]): $($BrowserProfile.Name)"
         if ($count) {
-            if ($raw) { Copy-Item -LiteralPath $raw -Destination (Join-Path $Into 'Bookmarks'); $files += 'Bookmarks' }
+            if ($own) { Save-ChromiumBookmarksFile $ownFile (Join-Path $Into 'Bookmarks'); $files += 'Bookmarks' }
             [IO.File]::WriteAllText((Join-Path $Into 'bookmarks.html'), (ConvertTo-BookmarksHtml $tree), $Utf8); $files += 'bookmarks.html'
         }
         if ($extensions.Count) {
@@ -265,22 +315,21 @@ function Export-BrowserProfile($Profile, [string]$Into, [switch]$ListOnly) {
         }
         $bytes = [long](@($files | ForEach-Object { (Get-Item -LiteralPath (Join-Path $Into $_)).Length }) | Measure-Object -Sum).Sum
     }
-    [pscustomobject]@{ Bookmarks = [int]$count; Extensions = $extensions.Count; AsOf = $asOf; Files = $files; Bytes = $bytes }
+    [pscustomobject]@{ Bookmarks = [int]$count; Importable = [bool]$own; Extensions = $extensions.Count; AsOf = $asOf; Files = $files; Bytes = $bytes; Problem = $problem }
 }
 
 # How the browsers look on this PC to a restore: for Chrome and Edge, whether each is installed,
 # whether it's running (its bookmarks can't be written while it is), and its user data folder.
 function Get-BrowserState {
     $roots = Get-BrowserRoots
-    $exe = @{ chrome = 'chrome.exe'; edge = 'msedge.exe' }
-    $process = @{ chrome = 'chrome'; edge = 'msedge' }
     $state = @{}
     foreach ($b in $ChromiumBrowsers) {
+        $info = $ChromiumInfo[$b]
         $installed = $false
         foreach ($hive in 'HKLM:', 'HKCU:') {
-            if (Test-Path -LiteralPath "$hive\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$($exe[$b])") { $installed = $true }
+            if (Test-Path -LiteralPath "$hive\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$($info.Exe)") { $installed = $true }
         }
-        $state[$b] = @{ Installed = $installed; Running = [bool](Get-Process -Name $process[$b] -ErrorAction SilentlyContinue); UserData = $roots[$b] }
+        $state[$b] = @{ Installed = $installed; Running = [bool](Get-Process -Name $info.Process -ErrorAction SilentlyContinue); UserData = $roots[$b] }
     }
     $state
 }
@@ -313,7 +362,7 @@ function Restore-BrowserProfiles([string]$Zip, $Profiles, [string]$SaveTo, $Stat
             if ($browsers -notcontains $browser) { $browsers += $browser }
             $imported = $false
             $s = if ($State) { $State[[string]$p.Browser] } else { $null }
-            if ($ChromiumBrowsers -contains $p.Browser -and $p.Profile -eq 'Default' -and $p.Bookmarks -and $s -and $s.Installed -and -not $s.Running -and $s.UserData) {
+            if ($ChromiumBrowsers -contains $p.Browser -and $p.Profile -eq 'Default' -and $p.Importable -and $s -and $s.Installed -and -not $s.Running -and $s.UserData) {
                 $into = Join-Path $s.UserData 'Default'
                 $file = Join-Path $into 'Bookmarks'
                 if (Test-BookmarksEmpty $file) {
@@ -330,7 +379,7 @@ function Restore-BrowserProfiles([string]$Zip, $Profiles, [string]$SaveTo, $Stat
             # Two profiles a browser shows by the same name get their own folders.
             $same = @($wanted | Where-Object { $_.Browser -eq $p.Browser -and $_.Name -eq $p.Name }).Count -gt 1
             $leaf = "$browser - $($p.Name)" + $(if ($same) { " ($($p.Profile))" } else { '' })
-            $dest = Join-Path $SaveTo ($leaf -replace '[\\/:*?"<>|]', '_')
+            $dest = Join-Path $SaveTo (ConvertTo-SafeName $leaf)
             $files = @($(if ($p.Bookmarks) { 'bookmarks.html' }), $(if ($p.Extensions) { 'extensions.html' }) | Where-Object { $_ })
             foreach ($f in $files) {
                 $target = Join-Path $dest $f

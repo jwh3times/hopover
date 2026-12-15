@@ -438,8 +438,11 @@ $StepList = @(
     $folders = if ($UserFolders) { $UserFolders } else { Get-UserFolders }
     $docs = [string]$folders['Documents']
     if (-not $docs) { return 'skipped: this PC has no Documents folder' }
+    $zip = Join-Path $Extras $item.File
+    # A scan's item has no archive yet: only a dry run of one goes on.
+    if (-not $DryRun -and -not (Test-Path -LiteralPath $zip -PathType Leaf)) { return "skipped: $zip isn't there" }
     $saveTo = Join-Path $docs 'Bookmarks from your old PC'
-    $r = Restore-BrowserProfiles (Join-Path $Extras $item.File) $item.Profiles -SaveTo $saveTo -State (& $BrowserState) -Skip $skip -DryRun:$DryRun
+    $r = Restore-BrowserProfiles $zip $item.Profiles -SaveTo $saveTo -State (& $BrowserState) -Skip $skip -DryRun:$DryRun
     foreach ($t in $r.Todos) { Add-Todo $t.Code $t.Details $t.Text }
     $verb = if ($DryRun) { @('would import', 'would save') } else { @('imported', 'saved') }
     "$($verb[0]) $($r.Imported.Count) profile(s)' bookmarks; $($verb[1]) $($r.Written) file(s) in $saveTo$(if ($r.Kept) { "; $($r.Kept) already there, kept" })" } }
@@ -450,8 +453,7 @@ $StepList = @(
     $n = 0
     foreach ($p in $list) {
         if (-not (Test-Planned 'printers' ([string]$p.name))) { continue }
-        $how = if ($p.shared) { "connect to $($p.shared)" } else { "$($p.driver), on $($p.port)" }
-        Add-Todo 'todo-printer' ([ordered]@{ name = [string]$p.name; driver = [string]$p.driver; port = [string]$p.port; shared = [string]$p.shared }) "Printers: set up $($p.name) ($how)"
+        Add-Todo 'todo-printer' ([ordered]@{ name = [string]$p.name; driver = [string]$p.driver; port = [string]$p.port; shared = [string]$p.shared }) "Printers: set up $($p.name) ($(Get-PrinterHow $p))"
         $n++
     }
     "$n printer(s) on the to-do list" } }

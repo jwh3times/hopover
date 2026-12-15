@@ -5,6 +5,12 @@
 # -BrowserRoots, and the restore's view of the browsers through -BrowserState, so no test touches
 # this PC's browsers. CI runs them in Windows PowerShell 5.1 and PowerShell 7.
 
+BeforeDiscovery {
+    # -Skip is read while Pester discovers the tests, before any BeforeAll runs.
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\Common.ps1')
+    $ElevatedAtDiscovery = Test-IsAdmin
+}
+
 BeforeAll {
     $root = Split-Path -Parent $PSScriptRoot
     . (Join-Path $root 'lib\Common.ps1')
@@ -125,9 +131,9 @@ BeforeAll {
         Write-Json (Join-Path $data 'config.json') $config
         Write-Json (Join-Path $data 'restore-plan.json') $Plan
         $out = Join-Path $Pc.Folder 'extras'
-        & (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination $out -Only 'browsers' -BrowserRoots $Pc.Roots -UserFolders @{} -SyncedFolders @() -ListOnly:$ListOnly -NoPasswordsAndKeys:$NoPasswordsAndKeys *>&1 | Out-Null
+        $printed = & (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination $out -Only 'browsers' -BrowserRoots $Pc.Roots -UserFolders @{} -SyncedFolders @() -ListOnly:$ListOnly -NoPasswordsAndKeys:$NoPasswordsAndKeys *>&1 | Out-String -Width 4096
         $item = @((Read-JsonFile (Join-Path $out 'manifest.json')).Items | Where-Object Name -EQ 'browsers')[0]
-        [pscustomobject]@{ Item = $item; Folder = $out }
+        [pscustomobject]@{ Item = $item; Folder = $out; Out = $printed }
     }
     # What a Back up's browsers archive holds: its file names, and a way to read one.
     function Get-ArchivedFiles([string]$Zip) {
@@ -234,6 +240,47 @@ Describe 'Browser bookmarks and extensions in a Back up' {
         (Get-ArchivedFiles (Join-Path $r.Folder $r.Item.File)).Files | Should -Not -Match '^firefox'
     }
 
+    It 'takes the bookmarks of an account signed in without sync too, and never Chrome''s sync record' {
+        $pc = New-Pc
+        $own = [ordered]@{ checksum = 'x'; roots = $script:ChromeBookmarks.roots; sync_metadata = 'Q2hyb21lIHN5bmMgc3RhdGU='; version = 1 }
+        New-ChromiumProfile $pc.Roots.chrome 'Default' 'Person 1' -Bookmarks $own
+        Write-Json (Join-Path $pc.Roots.chrome 'Default\AccountBookmarks') ([ordered]@{ roots = [ordered]@{ bookmark_bar = [ordered]@{ type = 'folder'; name = 'Bookmarks bar'; children = @(
+                            [ordered]@{ type = 'url'; name = 'Account only'; url = 'https://account.example/' }) } } })
+        # A second profile signed in with its bookmarks only in the account: nothing to import as it is.
+        New-ChromiumProfile $pc.Roots.chrome 'Profile 2' 'Account' -Bookmarks $null
+        Write-Json (Join-Path $pc.Roots.chrome 'Profile 2\AccountBookmarks') ([ordered]@{ roots = [ordered]@{ other = [ordered]@{ type = 'folder'; name = 'Other bookmarks'; children = @(
+                            [ordered]@{ type = 'url'; name = 'Elsewhere'; url = 'https://elsewhere.example/' }) } } })
+        $r = Invoke-BrowsersBackup $pc
+        @($r.Item.Profiles | Sort-Object Key | ForEach-Object { "$($_.Key)|$($_.Bookmarks)|$($_.Importable)" }) |
+            Should -Be @('chrome/Default|4|True', 'chrome/Profile 2|1|False')
+        $a = Get-ArchivedFiles (Join-Path $r.Folder $r.Item.File)
+        $a.Files | Should -Be @('chrome-Default\Bookmarks', 'chrome-Default\bookmarks.html', 'chrome-Profile 2\bookmarks.html')
+        $kept = [IO.File]::ReadAllText((Join-Path $a.Folder 'chrome-Default\Bookmarks'))
+        $kept | Should -Not -Match 'sync_metadata|Q2hyb21lIHN5bmMgc3RhdGU='
+        @((ConvertFrom-Json $kept).roots.bookmark_bar.children | ForEach-Object name) | Should -Be @('Docs & <more>', 'Work')
+        $html = [IO.File]::ReadAllText((Join-Path $a.Folder 'chrome-Default\bookmarks.html'))
+        $html | Should -Match '<H3[^>]*>Bookmarks in your account</H3>'
+        $html | Should -Match 'HREF="https://account.example/"'
+        [IO.File]::ReadAllText((Join-Path $a.Folder 'chrome-Profile 2\bookmarks.html')) | Should -Match 'HREF="https://elsewhere.example/"'
+    }
+
+    It 'still lists the extensions of a profile whose bookmarks can''t be read, and says so' {
+        $pc = New-Pc
+        New-ChromiumProfile $pc.Roots.chrome 'Default' 'Person 1' -Extensions @(@{ Id = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; Name = 'Tab Tamer'; Store = 'chrome' })
+        Write-Text (Join-Path $pc.Roots.chrome 'Default\Bookmarks') '{ not json'
+        $r = Invoke-BrowsersBackup $pc
+        @($r.Item.Profiles | ForEach-Object { "$($_.Key)|$($_.Bookmarks)|$($_.Importable)|$($_.Extensions)" }) | Should -Be @('chrome/Default|0|False|1')
+        (Get-ArchivedFiles (Join-Path $r.Folder $r.Item.File)).Files | Should -Be @('chrome-Default\extensions.html')
+        $r.Out | Should -Match "chrome/Default: couldn't read its bookmarks"
+    }
+
+    It 'estimates a scan''s size from the bookmarks it would write, Firefox''s too' {
+        $pc = New-Pc
+        New-FirefoxProfile $pc.Roots.firefox 'default-release'
+        $r = Invoke-BrowsersBackup $pc -ListOnly
+        $r.Item.Bytes | Should -BeGreaterThan 0
+    }
+
     It 'lists the profiles in a scan, and archives nothing' {
         $pc = New-Pc
         New-ChromiumProfile $pc.Roots.chrome 'Default' 'Person 1'
@@ -273,6 +320,8 @@ Describe 'Printers in the settings export' {
             [pscustomobject]@{ Name = 'Microsoft Print to PDF'; DriverName = 'Microsoft Print To PDF'; PortName = 'PORTPROMPT:'; Type = 'Local' }
             [pscustomobject]@{ Name = 'Microsoft XPS Document Writer'; DriverName = 'Microsoft XPS Document Writer v4'; PortName = 'PORTPROMPT:'; Type = 'Local' }
             [pscustomobject]@{ Name = 'OneNote (Desktop)'; DriverName = 'Send to Microsoft OneNote 16 Driver'; PortName = 'nul:'; Type = 'Local' }
+            [pscustomobject]@{ Name = 'OneNote for Windows 10'; DriverName = 'Microsoft Software Printer Driver'; PortName = 'Microsoft.Office.OneNote_16001.14326.21802.0_x64__8wekyb3d8bbwe_microsoft.onenoteim_S-1-5-21'; Type = 'Local' }
+            [pscustomobject]@{ Name = 'OneNote (Desktop) - Protected'; DriverName = 'Microsoft Virtual Print Class Driver'; PortName = 'Microsoft.Office.OneNoteVirtualPrinter_8wekyb3d8bbwe_onenote-psa:print-to-onenote_S-1-5-21'; Type = 'Local' }
             [pscustomobject]@{ Name = 'Fax'; DriverName = 'Microsoft Shared Fax Driver'; PortName = 'SHRFAX:'; Type = 'Local' })
         @(ConvertTo-PrinterList $printers | ForEach-Object { "$($_.name)|$($_.driver)|$($_.port)|$($_.shared)" }) |
             Should -Be @('\\server\Upstairs|Brother Laser Type1 Class Driver|\\server\Upstairs|\\server\Upstairs', 'Office Laser|HP Universal Printing PCL 6|192.168.1.40|')
@@ -318,7 +367,27 @@ Describe 'Browsers and printers put back by the Windows restore' {
         function Get-Codes($Todo) { @($Todo | ForEach-Object { "$($_.code)|$($_.details.browser)" } | Sort-Object) }
     }
 
-    It 'imports the old main profile''s bookmarks into a Chrome that has none, and saves the rest as files with to-do items' {
+    # browsers and printers are steps of the normal pass, which an elevated prompt (GitHub's
+    # runners) leaves for a normal one.
+    It 'leaves both to the normal prompt when run elevated, and writes nothing' -Skip:(-not $ElevatedAtDiscovery) {
+        $r = New-Restore
+        $result = Invoke-Restore $r -Steps 'browsers,printers'
+        Test-Path -LiteralPath $r.Saved | Should -BeFalse
+        Test-Path -LiteralPath $r.Chrome | Should -BeFalse
+        $result.Out | Should -Match 'Run again from a normal \(non-elevated\) prompt for: browsers, printers'
+    }
+
+    It 'leaves the browsers alone when the Backup''s archive isn''t there, and says so' -Skip:$ElevatedAtDiscovery {
+        $r = New-Restore
+        Remove-Item -LiteralPath (Join-Path $r.Old.Folder 'extras\browsers.zip')
+        $result = Invoke-Restore $r
+        $result.Out | Should -Match "browsers\s+skipped: .*browsers\.zip isn't there"
+        Test-Path -LiteralPath $r.Saved | Should -BeFalse
+        Test-Path -LiteralPath $r.Chrome | Should -BeFalse
+        $result.Todo.Count | Should -Be 0
+    }
+
+    It 'imports the old main profile''s bookmarks into a Chrome that has none, and saves the rest as files with to-do items' -Skip:$ElevatedAtDiscovery {
         $r = New-Restore
         $result = Invoke-Restore $r
         $result.Out | Should -Match 'browsers\s+imported 1 profile'
@@ -337,7 +406,7 @@ Describe 'Browsers and printers put back by the Windows restore' {
         "$($ext.details.profile)|$($ext.details.count)" | Should -Be 'Person 1|1'
     }
 
-    It 'never replaces the bookmarks a browser already has' {
+    It 'never replaces the bookmarks a browser already has' -Skip:$ElevatedAtDiscovery {
         $r = New-Restore
         $mine = Join-Path $r.Chrome 'Default\Bookmarks'
         $have = [ordered]@{ roots = [ordered]@{ bookmark_bar = [ordered]@{ type = 'folder'; name = 'Bookmarks bar'; children = @([ordered]@{ type = 'url'; name = 'Mine'; url = 'https://mine.example/' }) } } }
@@ -348,7 +417,7 @@ Describe 'Browsers and printers put back by the Windows restore' {
         Get-Codes $result.Todo | Should -Contain 'todo-browser-bookmarks|Chrome'
     }
 
-    It 'imports into a profile that has no bookmarks yet' {
+    It 'imports into a profile that has no bookmarks yet' -Skip:$ElevatedAtDiscovery {
         $r = New-Restore
         Write-Json (Join-Path $r.Chrome 'Default\Bookmarks') ([ordered]@{ roots = [ordered]@{ bookmark_bar = [ordered]@{ type = 'folder'; name = 'Bookmarks bar'; children = @() } } })
         $result = Invoke-Restore $r
@@ -357,7 +426,7 @@ Describe 'Browsers and printers put back by the Windows restore' {
         Get-Codes $result.Todo | Should -Not -Contain 'todo-browser-bookmarks|Chrome'
     }
 
-    It 'leaves a running browser, or one not installed, alone and saves its bookmarks as a file' {
+    It 'leaves a running browser, or one not installed, alone and saves its bookmarks as a file' -Skip:$ElevatedAtDiscovery {
         foreach ($state in @{ ChromeRunning = $true }, @{ NoChrome = $true }) {
             $r = New-Restore
             $result = Invoke-Restore $r -State (New-State $r @state)
@@ -367,7 +436,7 @@ Describe 'Browsers and printers put back by the Windows restore' {
         }
     }
 
-    It 'keeps a file already in Documents, and counts it' {
+    It 'keeps a file already in Documents, and counts it' -Skip:$ElevatedAtDiscovery {
         $r = New-Restore
         $file = Join-Path $r.Saved 'Firefox - default-release\bookmarks.html'
         Write-Text $file 'mine'
@@ -376,14 +445,14 @@ Describe 'Browsers and printers put back by the Windows restore' {
         $result.Out | Should -Match '1 already there, kept'
     }
 
-    It 'leaves out a profile the plan unticks, and asks no sync for a browser it leaves out' {
+    It 'leaves out a profile the plan unticks, and asks no sync for a browser it leaves out' -Skip:$ElevatedAtDiscovery {
         $r = New-Restore
         $result = Invoke-Restore $r -Plan @{ SkipSteps = @(); Skip = @{ browsers = @('firefox/default-release') } }
         Test-Path -LiteralPath (Join-Path $r.Saved 'Firefox - default-release') | Should -BeFalse
         Get-Codes $result.Todo | Should -Not -Match 'Firefox'
     }
 
-    It 'says what it would do in a dry run, and writes nothing' {
+    It 'says what it would do in a dry run, and writes nothing' -Skip:$ElevatedAtDiscovery {
         $r = New-Restore
         $result = Invoke-Restore $r -DryRun
         $result.Out | Should -Match ([regex]::Escape("would: import Chrome's bookmarks (Person 1) into $(Join-Path $r.Chrome 'Default')"))
@@ -392,7 +461,7 @@ Describe 'Browsers and printers put back by the Windows restore' {
         Test-Path -LiteralPath $r.Saved | Should -BeFalse
     }
 
-    It 'puts each printer on the to-do list, never installing one, and leaves out one the plan unticks' {
+    It 'puts each printer on the to-do list, never installing one, and leaves out one the plan unticks' -Skip:$ElevatedAtDiscovery {
         $r = New-Restore
         $list = @([ordered]@{ name = 'Office Laser'; driver = 'HP Universal Printing PCL 6'; port = '192.168.1.40'; shared = '' }
             [ordered]@{ name = 'Old Inkjet'; driver = 'Canon Inkjet'; port = 'USB001'; shared = '' })

@@ -360,11 +360,19 @@ $BrowserNames = [ordered]@{ chrome = 'Chrome'; edge = 'Edge'; firefox = 'Firefox
 # Get-Printer gives, { name; driver; port; shared (\\server\name, for one connected from another
 # PC) }, leaving out those Windows makes itself (Print to PDF, XPS, OneNote, Fax).
 function ConvertTo-PrinterList($Printers) {
-    $own = '^(Microsoft Print To PDF|Microsoft XPS Document Writer|Send to Microsoft OneNote|Microsoft Shared Fax Driver)'
+    # OneNote for Windows 10's printer uses Microsoft Software Printer Driver, and the printers an
+    # app adds of itself (a print support app's, such as OneNote's protected one) the Virtual Print
+    # Class Driver: they come back with the app.
+    $own = '^(Microsoft Print To PDF|Microsoft XPS Document Writer|Send to Microsoft OneNote|Microsoft Shared Fax Driver|Microsoft Software Printer Driver|Microsoft Virtual Print Class Driver)'
     foreach ($p in @($Printers | Sort-Object Name)) {
         if (-not $p -or [string]$p.DriverName -match $own) { continue }
         [ordered]@{ name = [string]$p.Name; driver = [string]$p.DriverName; port = [string]$p.PortName; shared = $(if ([string]$p.Type -eq 'Connection') { [string]$p.Name } else { '' }) }
     }
+}
+
+# How to set a printer of that list up again: connect to a shared one, or its driver and port.
+function Get-PrinterHow($Printer) {
+    if ($Printer.shared) { "connect to $($Printer.shared)" } else { "$($Printer.driver), on $($Printer.port)" }
 }
 
 # Whether this PC has a Wi-Fi adapter Windows can use (an 802.11 one, whatever its name).

@@ -896,6 +896,7 @@ class BrowsersTests(UnpackedCopyCase):
                 "Name": "Person 1",
                 "Folder": "chrome-Default",
                 "Bookmarks": 1,
+                "Importable": True,
                 "Extensions": 2,
                 "LeftOut": False,
             },
@@ -1073,6 +1074,29 @@ class BrowsersTests(UnpackedCopyCase):
         for step in ("browsers", "printers"):
             self.assertGreater(names.index(step), names.index("your-files"))
             self.assertEqual(restore_linux.step_group(step), "settings")
+
+    def test_imports_no_profile_whose_bookmarks_are_only_in_its_account(self):
+        root = self.copy_with_browsers()
+        manifest = root / "extras" / "manifest.json"
+        m = json.loads(manifest.read_text(encoding="utf-8"))
+        for item in m["Items"]:
+            for p in item.get("Profiles") or []:
+                p["Importable"] = False
+        manifest.write_text(json.dumps(m), encoding="utf-8")
+        ctx, status = self.run_step(root)
+        self.assertFalse((self.home / ".config" / "google-chrome").exists())
+        self.assertIn("todo-browser-bookmarks|Chrome", self.todos(ctx))
+        self.assertTrue(status.startswith("imported 0 profile(s)' bookmarks"), status)
+
+    def test_says_so_when_the_archive_is_not_there(self):
+        root = self.copy_with_browsers()
+        (root / "extras" / "browsers.zip").unlink()
+        ctx, status = self.run_step(root)
+        self.assertTrue(
+            status.startswith("skipped: ") and status.endswith("browsers.zip isn't there"), status
+        )
+        self.assertFalse(self.saved().exists())
+        self.assertEqual(ctx.items, [])
 
 
 if __name__ == "__main__":
