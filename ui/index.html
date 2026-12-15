@@ -140,6 +140,8 @@ table.summary tr.link:hover td { background: var(--hover); }
 .field > label.tick { display: inline-flex; gap: 6px; align-items: center; font-weight: 400; margin-bottom: 0; cursor: pointer; }
 .field input[type=text], .field input[type=password] { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* The hidden attribute hides an element whatever its display, flex rows included. */
+[hidden] { display: none !important; }
 .places { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .places .btn { font-size: 12.5px; padding: 4px 10px; text-align: left; }
 .places .btn small { display: block; color: var(--muted); font-size: 11.5px; }
