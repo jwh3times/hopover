@@ -105,4 +105,4 @@ With a Backup, Hopover's page does steps 3 and 4 in one go, after steps 1 and 2:
 - **Cloud-synced apps** (Adobe, game launchers, peripherals software): sign in again.
 - **Synced folders** (OneDrive, Dropbox, Google Drive): check they're fully uploaded. A Backup leaves OneDrive and Dropbox folders out unless you tick them in **Customize…**, since they come back when you sign in.
 - **Python packages:** reinstall per project.
-- **Wi-Fi passwords:** `netsh wlan export profile key=clear folder=<usb>` if you want them; keep the files out of git.
+- **Wi-Fi on a Backup without passwords and keys:** only a Backup that includes them carries your Wi-Fi networks; without them, join each network again by hand.

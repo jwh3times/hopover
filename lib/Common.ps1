@@ -159,9 +159,12 @@ function Assert-ConfigValue($Config, [string]$Name, [string]$Why) {
     }
 }
 
+# Read as UTF-8, as Hopover writes it ($Utf8, no BOM): Windows PowerShell 5.1's Get-Content would
+# read such a file in the ANSI code page, garbling a name like "Sam's Phone" with a typographic
+# apostrophe.
 function Read-JsonFile([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    return (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json)
+    return ([IO.File]::ReadAllText($Path) | ConvertFrom-Json)
 }
 # PS 5.1 returns a top-level JSON array as one object; this always yields the elements.
 function Read-JsonList([string]$Path) { $p = Read-JsonFile $Path; if ($null -eq $p) { return @() }; return @($p | ForEach-Object { $_ }) }
@@ -303,6 +306,95 @@ function Expand-FolderZip([string]$Zip, [string]$Into, [string[]]$Skip = @(), [s
         }
     } finally { $archive.Dispose() }
     [pscustomobject]@{ Written = $written; Kept = $kept }
+}
+
+# ---------------------------------------------------------------------------
+# Wi-Fi networks: Windows' own profile files, which netsh exports and adds back. They are read,
+# not netsh's printed text, which Windows translates. $Netsh is netsh, or a stand-in for tests
+# (tests\fixtures\Stub-Netsh.ps1). restore_linux.py's wifi step reads the same files.
+# ---------------------------------------------------------------------------
+
+# What a profile file says: the network's name and SSID, whether it is hidden, its security, and
+# its key when the file holds it in clear text (netsh's key=clear), else ''.
+function Read-WifiProfile([string]$Path) {
+    $x = New-Object System.Xml.XmlDocument
+    $x.Load($Path)
+    $p = $x.DocumentElement
+    $ssid = $p['SSIDConfig']
+    $auth = $p['MSM']['security']['authEncryption']
+    $shared = $p['MSM']['security']['sharedKey']
+    $key = ''
+    if ($shared -and $shared['protected'] -and $shared['protected'].InnerText -eq 'false' -and $shared['keyMaterial']) { $key = $shared['keyMaterial'].InnerText }
+    [pscustomobject]@{
+        Name       = $p['name'].InnerText
+        Ssid       = $(if ($ssid['SSID']['name']) { $ssid['SSID']['name'].InnerText } else { '' })
+        Hidden     = [bool]($ssid['nonBroadcast'] -and $ssid['nonBroadcast'].InnerText -eq 'true')
+        Security   = $auth['authentication'].InnerText
+        Encryption = $auth['encryption'].InnerText
+        OneX       = [bool]($auth['useOneX'] -and $auth['useOneX'].InnerText -eq 'true')
+        Key        = $key
+    }
+}
+
+# A network's security in words: its authentication as a profile names it (WPA2PSK, WPA3SAE, ...).
+function Get-WifiSecurityName([string]$Security, [string]$Encryption = '') {
+    switch ($Security) {
+        'open'     { if ($Encryption -eq 'WEP') { return 'WEP' }; return 'Open' }
+        'shared'   { return 'WEP' }
+        'WPAPSK'   { return 'WPA-Personal' }
+        'WPA2PSK'  { return 'WPA2-Personal' }
+        'WPA3SAE'  { return 'WPA3-Personal' }
+        'OWE'      { return 'Enhanced Open' }
+        default    { return 'Work or school (802.1X)' }
+    }
+}
+
+# Exports every saved network's profile into $Folder, with its key in clear text when -WithKeys,
+# and returns each one read (Read-WifiProfile) with its file's name (File). None when the PC has no
+# Wi-Fi, or its WLAN service isn't running.
+function Export-WifiNetworks([string]$Folder, [switch]$WithKeys, $Netsh = 'netsh') {
+    New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+    $netshArgs = @('wlan', 'export', 'profile', "folder=$Folder")
+    if ($WithKeys) { $netshArgs += 'key=clear' }
+    & $Netsh @netshArgs 2>&1 | Out-Null
+    foreach ($f in @(Get-ChildItem -LiteralPath $Folder -Filter *.xml -File | Sort-Object Name)) {
+        $p = Read-WifiProfile $f.FullName
+        $p | Add-Member -NotePropertyName File -NotePropertyValue $f.Name
+        $p
+    }
+}
+
+# Whether this PC has a Wi-Fi adapter Windows can use (an 802.11 one, whatever its name).
+function Test-WifiAdapter {
+    [bool]@(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.NdisPhysicalMedium -eq 9 }).Count
+}
+
+# Adds a Back up's networks ($Networks, the wifi item's list) from its archive $Zip for every user
+# of this PC, leaving out those $Skip names and keeping any network the PC already has by that
+# name. -DryRun says what it would add. With no Wi-Fi adapter ($HasAdapter) it adds nothing.
+# Returns the names added (or that would be), kept and failed, and whether there was no adapter.
+function Add-WifiNetworks([string]$Zip, $Networks, [string[]]$Skip = @(), [switch]$DryRun, $Netsh = 'netsh', [scriptblock]$HasAdapter = { Test-WifiAdapter }) {
+    $result = [pscustomobject]@{ Added = @(); Kept = @(); Failed = @(); NoAdapter = $false }
+    $wanted = @(@($Networks) | Where-Object { $_ -and -not $_.LeftOut -and $Skip -notcontains [string]$_.Name })
+    if (-not $wanted.Count) { return $result }
+    if (-not (& $HasAdapter)) { $result.NoAdapter = $true; return $result }
+    $work = Join-Path ([IO.Path]::GetTempPath()) "hopover-wifi-$([guid]::NewGuid().ToString('N'))"
+    try {
+        # The profiles hold their keys in clear text: extracted only for as long as this runs.
+        if (-not $DryRun) { [void](Expand-FolderZip $Zip $work) }
+        foreach ($n in $wanted) {
+            $name = [string]$n.Name
+            & $Netsh wlan show profile "name=$name" 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 0) { $result.Kept += $name; continue }
+            if ($DryRun) { Write-Host "  would: add Wi-Fi network $name" -ForegroundColor DarkCyan; $result.Added += $name; continue }
+            Write-Host "  add Wi-Fi network $name" -ForegroundColor Gray
+            & $Netsh wlan add profile "filename=$(Join-Path $work ([string]$n.File))" 'user=all' 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 0) { $result.Added += $name } else { $result.Failed += $name }
+        }
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $result
 }
 
 # Folders never searched for repos: build output and package caches.

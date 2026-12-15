@@ -60,7 +60,7 @@ $runs = [ordered]@{
     settings = { & (Join-Path $scriptDir 'Export-Settings.ps1') -DataDir $scanData }
     # A Back up from the page is encrypted and includes passwords and keys unless unticked, so the
     # scan lists their items too (it archives nothing).
-    extras   = { & (Join-Path $scriptDir 'Backup-Extras.ps1') -DataDir $scanData -Destination (Join-Path $Destination 'extras') -ListOnly -Include $SecretAppData }
+    extras   = { & (Join-Path $scriptDir 'Backup-Extras.ps1') -DataDir $scanData -Destination (Join-Path $Destination 'extras') -ListOnly -Include $SecretOptional }
 }
 $todo = @($known | Where-Object { $Steps -contains $_ })
 $done = 0

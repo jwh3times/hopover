@@ -287,6 +287,167 @@ class YourFilesTests(UnpackedCopyCase):
         self.assertEqual(status, "would restore 2 file(s) into 1 folder(s)")
 
 
+class WifiTests(UnpackedCopyCase):
+    """Wi-Fi networks: a Windows Backup's profiles, added to NetworkManager for every user."""
+
+    KEY = "PlantedWifiKey0123456789"
+
+    def profile(self, name, auth="WPA2PSK", encryption="AES", key=KEY, hidden=False, onex=False):
+        shared = (
+            "<sharedKey><keyType>passPhrase</keyType><protected>false</protected>"
+            f"<keyMaterial>{key}</keyMaterial></sharedKey>"
+            if key
+            else ""
+        )
+        return (
+            '<?xml version="1.0"?>\n'
+            '<WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1">'
+            f"<name>{name}</name><SSIDConfig><SSID><name>{name}</name></SSID>"
+            + ("<nonBroadcast>true</nonBroadcast>" if hidden else "")
+            + "</SSIDConfig><MSM><security><authEncryption>"
+            f"<authentication>{auth}</authentication><encryption>{encryption}</encryption>"
+            f"<useOneX>{'true' if onex else 'false'}</useOneX></authEncryption>{shared}"
+            "</security></MSM></WLANProfile>"
+        )
+
+    def copy_with_networks(self, networks, plan=None):
+        """networks: (name, profile xml) pairs, archived as Backup-Extras.ps1 archives them."""
+        root = self.make_copy("wifi", secrets=False)
+        listed = []
+        with zipfile.ZipFile(root / "extras" / "wifi.zip", "w") as z:
+            for name, xml in networks:
+                z.writestr(f"Wi-Fi-{name}.xml", xml)
+                listed.append({"Name": name, "File": f"Wi-Fi-{name}.xml", "LeftOut": False})
+        manifest = root / "extras" / "manifest.json"
+        m = json.loads(manifest.read_text(encoding="utf-8"))
+        m["Items"].append(
+            {"Name": "wifi", "Kind": "wifi", "File": "wifi.zip", "Status": "ok", "Networks": listed}
+        )
+        manifest.write_text(json.dumps(m), encoding="utf-8")
+        if plan is not None:
+            (root / "data" / "restore-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        return root
+
+    def wifi_step(self, ctx, have=(), nmcli=True):
+        """The step with NetworkManager (or not) knowing the connections `have`: the files it
+        wrote as root, the commands it ran, what it printed, and its status."""
+        written, calls = {}, []
+        ctx.tool = lambda name: nmcli and name == "nmcli"
+        ctx.run.query = lambda cmd, cwd=None: restore_linux.Proc(0, "".join(f"{n}\n" for n in have))
+        real_write, real_run = ctx.run.write_root_file, ctx.run.run
+
+        def write(dest, content, mode="644"):
+            if ctx.dry:
+                return real_write(dest, content, mode)
+            written[str(dest)] = (content, mode)
+            return True
+
+        def run(cmd, **kw):
+            if ctx.dry:
+                return real_run(cmd, **kw)
+            calls.append(cmd)
+            return restore_linux.Proc(0, "")
+
+        ctx.run.write_root_file, ctx.run.run = write, run
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            status = restore_linux.step_wifi(ctx)
+        return written, calls, out.getvalue(), status
+
+    def by_hand(self, ctx):
+        return [
+            n for i in ctx.items if i["code"] == "todo-wifi-by-hand" for n in i["details"]["names"]
+        ]
+
+    def connection(self, written, name):
+        return written[f"/etc/NetworkManager/system-connections/{name}.nmconnection"]
+
+    def test_adds_each_personal_network_for_every_user_with_its_key_in_a_root_only_file(self):
+        root = self.copy_with_networks(
+            [("Home", self.profile("Home")), ("Cabin", self.profile("Cabin", auth="WPA3SAE"))]
+        )
+        written, calls, _, status = self.wifi_step(self.ctx(root))
+        home, mode = self.connection(written, "Home")
+        self.assertEqual(mode, "600")
+        self.assertIn("\nssid=Home\n", home)
+        self.assertIn("\nkey-mgmt=wpa-psk\n", home)
+        self.assertIn(f"\npsk={self.KEY}\n", home)
+        self.assertNotIn("permissions=", home)
+        self.assertIn("\nkey-mgmt=sae\n", self.connection(written, "Cabin")[0])
+        self.assertEqual(calls, [["nmcli", "connection", "reload"]])
+        self.assertEqual(status, "added 2 network(s)")
+
+    def test_never_puts_the_key_on_a_command_line_or_in_what_it_prints(self):
+        root = self.copy_with_networks([("Home", self.profile("Home"))])
+        _, calls, out, _ = self.wifi_step(self.ctx(root))
+        self.assertNotIn(self.KEY, json.dumps(calls))
+        self.assertNotIn(self.KEY, out)
+        _, _, dry_out, _ = self.wifi_step(self.ctx(root, dry_run=True))
+        self.assertNotIn(self.KEY, dry_out)
+
+    def test_adds_an_open_network_with_no_key_and_keeps_a_hidden_one_hidden(self):
+        root = self.copy_with_networks(
+            [
+                ("Library", self.profile("Library", auth="open", encryption="none", key="")),
+                ("Attic", self.profile("Attic", hidden=True)),
+            ]
+        )
+        written, _, _, _ = self.wifi_step(self.ctx(root))
+        self.assertNotIn("[wifi-security]", self.connection(written, "Library")[0])
+        self.assertIn("\nhidden=true\n", self.connection(written, "Attic")[0])
+
+    def test_keeps_a_connection_already_there_and_counts_it(self):
+        root = self.copy_with_networks(
+            [("Home", self.profile("Home")), ("Cafe", self.profile("Cafe"))]
+        )
+        written, _, _, status = self.wifi_step(self.ctx(root), have=["Home"])
+        self.assertEqual(
+            list(written), ["/etc/NetworkManager/system-connections/Cafe.nmconnection"]
+        )
+        self.assertEqual(status, "added 1 network(s); 1 already there, kept")
+
+    def test_leaves_work_or_school_and_wep_networks_to_join_by_hand(self):
+        root = self.copy_with_networks(
+            [
+                ("Office", self.profile("Office", auth="WPA2", key="", onex=True)),
+                ("Old", self.profile("Old", auth="open", encryption="WEP", key="abcde")),
+                ("Home", self.profile("Home")),
+            ]
+        )
+        ctx = self.ctx(root)
+        written, _, _, status = self.wifi_step(ctx)
+        self.assertEqual(
+            list(written), ["/etc/NetworkManager/system-connections/Home.nmconnection"]
+        )
+        self.assertEqual(sorted(self.by_hand(ctx)), ["Office", "Old"])
+        self.assertEqual(status, "added 1 network(s); 2 to join by hand")
+
+    def test_leaves_every_network_to_join_by_hand_without_networkmanager(self):
+        root = self.copy_with_networks([("Home", self.profile("Home"))])
+        ctx = self.ctx(root)
+        written, calls, _, status = self.wifi_step(ctx, nmcli=False)
+        self.assertEqual((written, calls), ({}, []))
+        self.assertEqual(self.by_hand(ctx), ["Home"])
+        self.assertTrue(status.startswith("skipped"), status)
+
+    def test_leaves_out_a_network_the_plan_unticks(self):
+        plan = {"SkipSteps": [], "Skip": {"wifi": ["Cafe"]}}
+        root = self.copy_with_networks(
+            [("Home", self.profile("Home")), ("Cafe", self.profile("Cafe"))], plan
+        )
+        written, _, _, _ = self.wifi_step(self.ctx(root))
+        self.assertEqual(
+            list(written), ["/etc/NetworkManager/system-connections/Home.nmconnection"]
+        )
+
+    def test_says_what_it_would_add_in_a_dry_run_and_adds_nothing(self):
+        root = self.copy_with_networks([("Home", self.profile("Home"))])
+        written, calls, out, status = self.wifi_step(self.ctx(root, dry_run=True))
+        self.assertEqual((written, calls), ({}, []))
+        self.assertIn("would: write /etc/NetworkManager/system-connections/Home.nmconnection", out)
+        self.assertEqual(status, "would add 1 network(s)")
+
+
 class PasswordsAndKeysTests(UnpackedCopyCase):
     def test_finds_the_part_beside_a_backups_data_folder_only(self):
         root = self.make_copy("with")

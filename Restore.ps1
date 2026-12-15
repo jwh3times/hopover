@@ -16,7 +16,7 @@
     Administrators). Run it both ways; the order between them doesn't matter
     except that app data under Program Files needs the app installed first.
 
-        # 1. elevated: drivers, drive letters, machine prefs, Chocolatey, machine env, hosts
+        # 1. elevated: drivers, Wi-Fi, drive letters, machine prefs, Chocolatey, machine env, hosts
         powershell -ExecutionPolicy Bypass -File .\Restore.ps1
         # 2. normal: winget apps, Your files, env, git, repos, dev tools, VS Code, Terminal, Claude, Codex, app data
         powershell -ExecutionPolicy Bypass -File .\Restore.ps1
@@ -168,7 +168,7 @@ function Send-Event { if ($EventLog) { Add-JobEvent -Path $EventLog @args } }
 # ---------------------------------------------------------------------------
 if (-not $Plan) { $Plan = Join-Path $DataDir 'restore-plan.json' }
 $PlanData = $null
-if (-not $IgnorePlan -and (Test-Path -LiteralPath $Plan)) { $PlanData = Get-Content -LiteralPath $Plan -Raw | ConvertFrom-Json }
+if (-not $IgnorePlan -and (Test-Path -LiteralPath $Plan)) { $PlanData = Read-JsonFile $Plan }
 $PlanSkip = @{}
 $PlanSkipSteps = @()
 if ($PlanData) {
@@ -209,11 +209,7 @@ function Update-SessionPath {
 }
 
 # PS 5.1 returns a top-level JSON array as one object; this always yields the elements.
-function Read-Json([string]$Path) {
-    if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    $parsed = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
-    return $parsed
-}
+function Read-Json([string]$Path) { Read-JsonFile $Path }
 function Read-JsonArray([string]$Path) { $p = Read-Json $Path; if ($null -eq $p) { return @() }; return @($p | ForEach-Object { $_ }) }
 
 # The original of an export the settings export redacted, kept with the Backup's passwords and
@@ -292,6 +288,25 @@ $StepList = @(
     })
     Add-Todo 'todo-drivers' @{} 'Drivers: install current GPU and chipset drivers from the vendors; the exported copies are a fallback.'
     'done' } }
+
+@{ Name = 'wifi'; Admin = $true; Text = 'Wi-Fi networks, with their keys, for every user'; Run = {
+    # Early, after the drivers (the adapter's may be among them), so the PC is online before the
+    # apps install. Adding a network needs no administrator rights; this is just the first pass.
+    $item = @(Get-ExtrasItems | Where-Object { $_.Name -eq 'wifi' -and $_.File -and $_.Status -in $ArchivedStatus } | Where-Object { Test-Planned 'extras' $_.Name })[0]
+    if (-not $item) { return "skipped: no Wi-Fi networks in $Extras\manifest.json" }
+    $skip = @(@($item.Networks) | Where-Object { $_ -and -not $_.LeftOut } | ForEach-Object { [string]$_.Name } | Where-Object { -not (Test-Planned 'wifi' $_) })
+    # A scan's item has no archive yet: a dry run of one only says what it would add.
+    $r = Add-WifiNetworks (Join-Path $Extras $item.File) $item.Networks -Skip $skip -DryRun:$DryRun
+    if ($r.NoAdapter) {
+        $names = @(@($item.Networks) | Where-Object { $_ -and -not $_.LeftOut -and $skip -notcontains [string]$_.Name } | ForEach-Object { [string]$_.Name })
+        Add-Todo 'todo-wifi-no-adapter' @{ names = $names } "Wi-Fi: this PC has no working Wi-Fi adapter yet. Install its driver, then restore again to add: $($names -join ', ')." -Finish
+        return 'skipped: no Wi-Fi adapter'
+    }
+    if ($r.Failed.Count) {
+        Add-Todo 'todo-wifi-by-hand' @{ names = @($r.Failed) } "Wi-Fi: join these networks by hand, since Windows didn't take them: $($r.Failed -join ', ')."
+    }
+    $verb = if ($DryRun) { 'would add' } else { 'added' }
+    "$verb $($r.Added.Count) network(s)$(if ($r.Kept.Count) { "; $($r.Kept.Count) already there, kept" })$(if ($r.Failed.Count) { "; $($r.Failed.Count) failed" })" } }
 
 @{ Name = 'drive-letters'; Admin = $true; Text = 'Reassign drive letters by label'; Run = {
     $saved = Read-JsonArray (Join-Path $S 'windows\drives.json')

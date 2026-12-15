@@ -783,6 +783,7 @@ const MSG = {
   'copy-gone': () => 'The unpacked copy is gone, so Hopover can\'t run that step again. Restore the Backup again.',
   'todo-finish': () => 'I\'ve opened it, finish it',
   'todo-finish-installed': () => 'I\'ve installed them, finish it',
+  'todo-finish-wifi': () => 'Wi-Fi works now, finish it',
   // the to-do list a Restore leaves
   'todo-title': () => 'Still to do after your restore',
   'todo-intro': () => 'Only you can do these. Tick each one when it\'s done; Hopover shows this list until every item is ticked.',
@@ -803,6 +804,8 @@ const MSG = {
   'todo-app-data-waiting': d => `Install the apps these belong to (or open them once)${d.finish ? '' : ', then restore again'}: ${(d.items || []).join(', ')}.`,
   'todo-open-terminal': d => `Open Windows Terminal once, so it makes its settings folder for yours to go in${d.finish ? '' : ', then restore again'}.`,
   'todo-start-docker': d => `Start Docker Desktop${d.finish ? '' : ', then restore again'}, so Hopover can put back your ${d.volumes === 1 ? 'Docker volume' : `${d.volumes} Docker volumes`}.`,
+  'todo-wifi-no-adapter': d => `Get this PC's Wi-Fi working (install its adapter's driver)${d.finish ? '' : ', then restore again'}, so Hopover can add your Wi-Fi networks: ${(d.names || []).join(', ')}.`,
+  'todo-wifi-by-hand': d => `Join these Wi-Fi networks by hand, since Hopover couldn't add them: ${(d.names || []).join(', ')}.`,
   'todo-secrets': d => `Set these ${d.scope === 'machine' ? 'system' : 'user'} environment variables from your password manager: ${(d.names || []).join(', ')}.`,
   // what a Restore onto Linux leaves (restore_linux.py)
   'todo-linux-not-preferred': d => `${d.app} was installed as ${d.kind}, not your preferred kind of package: ${d.why}`,
@@ -1207,7 +1210,7 @@ function todoSection() {
         finish.disabled = true;
         try { followJob((await (await api('/api/todo/finish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: i.id }) })).json()).job); }
         catch (err) { toast(err.message, true); finish.disabled = false; }
-      } }, t(i.code === 'todo-dev-tools' ? 'todo-finish-installed' : 'todo-finish')) : null;
+      } }, t({ 'todo-dev-tools': 'todo-finish-installed', 'todo-wifi-no-adapter': 'todo-finish-wifi' }[i.code] || 'todo-finish')) : null;
       return el('label', { class: 'group-row' + (i.done ? ' done' : '') }, tick, el('div', { class: 'body' }, words), finish);
     });
     const finish = el('button', { class: 'btn primary', onclick: async () => {

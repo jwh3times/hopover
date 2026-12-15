@@ -341,6 +341,17 @@ $PlanBuilders = @{
         }
         New-StepInfo -Groups @(@((New-Group 'extras' 'Folders' $folders)) + @($lists)) -Note (Get-ExtrasNote)
     }
+    'wifi' = {
+        # Each network a Back up carries, or a scan found (list wifi, keyed by its name). Only a
+        # Backup that includes passwords and keys carries them.
+        $entry = @((Get-ExtrasManifest).Items | ForEach-Object { $_ } | Where-Object { $_.Name -eq 'wifi' -and $_.File -and $_.Status -in 'ok', 'PARTIAL', 'listed' })[0]
+        $items = @(foreach ($n in @(@($entry.Networks) | Where-Object { $_ -and -not $_.LeftOut } | Sort-Object Name)) {
+            $detail = (Get-WifiSecurityName ([string]$n.Security) ([string]$n.Encryption)) + $(if ($n.Hidden) { '; hidden' })
+            New-PlanItem -Key ([string]$n.Name) -Label ([string]$n.Name) -Detail $detail
+        })
+        $note = if ($items.Count) { 'Added for every user of the PC, early in the restore, so it gets online by itself.' } else { (Get-ExtrasNote) + ' No Wi-Fi networks in this Backup (only one that includes passwords and keys carries them).' }
+        New-StepInfo -Groups @((New-Group 'wifi' 'Networks' $items)) -Note $note.Trim()
+    }
     'docker-volumes' = {
         # A Back up's archives, or the volumes a scan found (named in the manifest, sizes unknown).
         $dir = Join-Path $Extras 'docker-volumes'
@@ -556,6 +567,7 @@ function Get-ExtrasStep([string]$Name) {
     if ($Name -like 'dev-*') { return [pscustomobject]@{ Windows = 'dev-extras'; Linux = 'dev-extras' } }
     if ($Name -eq 'docker-volumes') { return [pscustomobject]@{ Windows = 'docker-volumes'; Linux = 'docker-volumes' } }
     if ($Name -like 'files-*') { return [pscustomobject]@{ Windows = 'your-files'; Linux = 'your-files' } }
+    if ($Name -eq 'wifi') { return [pscustomobject]@{ Windows = 'wifi'; Linux = 'wifi' } }
     # The SSH keys: Restore.ps1 puts them back in app-data, restore_linux.py in git-config.
     if ($Name -eq 'app-ssh') { return [pscustomobject]@{ Windows = 'app-data'; Linux = 'git-config' } }
     return [pscustomobject]@{ Windows = 'app-data'; Linux = $null }

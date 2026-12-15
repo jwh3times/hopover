@@ -43,9 +43,11 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 import zipfile
 from collections import namedtuple
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from xml.etree import ElementTree
 
 import backup
 import jobs
@@ -56,6 +58,7 @@ STAMP = time.strftime("%Y%m%d-%H%M%S")
 USER_AGENT = "hopover-restore-linux"
 
 STEPS = [
+    ("wifi", "Wi-Fi networks, with their keys, for every user"),
     ("packages", "Apps: vendor repos, packages, AppImages, Flatpaks"),
     ("your-files", "Your files: Desktop, Documents, Pictures, Music, Videos and Downloads"),
     ("env-user", "Secret user environment variables from the Backup's passwords and keys"),
@@ -2346,7 +2349,128 @@ def step_codex(ctx):
     return "; ".join(res) + f"; {n} rule file(s)"
 
 
+# Wi-Fi networks: the profile files a Windows Backup carries (wifi.zip), read as Restore.ps1's
+# Read-WifiProfile in lib/Common.ps1 reads them, and the NetworkManager key management each kind
+# of personal network takes. Work or school (802.1X) and WEP networks have none here.
+WIFI_NS = "{http://www.microsoft.com/networking/WLAN/profile/v1}"
+WIFI_KEY_MGMT = {"WPAPSK": "wpa-psk", "WPA2PSK": "wpa-psk", "WPA3SAE": "sae"}
+NM_CONNECTIONS = PurePosixPath("/etc/NetworkManager/system-connections")
+
+
+def read_wifi_profile(text):
+    """What a Windows Wi-Fi profile says: its name and SSID, whether it is hidden, its security
+    and encryption, whether it signs in with 802.1X, and its key in clear text, or ''."""
+    root = ElementTree.fromstring(text)
+
+    def get(path):
+        node = root.find("/".join(WIFI_NS + part for part in path.split("/")))
+        return (node.text or "").strip() if node is not None else ""
+
+    sec = "MSM/security/"
+    protected = get(sec + "sharedKey/protected")
+    return {
+        "name": get("name"),
+        "ssid": get("SSIDConfig/SSID/name"),
+        "hidden": get("SSIDConfig/nonBroadcast") == "true",
+        "security": get(sec + "authEncryption/authentication"),
+        "encryption": get(sec + "authEncryption/encryption"),
+        "onex": get(sec + "authEncryption/useOneX") == "true",
+        "key": get(sec + "sharedKey/keyMaterial") if protected == "false" else "",
+    }
+
+
+def wifi_key_mgmt(p):
+    """The key management NetworkManager takes for a profile: '' for an open network, None for
+    one it can't be given here (work or school, WEP)."""
+    if p["onex"]:
+        return None
+    if p["security"] == "open":
+        return "" if p["encryption"].lower() == "none" else None
+    return WIFI_KEY_MGMT.get(p["security"])
+
+
+def nm_connection(p, key_mgmt):
+    """A NetworkManager keyfile for a network: for every user (no permissions=), as Windows adds
+    it with user=all, connecting on its own."""
+    lines = [
+        "[connection]",
+        f"id={p['name']}",
+        f"uuid={uuid.uuid4()}",
+        "type=wifi",
+        "",
+        "[wifi]",
+        "mode=infrastructure",
+        f"ssid={p['ssid'] or p['name']}",
+    ]
+    if p["hidden"]:
+        lines.append("hidden=true")
+    if key_mgmt:
+        lines += ["", "[wifi-security]", f"key-mgmt={key_mgmt}", f"psk={p['key']}"]
+    lines += ["", "[ipv4]", "method=auto", "", "[ipv6]", "method=auto", ""]
+    return "\n".join(lines)
+
+
+def step_wifi(ctx):
+    """Wi-Fi networks, added to NetworkManager for every user: Restore.ps1's wifi step on Linux.
+    Each is a root-only connection file, its key written through write_root_file, never on a
+    command line or in what is printed."""
+    root, items = extras_items(ctx, ["wifi"])
+    if root is None:
+        return "skipped: the Backup's extras weren't found (pass --backup or --extras <folder>)"
+    item = next((i for i in items if i["Name"] == "wifi" and ctx.planned("extras", "wifi")), None)
+    if item is None:
+        return "skipped: no Wi-Fi networks in the extras archive"
+    networks = [
+        n
+        for n in item.get("Networks") or []
+        if n and not n.get("LeftOut") and ctx.planned("wifi", n.get("Name", ""))
+    ]
+    if not networks:
+        return "skipped: every network unticked"
+    names = [str(n["Name"]) for n in networks]
+    if not ctx.tool("nmcli"):
+        ctx.todo(
+            "todo-wifi-by-hand",
+            {"names": names},
+            f"Wi-Fi: join these networks by hand (no NetworkManager here): {', '.join(names)}",
+        )
+        return "skipped: no NetworkManager"
+    have = set(ctx.run.query(["nmcli", "-t", "-f", "NAME", "connection", "show"]).out.splitlines())
+    added, kept, by_hand = 0, 0, []
+    with zipfile.ZipFile(root / item["File"]) as z:
+        for n in networks:
+            name = str(n["Name"])
+            if name in have:
+                kept += 1
+                continue
+            p = read_wifi_profile(z.read(str(n["File"])).decode("utf-8"))
+            key_mgmt = wifi_key_mgmt(p)
+            if key_mgmt is None:
+                by_hand.append(name)
+                continue
+            safe = re.sub(r"[^\w.-]+", "_", name) or "network"
+            if ctx.run.write_root_file(
+                NM_CONNECTIONS / f"{safe}.nmconnection", nm_connection(p, key_mgmt), mode="600"
+            ):
+                added += 1
+    if added:
+        ctx.run.run(["nmcli", "connection", "reload"], root=True)
+    if by_hand:
+        ctx.todo(
+            "todo-wifi-by-hand",
+            {"names": by_hand},
+            f"Wi-Fi: join these networks by hand (work or school, or WEP): {', '.join(by_hand)}",
+        )
+    verb = "would add" if ctx.dry else "added"
+    return (
+        f"{verb} {added} network(s)"
+        + (f"; {kept} already there, kept" if kept else "")
+        + (f"; {len(by_hand)} to join by hand" if by_hand else "")
+    )
+
+
 STEP_FUNCS = {
+    "wifi": step_wifi,
     "packages": step_packages,
     "your-files": step_your_files,
     "env-user": step_env_user,
