@@ -66,7 +66,10 @@ param(
     # ...and the folders a cloud service syncs ({ service; path }, default the system probe's).
     [object[]]$SyncedFolders,
     # For tests: netsh, or a stand-in for it (tests\fixtures\Stub-Netsh.ps1).
-    [string]$Netsh = 'netsh'
+    [string]$Netsh = 'netsh',
+    # For tests: where each browser keeps its profiles (chrome, edge: the user data folder;
+    # firefox: the folder holding profiles.ini), default Get-BrowserRoots in lib\Browsers.ps1.
+    [System.Collections.IDictionary]$BrowserRoots
 )
 
 $ErrorActionPreference = 'Continue'
@@ -74,6 +77,7 @@ $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyI
 . (Join-Path $scriptDir 'lib\Common.ps1')
 . (Join-Path $scriptDir 'lib\Plan.ps1')
 . (Join-Path $scriptDir 'lib\Backup.ps1')
+. (Join-Path $scriptDir 'lib\Browsers.ps1')
 $DataDir = Resolve-DataDir $DataDir
 $Config  = Get-Options $DataDir
 # What the plan turns off isn't archived: a restore wouldn't put it back.
@@ -522,6 +526,55 @@ function Backup-Wifi {
 
 Write-Host 'Wi-Fi:' -ForegroundColor Cyan
 Backup-Wifi
+
+# ---------------------------------------------------------------------------
+# 7. Browser bookmarks and extension lists
+# ---------------------------------------------------------------------------
+# Each Chrome, Edge and Firefox profile's bookmarks and extension list (lib\Browsers.ps1), in one
+# archive (browsers.zip, a folder for each profile), and in the manifest each profile with its
+# counts, which the plan lists and the restores read. Nothing else from a profile: no history,
+# passwords, cookies or sign-ins.
+function Backup-Browsers {
+    $name = 'browsers'
+    if (-not (Test-Wanted $name)) { return }
+    if (Test-LeftOut $name 'browsers' '' $false) { return }
+    $roots = if ($BrowserRoots) { $BrowserRoots } else { Get-BrowserRoots }
+    $dir = Join-Path $Work 'browsers'
+    try {
+        $profiles = @(foreach ($p in @(Get-BrowserProfiles $roots)) {
+            $leftOut = -not $ListOnly -and (Test-PlanLeavesOut $Plan 'browsers' 'browsers' $p.Key -LinuxStep 'browsers')
+            $into = Join-Path $dir $p.Folder
+            try { $made = Export-BrowserProfile $p $into -ListOnly:($ListOnly -or $leftOut) } catch {
+                Write-Host "  $($p.Key): couldn't read it: $($_.Exception.Message)" -ForegroundColor Yellow
+                continue
+            }
+            if (-not $made.Bookmarks -and -not $made.Extensions) { continue }
+            [pscustomobject]@{
+                Key = $p.Key; Browser = $p.Browser; Profile = $p.Profile; Name = $p.Name; Folder = $p.Folder
+                Bookmarks = $made.Bookmarks; Extensions = $made.Extensions; AsOf = $made.AsOf; Bytes = $made.Bytes
+                Files = @($made.Files | ForEach-Object { "$($p.Folder)\$_" }); LeftOut = [bool]$leftOut
+            }
+        })
+        if (-not $profiles.Count) { Save-Entry $name 'browsers' $null '' $false 0 'skipped' 'no Chrome, Edge or Firefox profile with bookmarks or extensions'; return }
+        $kept = @($profiles | Where-Object { -not $_.LeftOut })
+        $bytes = [long](@($kept | ForEach-Object Bytes) | Measure-Object -Sum).Sum
+        if ($ListOnly) { Save-Entry $name 'browsers' "$name.zip" '' $false $kept.Count 'listed' '' $bytes }
+        elseif (-not $kept.Count) { Save-Entry $name 'browsers' $null '' $false 0 'skipped' 'every profile unticked' }
+        else {
+            $files = @($kept | ForEach-Object { $_.Files })
+            $made = Write-FolderZip (Join-Path $Destination "$name.zip") $dir $files
+            $status = if ($made.Written -eq $files.Count) { 'ok' } else { 'FAILED' }
+            Save-Entry $name 'browsers' "$name.zip" '' $false $kept.Count $status ''
+        }
+        $list = @($profiles | ForEach-Object { $_ | Select-Object Key, Browser, Profile, Name, Folder, Bookmarks, Extensions, AsOf, LeftOut })
+        $entries[$name] | Add-Member -NotePropertyName Profiles -NotePropertyValue $list -Force
+    } finally {
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Host 'Browsers:' -ForegroundColor Cyan
+Backup-Browsers
 
 # ---------------------------------------------------------------------------
 # Manifest and README

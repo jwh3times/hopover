@@ -365,6 +365,24 @@ $PlanBuilders = @{
         $note = if ($items.Count) { 'Added for every user of the PC, early in the restore, so it gets online by itself.' } else { (Get-ExtrasNote) + ' No Wi-Fi networks in this Backup (only one that includes passwords and keys carries them).' }
         New-StepInfo -Groups @((New-Group 'wifi' 'Networks' $items)) -Note $note.Trim()
     }
+    'browsers' = {
+        # Each browser profile a Back up carries, or a scan found (list browsers, keyed
+        # chrome/Default), with its counts, and for Firefox the date of the bookmark backup taken.
+        $entry = @((Get-ExtrasManifest).Items | ForEach-Object { $_ } | Where-Object { $_.Name -eq 'browsers' -and $_.File -and $_.Status -in 'ok', 'PARTIAL', 'listed' })[0]
+        $items = @(foreach ($p in @(@($entry.Profiles) | Where-Object { $_ -and -not $_.LeftOut })) {
+            $detail = "$($p.Bookmarks) bookmark(s), $($p.Extensions) extension(s)" + $(if ($p.AsOf) { "; bookmarks as of $($p.AsOf)" } else { '' })
+            New-PlanItem -Key ([string]$p.Key) -Label "$($BrowserNames[[string]$p.Browser]): $($p.Name)" -Detail $detail
+        })
+        $note = if ($items.Count) { 'Bookmarks go into a browser that has none yet; otherwise, and with each extension list, they are saved in Documents for you to import.' } else { (Get-ExtrasNote) + ' No browser profiles in this Backup.' }
+        New-StepInfo -Groups @((New-Group 'browsers' 'Browser profiles' $items)) -Note $note.Trim()
+    }
+    'printers' = {
+        $items = foreach ($p in @(Read-JsonList (Join-Path $S 'windows\printers.json'))) {
+            $detail = if ($p.shared) { "connect to $($p.shared)" } else { "$($p.driver), on $($p.port)" }
+            New-PlanItem -Key ([string]$p.name) -Label ([string]$p.name) -Detail $detail
+        }
+        New-StepInfo -Groups @((New-Group 'printers' 'Printers' $items)) -Note 'Never installed: each one goes on the to-do list to set up again.'
+    }
     'docker-volumes' = {
         # A Back up's archives, or the volumes a scan found (named in the manifest, sizes unknown).
         $dir = Join-Path $Extras 'docker-volumes'
@@ -581,6 +599,7 @@ function Get-ExtrasStep([string]$Name) {
     if ($Name -eq 'docker-volumes') { return [pscustomobject]@{ Windows = 'docker-volumes'; Linux = 'docker-volumes' } }
     if ($Name -like 'files-*') { return [pscustomobject]@{ Windows = 'your-files'; Linux = 'your-files' } }
     if ($Name -eq 'wifi') { return [pscustomobject]@{ Windows = 'wifi'; Linux = 'wifi' } }
+    if ($Name -eq 'browsers') { return [pscustomobject]@{ Windows = 'browsers'; Linux = 'browsers' } }
     # The SSH keys: Restore.ps1 puts them back in app-data, restore_linux.py in git-config.
     if ($Name -eq 'app-ssh') { return [pscustomobject]@{ Windows = 'app-data'; Linux = 'git-config' } }
     return [pscustomobject]@{ Windows = 'app-data'; Linux = $null }

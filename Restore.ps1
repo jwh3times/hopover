@@ -76,14 +76,18 @@ param(
     [System.Collections.IDictionary]$UserFolders,
     # ...netsh, or a stand-in for it (tests\fixtures\Stub-Netsh.ps1)...
     [string]$Netsh = 'netsh',
-    # ...and whether this PC has a Wi-Fi adapter (default Test-WifiAdapter in lib\Common.ps1).
-    [scriptblock]$WifiAdapter = { Test-WifiAdapter }
+    # ...whether this PC has a Wi-Fi adapter (default Test-WifiAdapter in lib\Common.ps1)...
+    [scriptblock]$WifiAdapter = { Test-WifiAdapter },
+    # ...and how Chrome and Edge look here: installed, running, and their user data folders
+    # (default Get-BrowserState in lib\Browsers.ps1).
+    [scriptblock]$BrowserState = { Get-BrowserState }
 )
 
 $ErrorActionPreference = 'Continue'
 $Steps = @($Steps | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ })
 $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 . (Join-Path $scriptDir 'lib\Common.ps1')
+. (Join-Path $scriptDir 'lib\Browsers.ps1')
 
 # From a Backup: check it opens and is one this Hopover can read, unpack it (or reuse the copy a
 # previous run unpacked), and restore from that copy as a data folder plus migration root. A dry
@@ -425,6 +429,32 @@ $StepList = @(
     }
     $verb = if ($DryRun) { 'would restore' } else { 'restored' }
     "$verb $written file(s) into $n folder(s)$(if ($kept) { "; $kept already there, kept" })" } }
+
+@{ Name = 'browsers'; Admin = $false; Text = 'Browser bookmarks and extension lists'; Run = {
+    # After Your files, so Documents is back for the files it saves there.
+    $item = @(Get-ExtrasItems | Where-Object { $_.Name -eq 'browsers' -and $_.File -and $_.Status -in $ArchivedStatus } | Where-Object { Test-Planned 'extras' $_.Name })[0]
+    if (-not $item) { return "skipped: no browser profiles in $Extras\manifest.json" }
+    $skip = @(@($item.Profiles) | Where-Object { $_ -and -not $_.LeftOut } | ForEach-Object { [string]$_.Key } | Where-Object { -not (Test-Planned 'browsers' $_) })
+    $folders = if ($UserFolders) { $UserFolders } else { Get-UserFolders }
+    $docs = [string]$folders['Documents']
+    if (-not $docs) { return 'skipped: this PC has no Documents folder' }
+    $saveTo = Join-Path $docs 'Bookmarks from your old PC'
+    $r = Restore-BrowserProfiles (Join-Path $Extras $item.File) $item.Profiles -SaveTo $saveTo -State (& $BrowserState) -Skip $skip -DryRun:$DryRun
+    foreach ($t in $r.Todos) { Add-Todo $t.Code $t.Details $t.Text }
+    $verb = if ($DryRun) { @('would import', 'would save') } else { @('imported', 'saved') }
+    "$($verb[0]) $($r.Imported.Count) profile(s)' bookmarks; $($verb[1]) $($r.Written) file(s) in $saveTo$(if ($r.Kept) { "; $($r.Kept) already there, kept" })" } }
+
+@{ Name = 'printers'; Admin = $false; Text = 'Printers, put on the to-do list to set up again'; Run = {
+    $list = @(Read-JsonList (Join-Path $S 'windows\printers.json'))
+    if (-not $list.Count) { return "skipped: no printers in $S\windows\printers.json" }
+    $n = 0
+    foreach ($p in $list) {
+        if (-not (Test-Planned 'printers' ([string]$p.name))) { continue }
+        $how = if ($p.shared) { "connect to $($p.shared)" } else { "$($p.driver), on $($p.port)" }
+        Add-Todo 'todo-printer' ([ordered]@{ name = [string]$p.name; driver = [string]$p.driver; port = [string]$p.port; shared = [string]$p.shared }) "Printers: set up $($p.name) ($how)"
+        $n++
+    }
+    "$n printer(s) on the to-do list" } }
 
 @{ Name = 'env-machine'; Admin = $true; Text = 'Machine environment variables and PATH'; Run = { Restore-Env 'Machine' } }
 @{ Name = 'env-user';    Admin = $false; Text = 'User environment variables and PATH'; Run = { Restore-Env 'User' } }

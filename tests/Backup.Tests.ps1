@@ -517,6 +517,9 @@ Describe 'Passwords and keys from this PC' {
         Set-Content -LiteralPath (Join-Path $homeDir '.claude\.credentials.json') -Value "{ ""claudeAiOauth"": { ""accessToken"": ""$($Never.claude)"" } }" -Encoding ASCII
         Set-Content -LiteralPath (Join-Path $homeDir '.codex\auth.json') -Value "{ ""tokens"": { ""access_token"": ""$($Never.codex)"" } }" -Encoding ASCII
         Set-Content -LiteralPath (Join-Path $p 'local\Google\Chrome\User Data\Default\Cookies') -Value $Never.cookies -Encoding ASCII
+        # Its bookmarks, which every Backup carries (the browsers item), beside those cookies.
+        Set-Content -LiteralPath (Join-Path $p 'local\Google\Chrome\User Data\Default\Bookmarks') -Encoding ASCII -Value (ConvertTo-Json -Depth 6 -InputObject ([ordered]@{
+            roots = [ordered]@{ bookmark_bar = [ordered]@{ type = 'folder'; name = 'Bookmarks bar'; children = @([ordered]@{ type = 'url'; name = 'Planted'; url = 'https://example.invalid/planted' }) } } }))
         # A secret the redaction can't see (a bare value, no key or token shape), which only the
         # leak scan catches: it takes the file out of the exports, and a Backup with passwords and
         # keys keeps it with them.
@@ -554,12 +557,12 @@ Describe 'Passwords and keys from this PC' {
             $Exported = & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Export-Settings.ps1') -DataDir $data -SecretsDir (Join-Path $Staging 'secrets') -EnvFile $envFile 2>&1 | Out-String
             $Captured = $Exported
             $Captured += & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination (Join-Path $Staging 'extras') `
-                -Only 'app-ssh,dev-local-files,wifi' -Include ($SecretOptional -join ',') -Netsh $netsh 2>&1 | Out-String
+                -Only 'app-ssh,dev-local-files,wifi,browsers' -Include ($SecretOptional -join ',') -Netsh $netsh 2>&1 | Out-String
             # As New-Backup.ps1 runs the extras for a Backup with passwords and keys (-Include
             # $SecretOptional), above, and for one made without them, here.
             $WithoutExtras = Join-Path $p 'extras-without'
             $Captured += & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination $WithoutExtras `
-                -Only 'app-ssh,dev-local-files,dev-root-files,wifi' -Include 'app-ssh,wifi' -Netsh $netsh -NoPasswordsAndKeys 2>&1 | Out-String
+                -Only 'app-ssh,dev-local-files,dev-root-files,wifi,browsers' -Include 'app-ssh,wifi' -Netsh $netsh -NoPasswordsAndKeys 2>&1 | Out-String
         } finally {
             foreach ($k in $names) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
         }
@@ -595,6 +598,12 @@ Describe 'Passwords and keys from this PC' {
         Join-Path $Staging 'extras\wifi.zip' | Should -Exist -Because $Captured
     }
 
+    It 'carries the browser bookmarks in a Backup without passwords and keys too, and never the cookies beside them' {
+        Join-Path $WithoutExtras 'browsers.zip' | Should -Exist -Because $Captured
+        Join-Path $Staging 'extras\browsers.zip' | Should -Exist -Because $Captured
+        @(Find-PlantedIn $WithoutExtras $Never) | Should -Be @()
+    }
+
     It 'lists the startup folders without an error when the user has none' {
         "$StartupSeen" | Should -BeNullOrEmpty -Because 'the scratch profile has no Startup folder'
         ($Exported -replace '\s+', ' ') | Should -Not -Match "Cannot bind argument to parameter 'LiteralPath'"
@@ -606,9 +615,9 @@ Describe 'Passwords and keys from this PC' {
     }
 
     It 'archives none of the extras that hold them when told to leave them out, and the rest as before' {
-        @(Get-ChildItem -LiteralPath $WithoutExtras -Filter *.zip | ForEach-Object Name) | Should -Be @('dev-root-files.zip') -Because $Captured
+        @(Get-ChildItem -LiteralPath $WithoutExtras -Filter *.zip | ForEach-Object Name | Sort-Object) | Should -Be @('browsers.zip', 'dev-root-files.zip') -Because $Captured
         $items = @((Get-Content -LiteralPath (Join-Path $WithoutExtras 'manifest.json') -Raw | ConvertFrom-Json).Items)
-        @($items | Where-Object { $_.File } | ForEach-Object Name) | Should -Be @('dev-root-files')
+        @($items | Where-Object { $_.File } | ForEach-Object Name | Sort-Object) | Should -Be @('browsers', 'dev-root-files')
         @($items | Where-Object { -not $_.File } | ForEach-Object Name | Sort-Object) | Should -Be @('app-ssh', 'dev-local-files', 'wifi')
     }
 
