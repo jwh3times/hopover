@@ -40,7 +40,7 @@ function Get-SevenZip([string]$CacheDir, $Pin, [string]$BundleDir = $PSScriptRoo
         }
         $hash = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash
         if ($hash -ne $Pin.sha256) {
-            throw "Refused $($Pin.url): its SHA-256 is $hash, not the pinned $($Pin.sha256)."
+            throw "$(if ($refused) { "$refused " })Refused $($Pin.url): its SHA-256 is $hash, not the pinned $($Pin.sha256)."
         }
         Move-Item -LiteralPath $part -Destination $exe -Force
     } finally {

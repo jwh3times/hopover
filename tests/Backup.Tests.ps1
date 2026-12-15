@@ -8,7 +8,7 @@ BeforeAll {
     . (Join-Path $root 'lib\Backup.ps1')
     $pinFile = Join-Path $root 'lib\7zip.json'
     $Pin = Get-Content -LiteralPath $pinFile -Raw | ConvertFrom-Json
-    $SevenZip = Get-SevenZip -CacheDir (Join-Path $TestDrive 'bin')
+    $SevenZip = Get-SevenZip -CacheDir (Join-Path $TestDrive 'bin') -BundleDir $TestDrive
 
     # A password as the module takes it, without ConvertTo-SecureString -AsPlainText.
     function New-TestPassword([string]$Text) { (New-Object System.Net.NetworkCredential('', $Text)).SecurePassword }
@@ -903,6 +903,21 @@ Describe 'Get-SevenZip' {
         $out = @(Get-SevenZip -CacheDir $cache -BundleDir $bundle -Pin $offline 3>&1)
         @($out | Where-Object { $_ -is [string] }) | Should -Be @(Join-Path $cache "7zr-$($Pin.version).exe")
         "$(@($out | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }))" | Should -Match 'Refused .*7zr\.exe.*SHA-256'
+    }
+
+    It 'looks for the bundled copy beside lib\Backup.ps1 when not told where' {
+        $lib = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $lib | Out-Null
+        Copy-Item -LiteralPath (Join-Path $root 'lib\Backup.ps1') -Destination $lib
+        Copy-Item -LiteralPath $SevenZip -Destination (Join-Path $lib '7zr.exe')
+        . (Join-Path $lib 'Backup.ps1')
+        Get-SevenZip -CacheDir $cache -Pin $offline | Should -Be (Join-Path $lib '7zr.exe')
+    }
+
+    It 'names the refused bundled copy and the refused download when the download differs too' {
+        [IO.File]::WriteAllText((Join-Path $bundle '7zr.exe'), 'tampered')
+        $bad = [pscustomobject]@{ version = $Pin.version; url = $Pin.url; sha256 = ('0' * 64) }
+        { Get-SevenZip -CacheDir $cache -BundleDir $bundle -Pin $bad 3>$null } | Should -Throw "*$bundle*7zr.exe*SHA-256*$($Pin.url)*SHA-256*"
     }
 
     It 'names the refused bundled copy and the failed download when it has neither' {

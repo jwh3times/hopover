@@ -47,8 +47,10 @@ fetch() {
 }
 
 build() {
-  local ref=$1 version=$2 out=$3 exe=$4 want got
-  want=$(pin_field sha256 "$(git show "$ref:lib/7zip.json")")
+  local ref=$1 version=$2 out=$3 exe=$4 pin want got
+  pin=$(git show "$ref:lib/7zip.json") || die "no lib/7zip.json in $ref"
+  want=$(pin_field sha256 "$pin")
+  [ -n "$want" ] || die "no sha256 in $ref's lib/7zip.json"
   got=$(sha256 "$exe")
   [ "$got" = "$want" ] || die "$exe's SHA-256 is $got, not $ref's pinned $want"
   rm -f "$out"
