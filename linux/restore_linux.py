@@ -405,11 +405,21 @@ class Runner:
         self.batch = batch
 
     def run(
-        self, cmd, root=False, env=None, cwd=None, capture=False, change=True, show=True, label=None
+        self,
+        cmd,
+        root=False,
+        env=None,
+        cwd=None,
+        capture=False,
+        change=True,
+        show=True,
+        label=None,
+        stdin=None,
     ):
         """Run cmd (a list, or a string for bash -c). root: via sudo unless already root.
         change=False marks a read-only command that also runs in a dry run. label: what to print
-        in place of a command that carries a password or key, since the job's log keeps it."""
+        in place of a command that carries a password or key, since the job's log keeps it.
+        stdin: text for its standard input, which is never printed."""
         shell = isinstance(cmd, str)
         shown = label or (cmd if shell else " ".join(shlex.quote(str(a)) for a in cmd))
         prefix = "sudo " if root and not self.sys.is_root else ""
@@ -431,6 +441,7 @@ class Runner:
                 env=run_env,
                 cwd=cwd,
                 text=True,
+                input=stdin,
                 stdout=subprocess.PIPE if capture else None,
                 stderr=subprocess.STDOUT if capture else None,
             )
@@ -2243,7 +2254,7 @@ def step_claude(ctx):
             )
             mem += k
     # User MCP servers, with their header and env values from the original a Backup with
-    # passwords and keys keeps; one mcp_add can't add is left to the user.
+    # passwords and keys keeps; one mcp_add can't add, or claude refuses, is left to the user.
     mcp = load_json(ctx.source("claude/mcp-servers.json"), {}) or {}
     added, by_hand = 0, []
     if mcp.get("user") and ctx.tool("claude"):
@@ -2255,11 +2266,13 @@ def step_claude(ctx):
             if add is None:
                 by_hand.append(name)
                 continue
-            arguments, shown = add
-            # Captured, since what claude prints may hold the values too.
-            cmd = ["claude", "mcp", "add", *arguments]
-            if ctx.run.run(cmd, label=shown, capture=True).code == 0:
+            json_text, shown = add
+            # The JSON on standard input; captured, since what claude prints may hold the values.
+            cmd = ["claude", "mcp", "add-json", name, "-", "--scope", "user"]
+            if ctx.run.run(cmd, label=shown, capture=True, stdin=json_text).code == 0:
                 added += 1
+            else:
+                by_hand.append(name)
         if by_hand:
             ctx.todo(
                 "todo-mcp-servers",
@@ -2290,39 +2303,50 @@ WINDOWS_ONLY_COMMAND = re.compile(
 )
 
 
+MCP_NAME = re.compile(r"[A-Za-z0-9_.-]+")
+
+
 def mcp_add(name, cfg):
-    """How the claude step adds the user MCP server name: what follows `claude mcp add`, and what
-    it prints instead, which says how many header and env values it passes, never what they are,
-    nor a command's arguments. None when it can't add it: a value the export withheld (a Backup
-    without passwords and keys), a command written for Windows, or neither a URL nor a command.
-    Get-McpAdd in lib/Common.ps1 builds the same for Windows."""
-    values = []
-    for key, flag, sep in (("headers", "--header", ": "), ("env", "--env", "=")):
-        for k, v in (cfg.get(key) or {}).items():
+    """How the claude step adds the user MCP server name, with
+    `claude mcp add-json <name> - --scope user`: the server's JSON for its standard input, its
+    type filled in when the export has none, and what it prints instead, which says how many
+    header and env values it passes, never what they are, nor a command's arguments. None when it
+    can't add it: a value the export withheld (a Backup without passwords and keys), a name that
+    isn't letters, digits, -, _ or ., a command written for Windows, or neither a URL nor a
+    command. Get-McpAdd in lib/Common.ps1 builds the same for Windows."""
+    if not MCP_NAME.fullmatch(name):
+        return None
+    count = 0
+    for key in ("headers", "env"):
+        for v in (cfg.get(key) or {}).values():
             if "<redacted" in str(v):
                 return None
-            values += [flag, f"{k}{sep}{v}"]
+            count += 1
+    entry = dict(cfg)
     if cfg.get("url"):
-        kind, target, command = cfg.get("type") or "http", [str(cfg["url"])], []
+        kind = cfg.get("type") or "http"
+        shown = f"claude mcp add-json {name} --scope user: {kind} {cfg['url']}"
     elif cfg.get("command"):
-        kind, target = "stdio", []
-        command = [str(cfg["command"]), *(str(a) for a in cfg.get("args") or [])]
+        kind = cfg.get("type") or "stdio"
+        args = [str(a) for a in cfg.get("args") or [] if a is not None]
+        command = [str(cfg["command"]), *args]
         # Windows starts npx and the like through cmd /c; Linux runs them as they are.
         if command[0].lower() in ("cmd", "cmd.exe") and command[1:2] in (["/c"], ["/C"]):
             command = command[2:]
         if not command or any(WINDOWS_ONLY_COMMAND.search(a) for a in command):
             return None
-    else:
-        return None
-    shown = f"claude mcp add {' '.join([name, *target])} --transport {kind} --scope user"
-    if command:
-        shown += f" -- {command[0]}"
+        entry["command"] = command[0]
+        if "args" in cfg or len(command) > 1:
+            entry["args"] = command[1:]
+        shown = f"claude mcp add-json {name} --scope user: {kind} {command[0]}"
         if len(command) > 1:
             shown += f" ({len(command) - 1} argument(s) not shown)"
-    if values:
-        shown += f" (with {len(values) // 2} header and env value(s), not shown)"
-    tail = ["--", *command] if command else []
-    return [name, *target, "--transport", kind, *values, "--scope", "user", *tail], shown
+    else:
+        return None
+    entry = {"type": kind, **{k: v for k, v in entry.items() if k != "type"}}
+    if count:
+        shown += f" (with {count} header and env value(s), not shown)"
+    return json.dumps(entry), shown
 
 
 def step_codex(ctx):

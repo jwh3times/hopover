@@ -195,37 +195,40 @@ function Read-McpServers([string]$Settings, $Secrets) {
     return (Read-JsonFile (Join-Path $Settings 'claude\mcp-servers.json'))
 }
 
-# How Restore.ps1 adds the user MCP server $Name, read by Read-McpServers: what follows
-# `claude mcp add` (Arguments); what it prints instead (Shown), which says how many header and env
-# values it passes, never what they are, nor a command's arguments; and what Customize lists
-# (Detail). $null when it can't add it: a value the export withheld (a Backup without passwords
-# and keys), a value or command cmd.exe would rewrite (the npm claude is claude.cmd), or neither a
-# URL nor a command. restore_linux.py's mcp_add builds the same for Linux.
+# How Restore.ps1 adds the user MCP server $Name, read by Read-McpServers, with
+# `claude mcp add-json <name> - --scope user`: the server's JSON for its standard input (Json),
+# which no cmd.exe rewrites (the npm claude is claude.cmd), with its type filled in when the export
+# has none; what it prints instead (Shown), which says how many header and env values it passes,
+# never what they are, nor a command's arguments; and what Customize lists (Detail). $null when it
+# can't add it: a value the export withheld (a Backup without passwords and keys), a name that
+# isn't letters, digits, -, _ or . (it is still an argument), or neither a URL nor a command.
+# restore_linux.py's mcp_add builds the same for Linux.
 function Get-McpAdd([string]$Name, $Server) {
-    $rewritten = '["%^&|<>!]'
-    $values = @(); $count = 0
-    foreach ($kind in @(@{ Key = 'headers'; Flag = '--header'; Join = ': ' }, @{ Key = 'env'; Flag = '--env'; Join = '=' })) {
-        $set = $Server.($kind.Key)
+    if ($Name -cnotmatch '\A[A-Za-z0-9_.-]+\z') { return $null }
+    $count = 0
+    foreach ($key in 'headers', 'env') {
+        $set = $Server.$key
         if ($null -eq $set) { continue }
         foreach ($p in @($set.PSObject.Properties)) {
-            $value = [string]$p.Value
-            if ($value -match '<redacted' -or $value -match $rewritten) { return $null }
-            $values += @($kind.Flag, "$($p.Name)$($kind.Join)$value"); $count++
+            if ([string]$p.Value -match '<redacted') { return $null }
+            $count++
         }
     }
     if ($Server.url) {
         $type = if ($Server.type) { [string]$Server.type } else { 'http' }
-        $target = @([string]$Server.url); $command = @(); $detail = "$type $($Server.url)"
+        $command = @(); $detail = "$type $($Server.url)"; $shown = "claude mcp add-json $Name --scope user: $type $($Server.url)"
     } elseif ($Server.command) {
-        $type = 'stdio'; $target = @(); $detail = "stdio $($Server.command)"
+        $type = if ($Server.type) { [string]$Server.type } else { 'stdio' }
+        $detail = "$type $($Server.command)"
         $command = @([string]$Server.command) + @($Server.args | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
-        if (@($command | Where-Object { $_ -match $rewritten }).Count) { return $null }
+        $shown = "claude mcp add-json $Name --scope user: $type $($command[0])" + $(if ($command.Count -gt 1) { " ($($command.Count - 1) argument(s) not shown)" } else { '' })
     } else { return $null }
-    $shown = "claude mcp add $(@(@($Name) + $target) -join ' ') --transport $type --scope user"
-    if ($command.Count) { $shown += " -- $($command[0])" + $(if ($command.Count -gt 1) { " ($($command.Count - 1) argument(s) not shown)" } else { '' }) }
     if ($count) { $shown += " (with $count header and env value(s), not shown)"; $detail += ' (with its passwords and keys, kept in this Backup)' }
-    $arguments = @($Name) + $target + @('--transport', $type) + $values + @('--scope', 'user') + $(if ($command.Count) { @('--') + $command } else { @() })
-    return [pscustomobject]@{ Arguments = $arguments; Shown = $shown; Detail = $detail }
+    # The entry as the export has it, with its type first when it had none.
+    $entry = [ordered]@{}
+    if (-not $Server.type) { $entry.type = $type }
+    foreach ($p in @($Server.PSObject.Properties)) { $entry[$p.Name] = $p.Value }
+    return [pscustomobject]@{ Json = (ConvertTo-Json -InputObject $entry -Depth 10 -Compress); Shown = $shown; Detail = $detail }
 }
 
 # The groups of a Backup (catalog\groups.json), in the order the page shows them: each with its id
