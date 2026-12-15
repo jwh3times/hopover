@@ -601,7 +601,7 @@
           "expect": { "status": 200, "json": { "job": { "status": "finished" } } },
           "files": { "present": [ "{restore}/renamed/.hopover-unpacked.json" ], "absent": [ "{restore}/Fixture PC" ] }
         },
-        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "openBackup": { "name": "renamed", "path": "{backups}/old/renamed.7z" }, "todo": { "copy": { "path": "{restore}/renamed" } } } } },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "lastJob": null, "openBackup": { "name": "renamed", "path": "{backups}/old/renamed.7z" }, "todo": { "copy": { "path": "{restore}/renamed" } } } } },
         { "request": { "method": "POST", "path": "/api/restore/open", "body": { "path": "{backups}/Fixture PC.hopover.7z", "password": "wrong horse battery" } }, "expect": { "status": 200 }, "save": { "third": "job.id" } },
         { "request": { "method": "GET", "path": "/api/jobs/{third}/events?since=0" }, "until": { "job": { "status": "failed" } }, "expect": { "status": 200, "json": { "job": { "status": "failed" } } } },
         { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "openBackup": { "name": "renamed" } } }, "files": { "present": [ "{restore}/renamed/.hopover-unpacked.json" ] } },

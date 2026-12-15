@@ -1,0 +1,54 @@
+# Pester 6 tests for lib\Jobs.ps1: what ending a job that stopped part-way through cleans up. Each
+# test has a LOCALAPPDATA of its own in the test drive.
+
+BeforeAll {
+    $root = Split-Path -Parent $PSScriptRoot
+    . (Join-Path $root 'lib\Common.ps1')
+    . (Join-Path $root 'lib\Backup.ps1')
+    . (Join-Path $root 'lib\Jobs.ps1')
+    $savedAppData = $env:LOCALAPPDATA
+    $savedOptions = $env:HOPOVER_OPTIONS
+    $env:HOPOVER_OPTIONS = $null
+
+    # A job of $Kind for the Backup at $Backup, with no events yet, as one stopped part-way leaves it.
+    function New-StoppedJob([string]$Kind, [string]$Backup) {
+        $id = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + ([guid]::NewGuid().ToString('N').Substring(0, 6))
+        $dir = Join-Path (Get-JobsRoot) $id
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $job = [ordered]@{ id = $id; kind = $Kind; started = (Get-Date).ToString('o'); name = (Get-BackupName $Backup); backup = $Backup }
+        Set-Content -LiteralPath (Join-Path $dir 'job.json') -Value (ConvertTo-Json $job) -Encoding UTF8
+        $dir
+    }
+    # The Backup's copy, unpacked part or all of the way, with Hopover's marker saying which.
+    function New-UnpackedCopy([string]$Backup, [bool]$Complete) {
+        $copy = Get-UnpackFolder $Backup
+        New-Item -ItemType Directory -Path (Join-Path $copy 'data') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $copy 'data\secrets.txt') -Value 'unencrypted' -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $copy '.hopover-unpacked.json') -Encoding ASCII -Value ('{ "backup": "x", "from": "' + ($Backup -replace '\\', '\\') + '", "complete": ' + $Complete.ToString().ToLower() + ' }')
+        $copy
+    }
+}
+AfterAll {
+    $env:LOCALAPPDATA = $savedAppData
+    $env:HOPOVER_OPTIONS = $savedOptions
+}
+
+Describe 'Ending a job that stopped part-way' {
+    BeforeEach { $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')) }
+
+    It 'removes the half copy a stopped <Kind> job left, which holds the Backup''s files unencrypted' -ForEach @(@{ Kind = 'restore' }, @{ Kind = 'open' }) {
+        $backup = 'E:\Laptop.hopover.7z'
+        $copy = New-UnpackedCopy $backup $false
+        $dir = New-StoppedJob $Kind $backup
+        Close-EndedJob $dir 'job-stopped' | Should -BeTrue
+        $copy | Should -Not -Exist
+    }
+
+    It 'keeps a whole copy, which the to-do list and a Restore from it still use' {
+        $backup = 'E:\Laptop.hopover.7z'
+        $copy = New-UnpackedCopy $backup $true
+        $dir = New-StoppedJob 'open' $backup
+        Close-EndedJob $dir 'job-stopped' | Should -BeTrue
+        $copy | Should -Exist
+    }
+}
