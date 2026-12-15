@@ -644,6 +644,10 @@ const MSG = {
   'left-out-secrets': d => `Left out because this Backup isn't encrypted (they hold passwords and keys): ${(d.items || []).join(', ')}.`,
   'only-some-steps': d => `This Backup holds only: ${(d.captured || []).join(', ') || 'Hopover\'s Options'}.`,
   'staging-not-removed': d => `Couldn't remove the working copy in ${d.path}. It holds an unencrypted copy of everything in the Backup: delete it yourself.`,
+  'no-room': d => `There isn't room for this Backup (about ${size(d.bytes)} before compression), so nothing was backed up. ${(d.drives || []).map(x => `${x.drive} needs ${size(x.needed)} free and has ${size(x.free)}.`).join(' ')} Free some space, or choose another place to save it.`,
+  'tool-folder-taken': d => `There's already a folder ${d.path} that isn't Hopover's, so Hopover wasn't saved beside the Backup. START HERE.txt there says where to download it.`,
+  'tool-folder-failed': d => `Couldn't save Hopover in ${d.path} beside the Backup (${d.reason}). Keep Hopover's download with the Backup, so the new PC can open it.`,
+  'start-here-failed': d => `Couldn't write ${d.path} beside the Backup (${d.reason}). The Backup is fine: on the new PC, open Hopover and choose Restore.`,
   // how a job ended without finishing
   // (the page adds the job's kind to their details)
   'job-stopped': d => d.kind === 'restore' ? 'Stopped. What it had restored so far stays, and restoring again carries on from there: every step is safe to run again.'

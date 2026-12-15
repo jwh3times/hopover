@@ -1,0 +1,269 @@
+# Pester 6 tests for saving a Backup (#21): the room check before anything is staged
+# (Get-BackupEstimate in lib\Plan.ps1, Test-BackupRoom in lib\Backup.ps1), splitting on FAT32
+# (Get-AutoSplitBytes), and the Hopover folder and START HERE.txt left beside the Backup
+# (Copy-ToolFolder, Write-StartHere), through New-Backup.ps1 where they show. The New-Backup.ps1
+# runs use the pinned 7zr.exe, downloaded into TestDrive, so they need the network.
+
+BeforeAll {
+    $root = Split-Path -Parent $PSScriptRoot
+    . (Join-Path $root 'lib\Common.ps1')
+    . (Join-Path $root 'lib\Backup.ps1')
+    . (Join-Path $root 'lib\Plan.ps1')
+    $Pin = Get-SevenZipPin
+
+    # A scan's extras manifest: what Backup-Extras.ps1 -ListOnly lists, every item sized.
+    function New-ScanManifest {
+        [pscustomobject]@{ Items = @(
+            [pscustomobject]@{ Name = 'dev-a'; Status = 'listed'; Bytes = 100 }
+            [pscustomobject]@{ Name = 'files-documents'; Status = 'listed'; Bytes = 1000; Folder = 'Documents'; Subfolders = @(
+                [pscustomobject]@{ Name = 'Taxes'; Key = 'Documents/Taxes'; Bytes = 300; LeftOut = $false; Synced = '' }
+                [pscustomobject]@{ Name = 'Shared'; Key = 'Documents/Shared'; Bytes = 200; LeftOut = $false; Synced = 'onedrive' }) }
+            [pscustomobject]@{ Name = 'files-pictures'; Status = 'listed'; Bytes = 500; Folder = 'Pictures'; Synced = 'onedrive' }
+            [pscustomobject]@{ Name = 'app-gone'; Status = 'skipped'; Bytes = 0 }
+        ) }
+    }
+    function New-TestPlan($Plan = @{}) { ConvertTo-Plan $Plan }
+    function New-TestFolder { New-Item -ItemType Directory -Path (Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))) | ForEach-Object FullName }
+    # A Hopover folder's files, relative, with / between folders, in order.
+    function Get-ToolFiles([string]$Tool) {
+        @(Get-ChildItem -LiteralPath $Tool -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($Tool.Length + 1).Replace('\', '/') } | Sort-Object)
+    }
+
+    # New-Backup.ps1 in a child process, as the page and the command line run it, with this run's
+    # own Hopover folder (LOCALAPPDATA, holding the pinned 7zr.exe) and TEMP.
+    $SevenZip = Get-SevenZip -CacheDir (Join-Path $TestDrive 'bin') -BundleDir $TestDrive
+    function New-Run {
+        $d = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        foreach ($sub in 'appdata\Hopover\bin', 'data', 'out', 'temp') { New-Item -ItemType Directory -Path (Join-Path $d $sub) | Out-Null }
+        Copy-Item -LiteralPath $SevenZip -Destination (Join-Path $d "appdata\Hopover\bin\7zr-$($Pin.version).exe")
+        [pscustomobject]@{ Dir = $d; Out = (Join-Path $d 'out'); Temp = (Join-Path $d 'temp'); Data = (Join-Path $d 'data') }
+    }
+    function Invoke-NewBackup($Run, [string]$Name, [string[]]$More = @(), [string]$Steps = ',') {
+        $stdin = Join-Path $Run.Dir "stdin-$([guid]::NewGuid().ToString('N')).txt"
+        [IO.File]::WriteAllText($stdin, "correct horse battery`r`n")
+        $log = Join-Path $Run.Dir "out-$([guid]::NewGuid().ToString('N')).txt"
+        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', """$(Join-Path $root 'New-Backup.ps1')""",
+            '-Destination', """$($Run.Out)""", '-Name', """$Name""", '-Steps', $Steps, '-DataDir', """$($Run.Data)""") + $More
+        $saved = @{ LOCALAPPDATA = $env:LOCALAPPDATA; TEMP = $env:TEMP; TMP = $env:TMP }
+        try {
+            $env:LOCALAPPDATA = Join-Path $Run.Dir 'appdata'; $env:TEMP = $Run.Temp; $env:TMP = $Run.Temp
+            $child = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $arguments -RedirectStandardInput $stdin `
+                -RedirectStandardOutput $log -RedirectStandardError "$log.err" -NoNewWindow -Wait -PassThru
+        } finally {
+            foreach ($k in $saved.Keys) { Set-Item -Path "env:$k" -Value $saved[$k] }
+        }
+        [pscustomobject]@{ ExitCode = $child.ExitCode; Out = ((Get-Content -LiteralPath $log, "$log.err" -Raw -ErrorAction SilentlyContinue) -join '') }
+    }
+}
+
+Describe 'Get-BackupEstimate' {
+    It 'counts what the plan keeps of a scan, leaving out a synced folder no one ticked' {
+        # dev-a, and Documents without its synced Shared folder; Pictures is synced as a whole.
+        Get-BackupEstimate -Manifest (New-ScanManifest) -Plan (New-TestPlan) -Steps 'extras' | Should -Be 900
+    }
+
+    It 'leaves out an item and a folder inside one that the plan unticks' {
+        $plan = New-TestPlan @{ Skip = @{ extras = @('dev-a'); 'your-files' = @('Documents/Taxes') } }
+        Get-BackupEstimate -Manifest (New-ScanManifest) -Plan $plan -Steps 'extras' | Should -Be 500
+    }
+
+    It 'counts a synced folder, and one inside a folder, once the plan ticks it' {
+        $plan = New-TestPlan @{ Include = @{ extras = @('files-pictures'); 'your-files' = @('Documents/Shared') } }
+        Get-BackupEstimate -Manifest (New-ScanManifest) -Plan $plan -Steps 'extras' | Should -Be 1600
+    }
+
+    It 'leaves out a step the plan turns off on both restores' {
+        $plan = New-TestPlan @{ SkipSteps = @('your-files'); LinuxSkipSteps = @('your-files') }
+        Get-BackupEstimate -Manifest (New-ScanManifest) -Plan $plan -Steps 'extras' | Should -Be 100
+    }
+
+    It 'counts the drivers only when the drivers step runs, and the extras only when theirs does' {
+        Get-BackupEstimate -Manifest (New-ScanManifest) -Plan (New-TestPlan) -Steps 'extras', 'drivers' -DriverBytes 50 | Should -Be 950
+        Get-BackupEstimate -Manifest (New-ScanManifest) -Plan (New-TestPlan) -Steps 'drivers' -DriverBytes 50 | Should -Be 50
+        Get-BackupEstimate -Manifest (New-ScanManifest) -Plan (New-TestPlan) -Steps 'catalog' -DriverBytes 50 | Should -Be 0
+    }
+}
+
+Describe 'Test-BackupRoom' {
+    BeforeAll {
+        $GB = [long]1GB
+        # Free space by drive, as Get-FreeBytes gives it; $null for a place it can't measure.
+        function New-Free($Map) { $m = $Map; { param($Root) $m[$Root.Substring(0, 1).ToUpper()] }.GetNewClosure() }
+    }
+
+    It 'asks each place for the estimate and a tenth more, at least 1 GB more' {
+        $short = @(Test-BackupRoom -Bytes (20 * $GB) -Places 'C:\Temp', 'E:\' -FreeBytes (New-Free @{ C = 21 * $GB; E = 100 * $GB }))
+        $short.Count | Should -Be 1
+        $short[0].Drive | Should -Be 'C:\'
+        $short[0].Needed | Should -Be (22 * $GB)
+        $short[0].Free | Should -Be (21 * $GB)
+        @(Test-BackupRoom -Bytes (2 * $GB) -Places 'C:\Temp' -FreeBytes (New-Free @{ C = [long](2.9 * $GB) })).Count | Should -Be 1 -Because 'a tenth of 2 GB is less than the 1 GB at least'
+    }
+
+    It 'adds the places on one drive together' {
+        $short = @(Test-BackupRoom -Bytes (10 * $GB) -Places 'C:\Temp', 'c:\Backups' -FreeBytes (New-Free @{ C = 15 * $GB }))
+        $short.Count | Should -Be 1
+        $short[0].Needed | Should -Be (22 * $GB)
+    }
+
+    It 'finds room, and leaves a place it can''t measure unchecked' {
+        @(Test-BackupRoom -Bytes (10 * $GB) -Places 'C:\Temp', 'E:\' -FreeBytes (New-Free @{ C = 12 * $GB; E = 11 * $GB })).Count | Should -Be 0
+        @(Test-BackupRoom -Bytes (10 * $GB) -Places '\\server\share\Backups' -FreeBytes (New-Free @{})).Count | Should -Be 0
+    }
+}
+
+Describe 'Get-AutoSplitBytes' {
+    It 'writes 4000 MB pieces on FAT32, and whole files elsewhere, unless told a size' {
+        Get-AutoSplitBytes -FileSystem 'FAT32' | Should -Be ([long]4000MB)
+        Get-AutoSplitBytes -FileSystem 'exFAT' | Should -Be 0
+        Get-AutoSplitBytes -FileSystem 'NTFS' | Should -Be 0
+        Get-AutoSplitBytes -FileSystem '' | Should -Be 0
+        Get-AutoSplitBytes -FileSystem 'FAT32' -SplitMB 100 | Should -Be ([long]100MB)
+        Get-AutoSplitBytes -FileSystem 'NTFS' -SplitMB 100 | Should -Be ([long]100MB)
+    }
+}
+
+Describe 'The room check in New-Backup.ps1' {
+    It 'stops before anything is staged when the Backup won''t fit, naming the drive, the space needed and free' {
+        $run = New-Run
+        $scan = Join-Path $run.Dir 'scan'
+        New-Item -ItemType Directory -Path (Join-Path $scan 'extras') | Out-Null
+        # Ten petabytes: more than any drive here.
+        $manifest = @{ Items = @(@{ Name = 'dev-huge'; Status = 'listed'; Bytes = [long]1e16 }) }
+        [IO.File]::WriteAllText((Join-Path $scan 'extras\manifest.json'), (ConvertTo-Json -InputObject $manifest -Depth 4), $Utf8)
+        $events = Join-Path $run.Dir 'events.jsonl'
+        $r = Invoke-NewBackup $run 'Too big' @('-ScanDir', """$scan""", '-EventLog', """$events""") 'extras'
+        $r.ExitCode | Should -Not -Be 0
+        $drive = [IO.Path]::GetPathRoot($run.Temp)
+        $r.Out | Should -Match ([regex]::Escape($drive))
+        $r.Out | Should -Match 'needs .* free'
+        @(Get-ChildItem -LiteralPath $run.Temp -Force) | Should -BeNullOrEmpty -Because 'nothing was staged'
+        @(Get-ChildItem -LiteralPath $run.Out -Force) | Should -BeNullOrEmpty
+        $all = @(Get-Content -LiteralPath $events | ForEach-Object { $_ | ConvertFrom-Json })
+        $room = @($all | Where-Object { $_.code -eq 'no-room' })
+        $room.Count | Should -Be 1
+        $room[0].details.drives[0].drive | Should -Be $drive
+        [double]$room[0].details.drives[0].needed | Should -BeGreaterThan 1e16
+        [double]$room[0].details.drives[0].free | Should -BeGreaterThan 0
+        @($all | Where-Object { $_.type -eq 'job-finished' })[0].ok | Should -BeFalse
+    }
+}
+
+Describe 'The Hopover folder and START HERE.txt beside a Backup' {
+    It 'leaves the tool, with its 7-Zip and no private or development files, and START HERE.txt naming the Backup' {
+        $run = New-Run
+        $r = Invoke-NewBackup $run 'Laptop before reinstall'
+        $r.ExitCode | Should -Be 0 -Because $r.Out
+        $tool = Join-Path $run.Out 'Hopover'
+        Join-Path $tool 'Hopover.cmd' | Should -Exist
+        Join-Path $tool 'Hopover.ps1' | Should -Exist
+        (Get-FileHash -LiteralPath (Join-Path $tool 'lib\7zr.exe') -Algorithm SHA256).Hash | Should -Be $Pin.sha256
+        foreach ($gone in 'data', 'tests', '.github', '.git', 'docs', 'linux\tests', 'AGENTS.md') { Join-Path $tool $gone | Should -Not -Exist }
+        $version = ([IO.File]::ReadAllText((Join-Path $tool 'lib\version.txt'))).Trim()
+        $version | Should -Be (Get-HopoverVersion $root)
+        $version | Should -Not -Match 'Format:'
+        $start = [IO.File]::ReadAllText((Join-Path $run.Out 'START HERE.txt'))
+        $start | Should -Match 'Laptop before reinstall\.hopover\.7z'
+        $start | Should -Match 'Hopover\.cmd'
+        $start | Should -Match 'hopover\.sh'
+        $start | Should -Match 'password'
+    }
+
+    It 'holds what the release zip holds, plus its 7-Zip' {
+        if (-not (Test-Path -LiteralPath (Join-Path $root '.git'))) { Set-ItResult -Skipped -Because 'not a git clone'; return }
+        $dest = New-TestFolder
+        (Copy-ToolFolder -Destination $dest -ToolRoot $root -SevenZip $SevenZip).Written | Should -BeTrue
+        $tool = Join-Path $dest 'Hopover'
+        foreach ($kept in 'Hopover.cmd', 'Hopover.ps1', 'hopover.sh', 'lib\Common.ps1', 'lib\7zr-license.txt', 'catalog\groups.json', 'linux\restore_linux.py', 'ui\index.html', 'README.md') {
+            Join-Path $tool $kept | Should -Exist
+        }
+        foreach ($gone in 'tests', '.github', 'docs', 'scripts', 'changelog.d', 'linux\tests', '.agents', '.claude', 'data', 'AGENTS.md', 'CLAUDE.md', '.gitattributes', 'pyproject.toml', 'uv.lock', 'ui\icons\Render-Icons.ps1') {
+            Join-Path $tool $gone | Should -Not -Exist
+        }
+    }
+
+    It 'copies from a clone what git archive gives: tracked files, by the zip''s rules, never untracked or ignored ones' {
+        $clone = New-TestFolder
+        foreach ($f in 'Hopover.cmd', 'lib\Common.ps1', 'docs\guide.md', 'notes.secret', 'untracked.txt', '.env', 'data\config.json') {
+            New-Item -ItemType File -Path (Join-Path $clone $f) -Force | Out-Null
+        }
+        [IO.File]::WriteAllText((Join-Path $clone '.gitattributes'), "/.gitattributes export-ignore`n/.gitignore export-ignore`n/docs export-ignore`n*.secret export-ignore`n")
+        [IO.File]::WriteAllText((Join-Path $clone '.gitignore'), "/.env`n/data/`n")
+        # A warning git prints is an error in Windows PowerShell 5.1, even redirected.
+        $ErrorActionPreference = 'Continue'
+        & git -C $clone init -q 2>$null
+        & git -C $clone config core.autocrlf false 2>$null
+        & git -C $clone add Hopover.cmd lib/Common.ps1 docs/guide.md notes.secret .gitattributes .gitignore 2>$null
+        & git -C $clone -c user.name=test -c user.email=test@example.invalid commit -q -m test 2>$null
+        $ErrorActionPreference = 'Stop'
+        $LASTEXITCODE | Should -Be 0
+        $dest = New-TestFolder
+        (Copy-ToolFolder -Destination $dest -ToolRoot $clone -SevenZip $SevenZip).Written | Should -BeTrue
+        Get-ToolFiles (Join-Path $dest 'Hopover') | Should -Be @('.hopover-copy', 'Hopover.cmd', 'lib/7zr.exe', 'lib/Common.ps1', 'lib/version.txt')
+    }
+
+    It 'writes no folder, and copies nothing, from a clone git can''t read' {
+        $clone = New-TestFolder
+        New-Item -ItemType Directory -Path (Join-Path $clone '.git') | Out-Null
+        foreach ($f in 'Hopover.cmd', '.env') { New-Item -ItemType File -Path (Join-Path $clone $f) | Out-Null }
+        $dest = New-TestFolder
+        { Copy-ToolFolder -Destination $dest -ToolRoot $clone -SevenZip $SevenZip } | Should -Throw '*git*'
+        @(Get-ChildItem -LiteralPath $dest -Force) | Should -BeNullOrEmpty -Because 'no folder, whole or partial, is left'
+    }
+
+    It 'copies a release-zip folder the same way, never its data folder, the one -DataDir names, or a Backup in it' {
+        $from = New-TestFolder
+        foreach ($f in 'Hopover.cmd', 'README.md', 'lib\Common.ps1', 'linux\backup.py', 'data\config.json', 'mine\config.json', 'old.hopover.7z', 'Hopover\Hopover.cmd') {
+            New-Item -ItemType File -Path (Join-Path $from $f) -Force | Out-Null
+        }
+        $dest = New-TestFolder
+        (Copy-ToolFolder -Destination $dest -ToolRoot $from -SevenZip $SevenZip -DataDir (Join-Path $from 'mine')).Written | Should -BeTrue
+        Get-ToolFiles (Join-Path $dest 'Hopover') | Should -Be @('.hopover-copy', 'Hopover.cmd', 'lib/7zr.exe', 'lib/Common.ps1', 'lib/version.txt', 'linux/backup.py', 'README.md')
+    }
+
+    It 'leaves alone a Hopover folder it didn''t write, or one holding a data folder' {
+        foreach ($case in @(@('Hopover.cmd', 'data\config.json'), @('.hopover-copy', 'Hopover.cmd', 'data\config.json'))) {
+            $dest = New-TestFolder
+            foreach ($f in $case) { New-Item -ItemType File -Path (Join-Path $dest "Hopover\$f") -Force | Out-Null }
+            $made = Copy-ToolFolder -Destination $dest -ToolRoot $root -SevenZip $SevenZip
+            $made.Written | Should -BeFalse
+            $made.Reason | Should -Be 'not-hopover'
+            Join-Path $dest 'Hopover\data\config.json' | Should -Exist
+        }
+    }
+
+    It 'saves the Backup in pieces, with START HERE.txt naming the first' {
+        $run = New-Run
+        $r = Invoke-NewBackup $run 'In pieces' @('-SplitMB', '1')
+        $r.ExitCode | Should -Be 0 -Because $r.Out
+        Join-Path $run.Out 'In pieces.hopover.7z.001' | Should -Exist
+        [IO.File]::ReadAllText((Join-Path $run.Out 'START HERE.txt')) | Should -Match 'In pieces\.hopover\.7z\.001'
+        Join-Path $run.Out 'Hopover\Hopover.cmd' | Should -Exist
+    }
+
+    It 'lists every Backup in the folder, and replaces its own Hopover folder' {
+        $run = New-Run
+        (Invoke-NewBackup $run 'First').ExitCode | Should -Be 0
+        $stale = Join-Path $run.Out 'Hopover\stale.txt'
+        [IO.File]::WriteAllText($stale, 'from an older Hopover')
+        $r = Invoke-NewBackup $run 'Second'
+        $r.ExitCode | Should -Be 0 -Because $r.Out
+        $stale | Should -Not -Exist
+        $start = [IO.File]::ReadAllText((Join-Path $run.Out 'START HERE.txt'))
+        $start | Should -Match 'First\.hopover\.7z'
+        $start | Should -Match 'Second\.hopover\.7z'
+    }
+
+    It 'leaves a Hopover folder that isn''t its own alone, says so, and points to the download' {
+        $run = New-Run
+        $mine = Join-Path $run.Out 'Hopover\mine.txt'
+        New-Item -ItemType File -Path $mine -Force | Out-Null
+        $r = Invoke-NewBackup $run 'Beside yours'
+        $r.ExitCode | Should -Be 0 -Because $r.Out
+        $mine | Should -Exist
+        Join-Path $run.Out 'Hopover\Hopover.cmd' | Should -Not -Exist
+        $r.Out | Should -Match 'Hopover folder'
+        $start = [IO.File]::ReadAllText((Join-Path $run.Out 'START HERE.txt'))
+        $start | Should -Match 'github\.com/jwh3times/hopover/releases'
+    }
+}
