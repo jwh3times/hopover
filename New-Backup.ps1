@@ -136,7 +136,7 @@ try {
     $withSecrets = -not ($NoEncryption -or $NoPasswordsAndKeys)
     $settingsArgs = @{ DataDir = $stagingData }
     $extrasArgs = @{ DataDir = $stagingData; Destination = (Join-Path $staging 'extras') }
-    if ($withSecrets) { $settingsArgs.SecretsDir = Join-Path $staging 'secrets'; $extrasArgs.Include = $SecretAppData }
+    if ($withSecrets) { $settingsArgs.SecretsDir = Join-Path $staging 'secrets'; $extrasArgs.Include = $SecretOptional }
     else { $extrasArgs.NoPasswordsAndKeys = $true }
     $runs = [ordered]@{
         catalog  = { & (Join-Path $scriptDir 'Catalog-InstalledApps.ps1') -DataDir $stagingData }

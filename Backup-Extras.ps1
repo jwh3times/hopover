@@ -14,10 +14,12 @@
       - Your files: Desktop, Documents, Pictures, Music, Videos and Downloads, one
         archive each (files-documents), leaving out folders a cloud service syncs
         unless the plan's Include ticks them, and the dev root
+      - Wi-Fi networks, each with its key (one of the passwords and keys, so only
+        a Backup that includes them carries it; a scan lists the names alone)
 
-    Restore.ps1 -Steps app-data,dev-extras,docker-volumes,your-files reads
+    Restore.ps1 -Steps app-data,dev-extras,docker-volumes,your-files,wifi reads
     manifest.json and puts each archive back where it came from (Your files into
-    the new account's own folders).
+    the new account's own folders, and Wi-Fi networks for every user of the PC).
 
     Usage:
         powershell -ExecutionPolicy Bypass -File .\Backup-Extras.ps1
@@ -56,13 +58,15 @@ param(
     [switch]$ListOnly,
 
     # Leave out the items that hold passwords and keys ($SecretExtras in lib\Backup.ps1:
-    # dev-local-files, app-ssh), as New-Backup.ps1 does for a Backup made without them.
+    # dev-local-files, app-ssh, wifi), as New-Backup.ps1 does for a Backup made without them.
     [switch]$NoPasswordsAndKeys,
 
     # For tests: Your files' folders (name -> path, default Get-UserFolders in lib\Common.ps1)...
     [System.Collections.IDictionary]$UserFolders,
     # ...and the folders a cloud service syncs ({ service; path }, default the system probe's).
-    [object[]]$SyncedFolders
+    [object[]]$SyncedFolders,
+    # For tests: netsh, or a stand-in for it (tests\fixtures\Stub-Netsh.ps1).
+    [string]$Netsh = 'netsh'
 )
 
 $ErrorActionPreference = 'Continue'
@@ -104,7 +108,7 @@ $SkipPattern = '\\(\$RECYCLE\.BIN|System Volume Information|node_modules|\.git)\
 $manifestPath = Join-Path $Destination 'manifest.json'
 $entries = [ordered]@{}
 if (Test-Path -LiteralPath $manifestPath) {
-    foreach ($e in @((Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json).Items)) { $entries[$e.Name] = $e }
+    foreach ($e in @((Read-JsonFile $manifestPath).Items)) { $entries[$e.Name] = $e }
 }
 
 function Test-Wanted([string]$Name) { foreach ($p in $Only) { if ($Name -like $p) { return $true } }; return $false }
@@ -478,6 +482,46 @@ function Backup-UserFolder([string]$Folder, [string]$Path) {
 
 Write-Host 'Your files:' -ForegroundColor Cyan
 foreach ($f in @($UserFolders.Keys)) { Backup-UserFolder ([string]$f) ([string]$UserFolders[$f]) }
+
+# ---------------------------------------------------------------------------
+# 6. Wi-Fi networks
+# ---------------------------------------------------------------------------
+# Each saved network's profile, its key in clear text, in one archive (wifi.zip), and in the
+# manifest each network's name and security, which the plan lists and the restores read. A scan
+# exports no key: its folder isn't encrypted. The profiles are exported into $Work, which is
+# removed at the end, and only the ones the plan keeps are archived.
+function Backup-Wifi {
+    $name = 'wifi'
+    if (-not (Test-Wanted $name)) { return }
+    if (Test-LeftOut $name 'wifi' '' $true) { return }
+    # Run on its own, onto a drive with nothing encrypted, it archives the keys only when asked
+    # (-Include wifi), as a Back up that includes passwords and keys asks ($SecretOptional).
+    if (-not (Test-Like $name $Include)) { Save-Entry $name 'wifi' $null '' $true 0 'skipped' 'left out: add -Include wifi to archive the keys'; return }
+    $dir = Join-Path $Work 'wifi'
+    try {
+        $found = @(Export-WifiNetworks $dir -WithKeys:(-not $ListOnly) -Netsh $Netsh)
+        if (-not $found.Count) { Save-Entry $name 'wifi' $null '' $true 0 'skipped' 'no Wi-Fi networks saved'; return }
+        $networks = @(foreach ($n in $found) {
+            $leftOut = -not $ListOnly -and (Test-PlanLeavesOut $Plan 'wifi' 'wifi' $n.Name -LinuxStep 'wifi')
+            [pscustomobject]@{ Name = $n.Name; Security = $n.Security; Encryption = $n.Encryption; Hidden = $n.Hidden; File = $n.File; LeftOut = [bool]$leftOut }
+        })
+        $kept = @($networks | Where-Object { -not $_.LeftOut })
+        $bytes = [long](@($kept | ForEach-Object { (Get-Item -LiteralPath (Join-Path $dir $_.File)).Length }) | Measure-Object -Sum).Sum
+        if ($ListOnly) { Save-Entry $name 'wifi' "$name.zip" '' $true $kept.Count 'listed' '' $bytes }
+        elseif (-not $kept.Count) { Save-Entry $name 'wifi' $null '' $true 0 'skipped' 'every network unticked' }
+        else {
+            $made = Write-FolderZip (Join-Path $Destination "$name.zip") $dir @($kept | ForEach-Object File)
+            $status = if ($made.Written -eq $kept.Count) { 'ok' } else { 'FAILED' }
+            Save-Entry $name 'wifi' "$name.zip" '' $true $kept.Count $status ''
+        }
+        $entries[$name] | Add-Member -NotePropertyName Networks -NotePropertyValue @($networks) -Force
+    } finally {
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Host 'Wi-Fi:' -ForegroundColor Cyan
+Backup-Wifi
 
 # ---------------------------------------------------------------------------
 # Manifest and README

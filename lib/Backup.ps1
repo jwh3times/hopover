@@ -131,13 +131,17 @@ function Invoke-SevenZip([string]$SevenZip, [string[]]$Arguments, [securestring]
 }
 
 # Extras items that hold passwords and keys (Backup-Extras.ps1 and catalog\app-data.json name
-# them): gitignored .env files and the like, and ~\.ssh. Only an encrypted Backup that includes
-# passwords and keys carries them, with its secrets\ part (Get-SecretsDir in lib\Common.ps1).
-$SecretExtras = @('dev-local-files', 'app-ssh')
+# them): gitignored .env files and the like, ~\.ssh, and the Wi-Fi networks' keys. Only an
+# encrypted Backup that includes passwords and keys carries them, with its secrets\ part
+# (Get-SecretsDir in lib\Common.ps1).
+$SecretExtras = @('dev-local-files', 'app-ssh', 'wifi')
 # Of those, the optional app-data items (catalog\app-data.json) such a Backup adds of itself:
 # Backup-Extras.ps1 run on its own, onto a drive with nothing encrypted, archives them only when
-# asked (appData.include, -Include).
+# asked (appData.include, -Include)...
 $SecretAppData = @('app-ssh')
+# ...and every item it adds of itself that way, the Wi-Fi networks too, which New-Backup.ps1 and
+# Measure-Backup.ps1 pass to Backup-Extras.ps1 as -Include.
+$SecretOptional = @($SecretAppData) + @('wifi')
 
 # The files of the Backup called $Name in $Folder: <Name>.hopover.7z, or its pieces .001, .002, ...
 function Get-BackupFiles([string]$Folder, [string]$Name) {

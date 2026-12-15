@@ -376,7 +376,7 @@ $power     = (powercfg /getactivescheme 2>$null) -join ' '
 
 $md  = "# Windows system details$NL$NL"
 $md += "## Wi-Fi profiles$NL$NL"
-$md += "Names only. To carry the passwords, run ``netsh wlan export profile key=clear folder=<usb drive>`` and keep that output out of git.$NL$NL"
+$md += "Names only. A Backup that includes passwords and keys carries each network with its key (its wifi item), and the restore adds them back.$NL$NL"
 if ($wifi.Count) { foreach ($w in $wifi) { $md += "- $(Escape-Md $w)$NL" } } else { $md += "_None found (or the WLAN service isn't running)._$NL" }
 $md += "$NL## User-installed fonts$NL$NL"
 if ($userFonts.Count) { foreach ($f in $userFonts) { $md += "- $(Escape-Md $f)$NL" } } else { $md += "_None._$NL" }

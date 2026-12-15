@@ -201,6 +201,8 @@ def extras_step(name):
         return "docker-volumes", None
     if name.startswith("files-"):
         return "your-files", None
+    if name == "wifi":
+        return "wifi", None
     # app-ssh: restore_linux.py's git-config step puts ~/.ssh back; Restore.ps1's app-data.
     return "git-config", "app-data"
 

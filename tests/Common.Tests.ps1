@@ -6,6 +6,23 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\Common.ps1')
 }
 
+Describe 'Read-JsonFile' {
+    It 'reads a relative path from PowerShell''s location, not the process''s folder' {
+        $dir = Join-Path $TestDrive 'json-here'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $dir 'here.json'), '{ "name": "here" }', $Utf8)
+        Push-Location $dir
+        try { (Read-JsonFile 'here.json').name | Should -Be 'here' } finally { Pop-Location }
+    }
+
+    It 'reads UTF-8 without a BOM as UTF-8 in Windows PowerShell 5.1 too' {
+        $phone = 'Sam' + [char]0x2019 + 's Phone'
+        $file = Join-Path $TestDrive 'utf8.json'
+        [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject @{ name = $phone }), $Utf8)
+        (Read-JsonFile $file).name | Should -Be $phone
+    }
+}
+
 Describe 'Split-List' {
     It 'splits the single "a,b" string powershell -File passes' {
         Split-List @('winget, choco,,npm ') | Should -Be @('winget', 'choco', 'npm')

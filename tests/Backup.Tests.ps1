@@ -492,6 +492,7 @@ Describe 'Passwords and keys from this PC' {
             dotenv     = 'PlantedDotEnvValue0123456789'
             mcpEnv     = 'PlantedMcpEnvValue0123456789'
             mcpHeader  = 'PlantedMcpHeaderValue0123456789'
+            wifi       = 'PlantedWifiKey0123456789'
         }
         # Sign-in sessions, credential stores and cookies: never in any Backup.
         $Never = [ordered]@{
@@ -500,7 +501,7 @@ Describe 'Passwords and keys from this PC' {
             cookies = 'PlantedChromeCookie0123456789'
         }
         $p = Join-Path $TestDrive 'secret-profile'
-        foreach ($sub in 'home\.ssh', 'home\.claude', 'home\.codex', 'roaming', 'local\Google\Chrome\User Data\Default', 'temp', 'dev\proj', 'staging\data') {
+        foreach ($sub in 'home\.ssh', 'home\.claude', 'home\.codex', 'roaming', 'local\Google\Chrome\User Data\Default', 'temp', 'dev\proj', 'staging\data', 'netsh') {
             New-Item -ItemType Directory -Path (Join-Path $p $sub) -Force | Out-Null
         }
         $homeDir = Join-Path $p 'home'
@@ -520,6 +521,12 @@ Describe 'Passwords and keys from this PC' {
         # leak scan catches: it takes the file out of the exports, and a Backup with passwords and
         # keys keeps it with them.
         Set-Content -LiteralPath (Join-Path $homeDir '.wslconfig') -Value "[wsl2]`n# $($Planted.env)`nmemory=8GB" -Encoding ASCII
+        # A saved Wi-Fi network, which netsh's stand-in exports with its key.
+        $netshStore = Join-Path $p 'netsh'
+        Set-Content -LiteralPath (Join-Path $netshStore 'Home.xml') -Encoding ASCII -Value ('<?xml version="1.0"?><WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1"><name>Home</name>' +
+            '<SSIDConfig><SSID><name>Home</name></SSID></SSIDConfig><MSM><security><authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption>' +
+            "<sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>$($Planted.wifi)</keyMaterial></sharedKey></security></MSM></WLANProfile>")
+        $netsh = Join-Path $root 'tests\fixtures\Stub-Netsh.ps1'
         # A file of the dev root's own, an extras item that holds no secret.
         Set-Content -LiteralPath (Join-Path $p 'dev\notes.txt') -Value 'not a secret' -Encoding ASCII
         $repo = Join-Path $p 'dev\proj'
@@ -535,10 +542,10 @@ Describe 'Passwords and keys from this PC' {
         Set-Content -LiteralPath (Join-Path $data 'config.json') -Encoding ASCII -Value (ConvertTo-Json -InputObject ([ordered]@{
             devRoot = (Join-Path $p 'dev'); repoDepth = 1; excludedTypeRoots = @(); appData = @{ include = @() } }))
         $saved = @{}
-        $names = 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'HOPOVER_OPTIONS', 'HOPOVER_DATA'
+        $names = 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'HOPOVER_OPTIONS', 'HOPOVER_DATA', 'HOPOVER_STUB_NETSH'
         foreach ($k in $names) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
         $env:USERPROFILE = $homeDir; $env:HOME = $homeDir; $env:APPDATA = Join-Path $p 'roaming'; $env:LOCALAPPDATA = Join-Path $p 'local'
-        $env:TEMP = Join-Path $p 'temp'; $env:TMP = $env:TEMP; $env:HOPOVER_OPTIONS = $null; $env:HOPOVER_DATA = $null
+        $env:TEMP = Join-Path $p 'temp'; $env:TMP = $env:TEMP; $env:HOPOVER_OPTIONS = $null; $env:HOPOVER_DATA = $null; $env:HOPOVER_STUB_NETSH = $netshStore
         $shell = (Get-Process -Id $PID).Path
         $ErrorActionPreference = 'Continue'
         try {
@@ -547,11 +554,12 @@ Describe 'Passwords and keys from this PC' {
             $Exported = & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Export-Settings.ps1') -DataDir $data -SecretsDir (Join-Path $Staging 'secrets') -EnvFile $envFile 2>&1 | Out-String
             $Captured = $Exported
             $Captured += & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination (Join-Path $Staging 'extras') `
-                -Only 'app-ssh,dev-local-files' -Include 'app-ssh' 2>&1 | Out-String
-            # As New-Backup.ps1 runs the extras for a Backup made without passwords and keys.
+                -Only 'app-ssh,dev-local-files,wifi' -Include ($SecretOptional -join ',') -Netsh $netsh 2>&1 | Out-String
+            # As New-Backup.ps1 runs the extras for a Backup with passwords and keys (-Include
+            # $SecretOptional), above, and for one made without them, here.
             $WithoutExtras = Join-Path $p 'extras-without'
             $Captured += & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination $WithoutExtras `
-                -Only 'app-ssh,dev-local-files,dev-root-files' -Include 'app-ssh' -NoPasswordsAndKeys 2>&1 | Out-String
+                -Only 'app-ssh,dev-local-files,dev-root-files,wifi' -Include 'app-ssh,wifi' -Netsh $netsh -NoPasswordsAndKeys 2>&1 | Out-String
         } finally {
             foreach ($k in $names) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
         }
@@ -584,6 +592,7 @@ Describe 'Passwords and keys from this PC' {
         Join-Path $Staging 'secrets\settings\claude\mcp-servers.json' | Should -Exist -Because $Captured
         Join-Path $Staging 'extras\app-ssh.zip' | Should -Exist -Because $Captured
         Join-Path $Staging 'extras\dev-local-files.zip' | Should -Exist -Because $Captured
+        Join-Path $Staging 'extras\wifi.zip' | Should -Exist -Because $Captured
     }
 
     It 'lists the startup folders without an error when the user has none' {
@@ -600,7 +609,7 @@ Describe 'Passwords and keys from this PC' {
         @(Get-ChildItem -LiteralPath $WithoutExtras -Filter *.zip | ForEach-Object Name) | Should -Be @('dev-root-files.zip') -Because $Captured
         $items = @((Get-Content -LiteralPath (Join-Path $WithoutExtras 'manifest.json') -Raw | ConvertFrom-Json).Items)
         @($items | Where-Object { $_.File } | ForEach-Object Name) | Should -Be @('dev-root-files')
-        @($items | Where-Object { -not $_.File } | ForEach-Object Name | Sort-Object) | Should -Be @('app-ssh', 'dev-local-files')
+        @($items | Where-Object { -not $_.File } | ForEach-Object Name | Sort-Object) | Should -Be @('app-ssh', 'dev-local-files', 'wifi')
     }
 
     It 'puts them in an encrypted Backup, apart from the exports, which stay redacted' {

@@ -312,7 +312,7 @@ Made = namedtuple("Made", "path files encrypted left_out")
 
 # Extras items that hold passwords and keys, the same as $SecretExtras in lib/Backup.ps1: only an
 # encrypted Backup that includes passwords and keys carries them, with its secrets part.
-SECRET_EXTRAS = ("dev-local-files", "app-ssh")
+SECRET_EXTRAS = ("dev-local-files", "app-ssh", "wifi")
 
 
 def backup_files(folder, name):

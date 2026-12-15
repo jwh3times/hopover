@@ -153,6 +153,16 @@ class YourFiles(unittest.TestCase):
         self.assertTrue(plan.leaves_out(plan.to_plan(both), "your-files"))
 
 
+class Wifi(unittest.TestCase):
+    """Wi-Fi networks in the plan: the wifi step on both restores, each network an item of it."""
+
+    def test_the_networks_are_left_out_once_the_wifi_step_is_off_in_both_restores(self):
+        self.assertEqual(plan.extras_step("wifi"), ("wifi", None))
+        self.assertFalse(plan.leaves_out(plan.to_plan({"LinuxSkipSteps": ["wifi"]}), "wifi"))
+        both = {"SkipSteps": ["wifi"], "LinuxSkipSteps": ["wifi"]}
+        self.assertTrue(plan.leaves_out(plan.to_plan(both), "wifi"))
+
+
 class SetGroup(unittest.TestCase):
     def test_turns_a_group_off_in_both_restores_steps_and_on_again(self):
         off = plan.set_plan_group(plan.read_plan(None), CATALOG, "apps", off=True)

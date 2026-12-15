@@ -16,9 +16,9 @@
     Administrators). Run it both ways; the order between them doesn't matter
     except that app data under Program Files needs the app installed first.
 
-        # 1. elevated: drivers, drive letters, machine prefs, Chocolatey, machine env, hosts
+        # 1. elevated: drivers, Wi-Fi, drive letters, machine prefs, Chocolatey, machine env, hosts
         powershell -ExecutionPolicy Bypass -File .\Restore.ps1
-        # 2. normal: winget apps, Your files, env, git, repos, dev tools, VS Code, Terminal, Claude, Codex, app data
+        # 2. normal: winget apps, Wi-Fi again (keeps what's there), Your files, env, git, repos, dev tools, VS Code, Terminal, Claude, Codex, app data
         powershell -ExecutionPolicy Bypass -File .\Restore.ps1
         # 3. elevated again once apps are installed: app data under Program Files
         powershell -ExecutionPolicy Bypass -File .\Restore.ps1 -Steps app-data
@@ -72,8 +72,12 @@ param(
     [string]$RestartFile,
     [string]$After,
     [string]$RestartAfter,
-    # For tests: Your files' folders on this PC (name -> path; default Get-UserFolders).
-    [System.Collections.IDictionary]$UserFolders
+    # For tests: Your files' folders on this PC (name -> path; default Get-UserFolders)...
+    [System.Collections.IDictionary]$UserFolders,
+    # ...netsh, or a stand-in for it (tests\fixtures\Stub-Netsh.ps1)...
+    [string]$Netsh = 'netsh',
+    # ...and whether this PC has a Wi-Fi adapter (default Test-WifiAdapter in lib\Common.ps1).
+    [scriptblock]$WifiAdapter = { Test-WifiAdapter }
 )
 
 $ErrorActionPreference = 'Continue'
@@ -150,10 +154,12 @@ $script:TodoList = New-Object System.Collections.Generic.List[object]
 # The list is named by its scope: PowerShell looks names up through the callers, and a step's own
 # $todo would hide it.
 $script:CurrentStep = $null
-function Add-Todo([string]$Code, $Details, [string]$Text, [switch]$Finish) {
+# -AsUser: an item of a step that runs in both prompts, whose finish runs it again as the user
+# (Restore-Backup.ps1 -Only runs only app-data again with administrator rights).
+function Add-Todo([string]$Code, $Details, [string]$Text, [switch]$Finish, [switch]$AsUser) {
     $Manual.Add($Text)
     $script:TodoList.Add([ordered]@{ code = $Code; details = $(if ($null -ne $Details) { $Details } else { @{} }); text = $Text
-        step = $script:CurrentStep; elevated = [bool]$IsAdmin; finish = [bool]$Finish })
+        step = $script:CurrentStep; elevated = ([bool]$IsAdmin -and -not $AsUser); finish = [bool]$Finish })
 }
 
 # A step that needs Windows to restart before what follows it can work says why (a message code's
@@ -168,7 +174,7 @@ function Send-Event { if ($EventLog) { Add-JobEvent -Path $EventLog @args } }
 # ---------------------------------------------------------------------------
 if (-not $Plan) { $Plan = Join-Path $DataDir 'restore-plan.json' }
 $PlanData = $null
-if (-not $IgnorePlan -and (Test-Path -LiteralPath $Plan)) { $PlanData = Get-Content -LiteralPath $Plan -Raw | ConvertFrom-Json }
+if (-not $IgnorePlan -and (Test-Path -LiteralPath $Plan)) { $PlanData = Read-JsonFile $Plan }
 $PlanSkip = @{}
 $PlanSkipSteps = @()
 if ($PlanData) {
@@ -209,11 +215,7 @@ function Update-SessionPath {
 }
 
 # PS 5.1 returns a top-level JSON array as one object; this always yields the elements.
-function Read-Json([string]$Path) {
-    if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    $parsed = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
-    return $parsed
-}
+function Read-Json([string]$Path) { Read-JsonFile $Path }
 function Read-JsonArray([string]$Path) { $p = Read-Json $Path; if ($null -eq $p) { return @() }; return @($p | ForEach-Object { $_ }) }
 
 # The original of an export the settings export redacted, kept with the Backup's passwords and
@@ -292,6 +294,26 @@ $StepList = @(
     })
     Add-Todo 'todo-drivers' @{} 'Drivers: install current GPU and chipset drivers from the vendors; the exported copies are a fallback.'
     'done' } }
+
+@{ Name = 'wifi'; Admin = $null; Text = 'Wi-Fi networks, with their keys, for every user'; Run = {
+    # Early in the first pass, after the drivers (the adapter's may be among them), so the PC is
+    # online before the apps install. Adding a network needs no administrator rights, so it runs as
+    # the user too: there it keeps what the first pass added, and its to-do item's finish runs it
+    # again as the user.
+    $item = @(Get-ExtrasItems | Where-Object { $_.Name -eq 'wifi' -and $_.File -and $_.Status -in $ArchivedStatus } | Where-Object { Test-Planned 'extras' $_.Name })[0]
+    if (-not $item) { return "skipped: no Wi-Fi networks in $Extras\manifest.json" }
+    $skip = @(@($item.Networks) | Where-Object { $_ -and -not $_.LeftOut } | ForEach-Object { [string]$_.Name } | Where-Object { -not (Test-Planned 'wifi' $_) })
+    # A scan's item has no archive yet: a dry run of one only says what it would add.
+    $r = Add-WifiNetworks (Join-Path $Extras $item.File) $item.Networks -Skip $skip -DryRun:$DryRun -Netsh $Netsh -HasAdapter $WifiAdapter
+    if ($r.NoAdapter) {
+        Add-Todo 'todo-wifi-no-adapter' @{ names = @($r.Wanted) } "Wi-Fi: this PC has no working Wi-Fi adapter yet. Install its driver, then restore again to add: $($r.Wanted -join ', ')." -Finish -AsUser
+        return 'skipped: no Wi-Fi adapter'
+    }
+    if ($r.Failed.Count) {
+        Add-Todo 'todo-wifi-by-hand' @{ names = @($r.Failed) } "Wi-Fi: join these networks by hand, since Windows didn't take them: $($r.Failed -join ', ')." -AsUser
+    }
+    $verb = if ($DryRun) { 'would add' } else { 'added' }
+    "$verb $($r.Added.Count) network(s)$(if ($r.Kept.Count) { "; $($r.Kept.Count) already there, kept" })$(if ($r.Failed.Count) { "; $($r.Failed.Count) failed" })" } }
 
 @{ Name = 'drive-letters'; Admin = $true; Text = 'Reassign drive letters by label'; Run = {
     $saved = Read-JsonArray (Join-Path $S 'windows\drives.json')
