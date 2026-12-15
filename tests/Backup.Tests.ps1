@@ -8,7 +8,7 @@ BeforeAll {
     . (Join-Path $root 'lib\Backup.ps1')
     $pinFile = Join-Path $root 'lib\7zip.json'
     $Pin = Get-Content -LiteralPath $pinFile -Raw | ConvertFrom-Json
-    $SevenZip = Get-SevenZip -CacheDir (Join-Path $TestDrive 'bin')
+    $SevenZip = Get-SevenZip -CacheDir (Join-Path $TestDrive 'bin') -BundleDir $TestDrive
 
     # A password as the module takes it, without ConvertTo-SecureString -AsPlainText.
     function New-TestPassword([string]$Text) { (New-Object System.Net.NetworkCredential('', $Text)).SecurePassword }
@@ -861,13 +861,73 @@ Describe 'Get-HopoverVersion' {
     }
 }
 
+Describe 'The bundled 7zr.exe''s licence notice' {
+    It 'is 7-Zip''s licence for the pinned version, with where its source is and the LGPL' {
+        $notice = [IO.File]::ReadAllText((Join-Path $root 'lib\7zr-license.txt'))
+        $notice | Should -Match ([regex]::Escape("7-Zip $($Pin.version)"))
+        $source = "https://github.com/ip7z/7zip/releases/download/$($Pin.version)/7z$($Pin.version -replace '\.', '')-src.7z"
+        $notice | Should -Match ([regex]::Escape($source))
+        $notice | Should -Match 'GNU LESSER GENERAL PUBLIC LICENSE\s+Version 2\.1'
+        $notice | Should -Match 'the "GNU LGPL" for all other files'
+    }
+
+    It 'is committed, while a bundled 7zr.exe is kept out of commits' {
+        git -C $root check-ignore -q 'lib/7zr.exe'
+        $LASTEXITCODE | Should -Be 0 -Because '.gitignore keeps a downloaded 7zr.exe out'
+        # --no-index: check-ignore skips a tracked file otherwise, whatever the rules say.
+        git -C $root check-ignore -q --no-index 'lib/7zr-license.txt'
+        $LASTEXITCODE | Should -Be 1 -Because 'the notice is text, committed'
+    }
+}
+
 Describe 'Get-SevenZip' {
     BeforeEach {
         $cache = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        # No bundled copy, unless a test puts one there: a clone's own lib\7zr.exe stays out of it.
+        $bundle = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $bundle | Out-Null
+        # A pin whose download can't happen: a test that uses it shows nothing was downloaded.
+        $offline = [pscustomobject]@{ version = $Pin.version; url = 'https://127.0.0.1:9/7zr.exe'; sha256 = $Pin.sha256 }
+    }
+
+    It 'runs the bundled 7zr.exe beside the scripts when its hash matches the pin, and downloads nothing' {
+        Copy-Item -LiteralPath $SevenZip -Destination (Join-Path $bundle '7zr.exe')
+        $exe = Get-SevenZip -CacheDir $cache -BundleDir $bundle -Pin $offline
+        $exe | Should -Be (Join-Path $bundle '7zr.exe')
+        Test-Path -LiteralPath $cache | Should -BeFalse
+    }
+
+    It 'refuses a bundled copy that differs from the pin, says so, and uses the cached copy' {
+        [IO.File]::WriteAllText((Join-Path $bundle '7zr.exe'), 'tampered')
+        New-Item -ItemType Directory -Path $cache | Out-Null
+        Copy-Item -LiteralPath $SevenZip -Destination (Join-Path $cache "7zr-$($Pin.version).exe")
+        $out = @(Get-SevenZip -CacheDir $cache -BundleDir $bundle -Pin $offline 3>&1)
+        @($out | Where-Object { $_ -is [string] }) | Should -Be @(Join-Path $cache "7zr-$($Pin.version).exe")
+        "$(@($out | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }))" | Should -Match 'Refused .*7zr\.exe.*SHA-256'
+    }
+
+    It 'looks for the bundled copy beside lib\Backup.ps1 when not told where' {
+        $lib = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $lib | Out-Null
+        Copy-Item -LiteralPath (Join-Path $root 'lib\Backup.ps1') -Destination $lib
+        Copy-Item -LiteralPath $SevenZip -Destination (Join-Path $lib '7zr.exe')
+        . (Join-Path $lib 'Backup.ps1')
+        Get-SevenZip -CacheDir $cache -Pin $offline | Should -Be (Join-Path $lib '7zr.exe')
+    }
+
+    It 'names the refused bundled copy and the refused download when the download differs too' {
+        [IO.File]::WriteAllText((Join-Path $bundle '7zr.exe'), 'tampered')
+        $bad = [pscustomobject]@{ version = $Pin.version; url = $Pin.url; sha256 = ('0' * 64) }
+        { Get-SevenZip -CacheDir $cache -BundleDir $bundle -Pin $bad 3>$null } | Should -Throw "*$bundle*7zr.exe*SHA-256*$($Pin.url)*SHA-256*"
+    }
+
+    It 'names the refused bundled copy and the failed download when it has neither' {
+        [IO.File]::WriteAllText((Join-Path $bundle '7zr.exe'), 'tampered')
+        { Get-SevenZip -CacheDir $cache -BundleDir $bundle -Pin $offline 3>$null } | Should -Throw '*7zr.exe*SHA-256*127.0.0.1*'
     }
 
     It 'downloads the pinned 7zr.exe into the cache and returns it when its hash matches' {
-        $exe = Get-SevenZip -CacheDir $cache
+        $exe = Get-SevenZip -CacheDir $cache -BundleDir $bundle
         $exe | Should -Exist
         (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash | Should -Be $Pin.sha256
         (cmd /c "`"$exe`" 2>&1" | Out-String) | Should -Match ([regex]::Escape("7-Zip (r) $($Pin.version)"))
@@ -875,14 +935,14 @@ Describe 'Get-SevenZip' {
 
     It 'refuses a download whose hash differs from the pin, and keeps nothing' {
         $bad = [pscustomobject]@{ version = $Pin.version; url = $Pin.url; sha256 = ('0' * 64) }
-        { Get-SevenZip -CacheDir $cache -Pin $bad } | Should -Throw '*SHA-256*'
+        { Get-SevenZip -CacheDir $cache -BundleDir $bundle -Pin $bad } | Should -Throw '*SHA-256*'
         @(Get-ChildItem -LiteralPath $cache -Recurse -File -ErrorAction SilentlyContinue).Count | Should -Be 0
     }
 
     It 'replaces a cached copy that no longer matches the pin' {
-        $exe = Get-SevenZip -CacheDir $cache
+        $exe = Get-SevenZip -CacheDir $cache -BundleDir $bundle
         [IO.File]::WriteAllText($exe, 'tampered')
-        $again = Get-SevenZip -CacheDir $cache
+        $again = Get-SevenZip -CacheDir $cache -BundleDir $bundle
         (Get-FileHash -LiteralPath $again -Algorithm SHA256).Hash | Should -Be $Pin.sha256
     }
 }

@@ -17,7 +17,7 @@ BeforeAll {
     . (Join-Path $root 'lib\Common.ps1')
     . (Join-Path $root 'lib\Backup.ps1')
     . (Join-Path $root 'lib\Jobs.ps1')
-    $SevenZip = Get-SevenZip -CacheDir (Join-Path $TestDrive 'bin')
+    $SevenZip = Get-SevenZip -CacheDir (Join-Path $TestDrive 'bin') -BundleDir $TestDrive
     $Hopover = Join-Path $root 'Hopover.ps1'
     $Stub = Join-Path $PSScriptRoot 'fixtures\Stub-Backup.ps1'
     $StubHelper = Join-Path $PSScriptRoot 'fixtures\Stub-AdminSteps.ps1'

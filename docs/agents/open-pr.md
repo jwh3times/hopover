@@ -7,8 +7,8 @@
 - Repo root: `uv run ruff format --check .`, only when a `*.py` file or `pyproject.toml` changed,
   fixed by `uv run ruff format .`.
 - Repo root: `uv run ruff check .`, only when a `*.py` file or `pyproject.toml` changed.
-- Repo root: `uv run shellcheck hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh`,
-  then `for f in hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh; do bash -n "$f"; done`,
+- Repo root: `uv run shellcheck hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh .github/build-release-zip.sh`,
+  then `for f in hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh .github/build-release-zip.sh; do bash -n "$f"; done`,
   only when a `*.sh` file changed.
 - Repo root: `uv run python -m unittest discover -s linux/tests`, only when `linux/`, `catalog/`,
   `tests/api-cases.json` or `ui/index.html` changed (`linux/tests/test_api.py` runs the API cases
@@ -36,7 +36,9 @@ The PowerShell entries need Windows for 5.1, and PSScriptAnalyzer 1.25.0 and Pes
 installed in each edition (`tests/Invoke-PowerShellChecks.ps1`). CI runs every entry: the `windows`
 job the two PowerShell ones, the `linux` job the uv, ruff, shellcheck and unittest ones, and the
 `agents` job the repo-root scripts on every run, the script tests included. The `changelog` job runs
-the `Changelog check` on every pull request, Dependabot's included. Nothing is CI-only.
+the `Changelog check` on every pull request, Dependabot's included. The one CI-only check is the
+`linux` job's `Release zip` step, which builds and checks a release zip from the commit with
+`.github/build-release-zip.sh` (it downloads the pinned `7zr.exe`).
 
 The `Main branch rules` ruleset on `main` requires a PR (merge commits only, review threads
 resolved), the `windows`, `linux`, `agents` and `changelog` checks passing on a branch up to date

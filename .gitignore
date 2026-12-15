@@ -3,3 +3,6 @@
 /data/
 __pycache__/
 .venv/
+
+# The 7zr.exe the release zip carries (lib/7zip.json pins it): never committed.
+/lib/7zr.exe

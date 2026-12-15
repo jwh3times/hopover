@@ -7,7 +7,7 @@ BeforeAll {
     . (Join-Path $root 'lib\Common.ps1')
     . (Join-Path $root 'lib\Backup.ps1')
     . (Join-Path $root 'lib\Ready.ps1')
-    $SevenZip = Get-SevenZip -CacheDir (Join-Path $TestDrive 'bin')
+    $SevenZip = Get-SevenZip -CacheDir (Join-Path $TestDrive 'bin') -BundleDir $TestDrive
     $Phrase = 'correct horse battery'
     $Password = (New-Object System.Net.NetworkCredential('', $Phrase)).SecurePassword
     # The drive this test drive is on: the fixtures say whether it is wiped.

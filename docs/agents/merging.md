@@ -77,13 +77,18 @@ refused). Once one PR merges, the next shows `BEHIND`: `gh pr update-branch <n>`
 **Find the release run by commit.** Select the `Release` run whose `headSha` is the merge commit
 (`gh run list --workflow release.yml --json databaseId,headSha,status,conclusion`); right after a
 merge, `--limit 1` can return the previous one. Its `tag` job stamps the merge's section into
-`CHANGELOG.md`, deletes its fragment, pushes the stamp commit as the release App's bot, tags the
-merge commit, creates the GitHub Release and attaches `hopover-<version>.zip`. Confirm with
+`CHANGELOG.md`, deletes its fragment, builds and checks `hopover-<version>.zip` with the
+`7zr.exe` the tag's `lib/7zip.json` pins (`.github/build-release-zip.sh`), pushes the stamp commit
+as the release App's bot, tags the merge commit, creates the GitHub Release and attaches the zip.
+Confirm with
 `git tag --points-at <merge commit>`: the tag is on the merge, not on `main`'s new tip.
 
 - **A run that ends "main moved during this run" is not a failure**: the run queued behind it
   releases both merges. Any other failed run leaves its merges untagged until a later run succeeds,
   so re-run it once the cause is fixed.
+- **A run that fails building the zip has pushed nothing.** A `build-release-zip:` error, such as a
+  downloaded `7zr.exe` whose SHA-256 isn't the pinned one, stops the run before any tag or stamp
+  commit is pushed, so nothing is published.
 - **A release App token that fails to mint** means the `RELEASE_APP_CLIENT_ID` variable, the
   `RELEASE_APP_PRIVATE_KEY` secret (both in the `release` environment) or the App's installation
   on this repository is gone. A stamp push rejected with `GH013` means a rule the App cannot
