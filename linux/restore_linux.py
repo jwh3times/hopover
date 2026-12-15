@@ -414,12 +414,12 @@ class Runner:
         change=True,
         show=True,
         label=None,
-        input=None,
+        stdin=None,
     ):
         """Run cmd (a list, or a string for bash -c). root: via sudo unless already root.
         change=False marks a read-only command that also runs in a dry run. label: what to print
         in place of a command that carries a password or key, since the job's log keeps it.
-        input: text for its standard input, which is never printed."""
+        stdin: text for its standard input, which is never printed."""
         shell = isinstance(cmd, str)
         shown = label or (cmd if shell else " ".join(shlex.quote(str(a)) for a in cmd))
         prefix = "sudo " if root and not self.sys.is_root else ""
@@ -441,7 +441,7 @@ class Runner:
                 env=run_env,
                 cwd=cwd,
                 text=True,
-                input=input,
+                input=stdin,
                 stdout=subprocess.PIPE if capture else None,
                 stderr=subprocess.STDOUT if capture else None,
             )
@@ -2254,7 +2254,7 @@ def step_claude(ctx):
             )
             mem += k
     # User MCP servers, with their header and env values from the original a Backup with
-    # passwords and keys keeps; one mcp_add can't add is left to the user.
+    # passwords and keys keeps; one mcp_add can't add, or claude refuses, is left to the user.
     mcp = load_json(ctx.source("claude/mcp-servers.json"), {}) or {}
     added, by_hand = 0, []
     if mcp.get("user") and ctx.tool("claude"):
@@ -2266,10 +2266,10 @@ def step_claude(ctx):
             if add is None:
                 by_hand.append(name)
                 continue
-            entry, shown = add
+            json_text, shown = add
             # The JSON on standard input; captured, since what claude prints may hold the values.
             cmd = ["claude", "mcp", "add-json", name, "-", "--scope", "user"]
-            if ctx.run.run(cmd, label=shown, capture=True, input=entry).code == 0:
+            if ctx.run.run(cmd, label=shown, capture=True, stdin=json_text).code == 0:
                 added += 1
             else:
                 by_hand.append(name)
@@ -2303,7 +2303,7 @@ WINDOWS_ONLY_COMMAND = re.compile(
 )
 
 
-MCP_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+MCP_NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
 
 def mcp_add(name, cfg):
@@ -2314,7 +2314,7 @@ def mcp_add(name, cfg):
     can't add it: a value the export withheld (a Backup without passwords and keys), a name that
     isn't letters, digits, -, _ or ., a command written for Windows, or neither a URL nor a
     command. Get-McpAdd in lib/Common.ps1 builds the same for Windows."""
-    if not MCP_NAME.match(name):
+    if not MCP_NAME.fullmatch(name):
         return None
     count = 0
     for key in ("headers", "env"):
@@ -2328,7 +2328,8 @@ def mcp_add(name, cfg):
         shown = f"claude mcp add-json {name} --scope user: {kind} {cfg['url']}"
     elif cfg.get("command"):
         kind = cfg.get("type") or "stdio"
-        command = [str(cfg["command"]), *(str(a) for a in cfg.get("args") or [])]
+        args = [str(a) for a in cfg.get("args") or [] if a is not None]
+        command = [str(cfg["command"]), *args]
         # Windows starts npx and the like through cmd /c; Linux runs them as they are.
         if command[0].lower() in ("cmd", "cmd.exe") and command[1:2] in (["/c"], ["/C"]):
             command = command[2:]

@@ -131,7 +131,7 @@ Describe 'Restore.ps1 -Backup holding passwords and keys' {
             'planted-stdio' = [ordered]@{ type = 'stdio'; command = 'npx'; args = @('-y', 'planted-server'); env = [ordered]@{ PLANTED_KEY = $value } }
             'plain-http'    = [ordered]@{ type = 'http'; url = 'https://example.invalid/plain' }
             'percent-http'  = [ordered]@{ type = 'http'; url = 'https://example.invalid/percent'; headers = [ordered]@{ Authorization = $rewritten } }
-            'percent-stdio' = [ordered]@{ type = 'stdio'; command = 'npx'; args = @('planted%server&!') }
+            'percent-stdio' = [ordered]@{ type = 'stdio'; command = 'npx'; args = @('planted%server&!'); env = [ordered]@{ PLANTED_RAW = $rewritten } }
             'untyped-http'  = [ordered]@{ url = 'https://example.invalid/untyped' }
             'refused-http'  = [ordered]@{ type = 'http'; url = 'https://example.invalid/refused' }
             'bad name&'     = [ordered]@{ type = 'http'; url = 'https://example.invalid/bad' } }; projects = @{} } }
@@ -221,13 +221,15 @@ Describe 'Restore.ps1 -Backup holding passwords and keys' {
         $s['plain-http'].Json.url | Should -Be 'https://example.invalid/plain'
         $run.Output | Should -Match ([regex]::Escape('claude mcp add-json planted-http --scope user: http https://example.invalid/mcp (with 1 header and env value(s), not shown)'))
         $run.Output | Should -Match ([regex]::Escape('claude mcp add-json planted-stdio --scope user: stdio npx (2 argument(s) not shown) (with 1 header and env value(s), not shown)'))
-        foreach ($hidden in $McpHeader, $McpEnv, 'planted-server', '100%') { $run.Output | Should -Not -Match ([regex]::Escape($hidden)) }
+        foreach ($hidden in $McpHeader, $McpEnv, 'planted-server', 'planted%server', $McpRewritten, '100%') { $run.Output | Should -Not -Match ([regex]::Escape($hidden)) }
     }
 
     It 'adds an MCP server whose value or command cmd.exe would rewrite as an argument, unchanged' -Skip:$ElevatedAtDiscovery {
         $run = Invoke-WithClaude (New-Profile) $SecretBackup
         $run.Servers['percent-http'].Json.headers.Authorization | Should -BeExactly $McpRewritten
         @($run.Servers['percent-stdio'].Json.args) | Should -Be @('planted%server&!')
+        $run.Servers['percent-stdio'].Json.env.PLANTED_RAW | Should -BeExactly $McpRewritten
+        $run.Calls | Should -Match '"args":\["planted%server' -Because 'one argument is still a list'
         $run.ByHand | Should -Not -Contain 'percent-http'
         $run.ByHand | Should -Not -Contain 'percent-stdio'
     }
@@ -250,7 +252,7 @@ Describe 'Restore.ps1 -Backup holding passwords and keys' {
         $run.ExitCode | Should -Be 0 -Because $run.Output
         $run.Calls | Should -Match 'plain-http'
         $run.Calls | Should -Not -Match 'planted-'
-        $run.ByHand | Should -Be @('planted-http', 'planted-stdio', 'percent-http', 'refused-http', 'bad name&')
+        $run.ByHand | Should -Be @('planted-http', 'planted-stdio', 'percent-http', 'percent-stdio', 'refused-http', 'bad name&')
     }
 }
 

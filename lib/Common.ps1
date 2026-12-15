@@ -204,7 +204,7 @@ function Read-McpServers([string]$Settings, $Secrets) {
 # isn't letters, digits, -, _ or . (it is still an argument), or neither a URL nor a command.
 # restore_linux.py's mcp_add builds the same for Linux.
 function Get-McpAdd([string]$Name, $Server) {
-    if ($Name -cnotmatch '^[A-Za-z0-9_.-]+$') { return $null }
+    if ($Name -cnotmatch '\A[A-Za-z0-9_.-]+\z') { return $null }
     $count = 0
     foreach ($key in 'headers', 'env') {
         $set = $Server.$key
@@ -219,7 +219,7 @@ function Get-McpAdd([string]$Name, $Server) {
         $command = @(); $detail = "$type $($Server.url)"; $shown = "claude mcp add-json $Name --scope user: $type $($Server.url)"
     } elseif ($Server.command) {
         $type = if ($Server.type) { [string]$Server.type } else { 'stdio' }
-        $detail = "stdio $($Server.command)"
+        $detail = "$type $($Server.command)"
         $command = @([string]$Server.command) + @($Server.args | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
         $shown = "claude mcp add-json $Name --scope user: $type $($command[0])" + $(if ($command.Count -gt 1) { " ($($command.Count - 1) argument(s) not shown)" } else { '' })
     } else { return $null }

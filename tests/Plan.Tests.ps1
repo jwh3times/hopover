@@ -108,7 +108,7 @@ Describe 'The items Customize lists' {
     It 'lists an MCP server with secrets as an item when the Backup keeps them, and leaves it to do when it does not' {
         $pc = New-FixturePc
         New-Item -ItemType Directory -Path (Join-Path $pc.Data 'settings\claude') | Out-Null
-        $servers = '{ "user": { "planted-http": { "type": "http", "url": "https://example.invalid/mcp", "headers": { "Authorization": "VALUE" } } } }'
+        $servers = '{ "user": { "planted-http": { "type": "http", "url": "https://example.invalid/mcp", "headers": { "Authorization": "VALUE" } }, "bad name&": { "type": "http", "url": "https://example.invalid/bad" } } }'
         [IO.File]::WriteAllText((Join-Path $pc.Data 'settings\claude\mcp-servers.json'), $servers.Replace('VALUE', '<redacted>'), $Utf8)
         $mcpNote = { param($c) @($c.steps | Where-Object name -EQ 'claude')[0].note }
         $without = Get-FixtureCatalog $pc
@@ -123,6 +123,7 @@ Describe 'The items Customize lists' {
         $item.detail | Should -Match 'kept in this Backup'
         $item.detail | Should -Not -Match 'planted'
         & $mcpNote $with | Should -Not -Match 'planted-http'
+        & $mcpNote $with | Should -Match 'add by hand: bad name&' -Because 'a name claude.cmd would rewrite never reaches it'
     }
 
     It 'adds up the size of each group''s items' {

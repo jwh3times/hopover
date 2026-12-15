@@ -88,7 +88,7 @@ $Steps = @($Steps | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim(
 $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 . (Join-Path $scriptDir 'lib\Common.ps1')
 . (Join-Path $scriptDir 'lib\Browsers.ps1')
-# Start-InputProcess, for claude mcp add-json's standard input.
+# Opening a Backup (-Backup), and Start-InputProcess for claude mcp add-json's standard input.
 . (Join-Path $scriptDir 'lib\Backup.ps1')
 
 # From a Backup: check it opens and is one this Hopover can read, unpack it (or reuse the copy a
@@ -103,7 +103,6 @@ function Remove-DryRunCopy {
 trap { Remove-DryRunCopy; break }
 if ($Backup -and -not $List) {
     if ($DataDir -or $MigrationRoot) { Write-Host '-Backup restores from the Backup itself; leave out -DataDir and -MigrationRoot.' -ForegroundColor Red; exit 1 }
-    . (Join-Path $scriptDir 'lib\Backup.ps1')
     try {
         $sevenZip = Get-SevenZip
         $backupPassword = $null
@@ -219,7 +218,8 @@ function Test-Tool([string]$Name) { [bool](Get-Command $Name -ErrorAction Silent
 # standard input as UTF-8 with no BOM, so no cmd.exe reads the values (the npm claude is a .cmd).
 # What claude prints may hold them, so it is read and dropped. Returns claude's exit code.
 function Add-McpServerJson([string]$Name, [string]$Json) {
-    $claude = @(Get-Command claude -CommandType Application -ErrorAction SilentlyContinue)[0]
+    # claude.exe (the native installer) or claude.cmd (npm), never npm's claude.ps1 or its sh script.
+    $claude = @(Get-Command claude -CommandType Application -All -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.exe', '.cmd', '.bat' })[0]
     if (-not $claude) { return 127 }
     $si = New-Object System.Diagnostics.ProcessStartInfo
     $si.FileName = $claude.Source
@@ -238,7 +238,9 @@ function Add-McpServerJson([string]$Name, [string]$Json) {
     } catch [System.IO.IOException] { }
     [void]$out.Result; [void]$err.Result
     $p.WaitForExit()
-    return $p.ExitCode
+    $exit = $p.ExitCode
+    $p.Dispose()
+    return $exit
 }
 
 # Reload PATH so tools installed earlier in this run are found.

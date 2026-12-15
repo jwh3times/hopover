@@ -770,6 +770,13 @@ class McpServerTests(UnpackedCopyCase):
                             "Authorization": self.REWRITTEN if header != "<redacted>" else header
                         },
                     },
+                    "percent-stdio": {
+                        "command": "npx",
+                        "args": ["planted%server&!"],
+                        "env": {
+                            "PLANTED_RAW": self.REWRITTEN if header != "<redacted>" else header
+                        },
+                    },
                     "untyped-http": {"url": "https://example.invalid/untyped"},
                     "refused-http": {"type": "http", "url": "https://example.invalid/refused"},
                     "bad name&": {"type": "http", "url": "https://example.invalid/bad"},
@@ -809,8 +816,8 @@ class McpServerTests(UnpackedCopyCase):
                 # What claude prints may hold the values: it is captured, never shown.
                 self.assertTrue(kw.get("capture"), cmd[:4])
                 calls.append(cmd)
-                if kw.get("input") is not None:
-                    self.servers[cmd[3]] = json.loads(kw["input"])
+                if kw.get("stdin") is not None:
+                    self.servers[cmd[3]] = json.loads(kw["stdin"])
                 return restore_linux.Proc(1 if cmd[3] == "refused-http" else 0, "")
             return real(cmd, **kw)
 
@@ -844,8 +851,10 @@ class McpServerTests(UnpackedCopyCase):
         self.assertEqual(s["planted-stdio"]["env"], {"PLANTED_KEY": self.ENV})
         self.assertEqual(s["plain-http"]["url"], "https://example.invalid/plain")
         self.assertEqual(s["percent-http"]["headers"]["Authorization"], self.REWRITTEN)
+        self.assertEqual(s["percent-stdio"]["args"], ["planted%server&!"])
+        self.assertEqual(s["percent-stdio"]["env"], {"PLANTED_RAW": self.REWRITTEN})
         self.assertEqual(s["untyped-http"]["type"], "http")
-        self.assertIn("5 MCP server(s) added", status)
+        self.assertIn("6 MCP server(s) added", status)
 
     def test_leaves_a_server_claude_refuses_or_with_a_name_it_cannot_take_to_do_by_hand(self):
         ctx = self.ctx(self.make_copy("with"))
@@ -870,6 +879,8 @@ class McpServerTests(UnpackedCopyCase):
         self.assertNotIn(self.ENV, out)
         self.assertNotIn("planted-server", out)
         self.assertNotIn("100%", out)
+        self.assertNotIn(self.REWRITTEN, out)
+        self.assertNotIn("planted%server", out)
         self.assertIn(
             "claude mcp add-json planted-stdio --scope user: stdio npx (2 argument(s) not shown)"
             " (with 1 header and env value(s), not shown)",
@@ -882,7 +893,8 @@ class McpServerTests(UnpackedCopyCase):
         self.assertEqual([c[3] for c in calls], ["plain-http", "untyped-http", "refused-http"])
         self.assertEqual(
             self.by_hand(ctx),
-            ["planted-http", "planted-stdio", "percent-http", "refused-http", "bad name&"]
+            ["planted-http", "planted-stdio", "percent-http", "percent-stdio", "refused-http"]
+            + ["bad name&"]
             + self.WINDOWS_ONLY,
         )
 
