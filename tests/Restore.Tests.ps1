@@ -120,30 +120,45 @@ Describe 'Restore.ps1 -Backup holding passwords and keys' {
             Set-Content -LiteralPath (Join-Path $s "secrets\env-$scope.json") -Encoding ASCII -Value "{ ""Variables"": { ""$VarName"": ""$Value"" } }"
         }
         # User MCP servers: one with a header value, one started by a command with an env value,
-        # one with neither, and one whose value cmd.exe would rewrite.
+        # one with neither, two whose value or argument cmd.exe would rewrite were it an argument,
+        # one with no type, one Claude Code refuses, and one whose name cmd.exe would rewrite.
         $McpHeader = 'PlantedMcpHeaderValue0123456789'
         $McpEnv = 'PlantedMcpEnvValue0123456789'
+        $McpRewritten = 'Bearer "100%" ^a&b|c<d>e!'
         New-Item -ItemType Directory -Path (Join-Path $s 'data\settings\claude'), (Join-Path $s 'secrets\settings\claude') | Out-Null
         $servers = { param($header, $value, $rewritten) [ordered]@{ user = [ordered]@{
             'planted-http'  = [ordered]@{ type = 'http'; url = 'https://example.invalid/mcp'; headers = [ordered]@{ Authorization = $header } }
             'planted-stdio' = [ordered]@{ type = 'stdio'; command = 'npx'; args = @('-y', 'planted-server'); env = [ordered]@{ PLANTED_KEY = $value } }
             'plain-http'    = [ordered]@{ type = 'http'; url = 'https://example.invalid/plain' }
             'percent-http'  = [ordered]@{ type = 'http'; url = 'https://example.invalid/percent'; headers = [ordered]@{ Authorization = $rewritten } }
-            'percent-stdio' = [ordered]@{ type = 'stdio'; command = 'npx'; args = @('planted%server') } }; projects = @{} } }
+            'percent-stdio' = [ordered]@{ type = 'stdio'; command = 'npx'; args = @('planted%server&!') }
+            'untyped-http'  = [ordered]@{ url = 'https://example.invalid/untyped' }
+            'refused-http'  = [ordered]@{ type = 'http'; url = 'https://example.invalid/refused' }
+            'bad name&'     = [ordered]@{ type = 'http'; url = 'https://example.invalid/bad' } }; projects = @{} } }
         Set-Content -LiteralPath (Join-Path $s 'data\settings\claude\mcp-servers.json') -Encoding ASCII -Value (ConvertTo-Json -Depth 6 -InputObject (& $servers '<redacted>' '<redacted>' '<redacted>'))
-        Set-Content -LiteralPath (Join-Path $s 'secrets\settings\claude\mcp-servers.json') -Encoding ASCII -Value (ConvertTo-Json -Depth 6 -InputObject (& $servers "Bearer $McpHeader" $McpEnv 'Bearer 100%planted'))
-        # A stand-in claude that lists no servers and records each command it is given, and the
-        # to-do items the step left.
+        Set-Content -LiteralPath (Join-Path $s 'secrets\settings\claude\mcp-servers.json') -Encoding ASCII -Value (ConvertTo-Json -Depth 6 -InputObject (& $servers "Bearer $McpHeader" $McpEnv $McpRewritten))
+        # A stand-in claude, an npm-style claude.cmd: it lists no servers, refuses the server named
+        # refused-http, and records each command it is given with the JSON it read on standard
+        # input (Servers, by name), and the to-do items the step left.
         function Invoke-WithClaude($Where, [string]$File) {
             $bin = Join-Path $Where.Home 'claude-bin'
             New-Item -ItemType Directory -Path $bin -Force | Out-Null
-            Set-Content -LiteralPath (Join-Path $bin 'claude.cmd') -Encoding ASCII -Value "@echo off`r`nif ""%1 %2""==""mcp list"" exit /b 0`r`necho %*>>""%~dp0calls.txt""`r`n"
+            Set-Content -LiteralPath (Join-Path $bin 'claude.cmd') -Encoding ASCII -Value ("@echo off`r`nif ""%1 %2""==""mcp list"" exit /b 0`r`n" +
+                "echo %*>>""%~dp0calls.txt""`r`nfindstr ""^"" >>""%~dp0calls.txt""`r`necho.>>""%~dp0calls.txt""`r`nif ""%3""==""refused-http"" exit /b 1`r`nexit /b 0`r`n")
             $savedPath = $env:Path
             $env:Path = "$bin;$env:Path"
             $todo = Join-Path $Where.Home 'todo.json'
             try { $run = Invoke-Restore $Where -File $File -Arguments @('-Steps', 'claude', '-TodoFile', $todo) } finally { $env:Path = $savedPath }
             $calls = Join-Path $bin 'calls.txt'
-            return [pscustomobject]@{ Output = $run.Output; ExitCode = $run.ExitCode; Calls = $(if (Test-Path -LiteralPath $calls) { [IO.File]::ReadAllText($calls) } else { '' })
+            $text = if (Test-Path -LiteralPath $calls) { [IO.File]::ReadAllText($calls) } else { '' }
+            # Each call: its arguments on one line, then the JSON it read.
+            $servers = [ordered]@{}
+            $lines = @($text -split "`r?`n" | Where-Object { $_.Trim() })
+            for ($i = 0; $i -lt $lines.Count; $i += 2) {
+                $words = $lines[$i].Trim() -split ' '
+                $servers[$words[2]] = [pscustomobject]@{ Arguments = $lines[$i].Trim(); Json = $(if ($i + 1 -lt $lines.Count) { $lines[$i + 1] | ConvertFrom-Json } else { $null }) }
+            }
+            return [pscustomobject]@{ Output = $run.Output; ExitCode = $run.ExitCode; Calls = $text; Servers = $servers
                 ByHand = @(Read-JsonList $todo | Where-Object code -EQ 'todo-mcp-servers' | ForEach-Object { $_.details.names }) }
         }
         $SecretBackup = Join-Path $TestDrive 'Secret PC.hopover.7z'
@@ -191,22 +206,43 @@ Describe 'Restore.ps1 -Backup holding passwords and keys' {
         @(@(Read-JsonList $todo | Where-Object code -EQ 'todo-secrets')[0].details.names) | Should -Be @($VarName, 'HOPOVER_TEST_NOT_KEPT')
     }
 
-    It 'adds each MCP server with its header and env values, printing neither' -Skip:$ElevatedAtDiscovery {
+    It 'adds each MCP server with its header and env values on standard input, printing neither' -Skip:$ElevatedAtDiscovery {
         # claude is a step of the normal pass, which an elevated prompt (GitHub's runners) defers.
         $run = Invoke-WithClaude (New-Profile) $SecretBackup
         $run.ExitCode | Should -Be 0 -Because $run.Output
-        $run.Calls | Should -Match ([regex]::Escape("add planted-http https://example.invalid/mcp --transport http --header ""Authorization: Bearer $McpHeader"" --scope user"))
-        $run.Calls | Should -Match ([regex]::Escape("add planted-stdio --transport stdio --env PLANTED_KEY=$McpEnv --scope user -- npx -y planted-server"))
-        $run.Calls | Should -Match 'add plain-http https://example\.invalid/plain --transport http --scope user'
-        $run.Output | Should -Match ([regex]::Escape('claude mcp add planted-http https://example.invalid/mcp --transport http --scope user (with 1 header and env value(s), not shown)'))
-        $run.Output | Should -Match ([regex]::Escape('claude mcp add planted-stdio --transport stdio --scope user -- npx (2 argument(s) not shown) (with 1 header and env value(s), not shown)'))
-        foreach ($hidden in $McpHeader, $McpEnv, 'planted-server') { $run.Output | Should -Not -Match $hidden }
+        $s = $run.Servers
+        $s['planted-http'].Arguments | Should -Be 'mcp add-json planted-http - --scope user'
+        $s['planted-http'].Json.type | Should -Be 'http'
+        $s['planted-http'].Json.url | Should -Be 'https://example.invalid/mcp'
+        $s['planted-http'].Json.headers.Authorization | Should -BeExactly "Bearer $McpHeader"
+        $s['planted-stdio'].Json.command | Should -Be 'npx'
+        @($s['planted-stdio'].Json.args) | Should -Be @('-y', 'planted-server')
+        $s['planted-stdio'].Json.env.PLANTED_KEY | Should -BeExactly $McpEnv
+        $s['plain-http'].Json.url | Should -Be 'https://example.invalid/plain'
+        $run.Output | Should -Match ([regex]::Escape('claude mcp add-json planted-http --scope user: http https://example.invalid/mcp (with 1 header and env value(s), not shown)'))
+        $run.Output | Should -Match ([regex]::Escape('claude mcp add-json planted-stdio --scope user: stdio npx (2 argument(s) not shown) (with 1 header and env value(s), not shown)'))
+        foreach ($hidden in $McpHeader, $McpEnv, 'planted-server', '100%') { $run.Output | Should -Not -Match ([regex]::Escape($hidden)) }
     }
 
-    It 'leaves an MCP server whose value or command cmd.exe would rewrite to do by hand' -Skip:$ElevatedAtDiscovery {
+    It 'adds an MCP server whose value or command cmd.exe would rewrite as an argument, unchanged' -Skip:$ElevatedAtDiscovery {
         $run = Invoke-WithClaude (New-Profile) $SecretBackup
-        $run.Calls | Should -Not -Match 'percent-'
-        $run.ByHand | Should -Be @('percent-http', 'percent-stdio')
+        $run.Servers['percent-http'].Json.headers.Authorization | Should -BeExactly $McpRewritten
+        @($run.Servers['percent-stdio'].Json.args) | Should -Be @('planted%server&!')
+        $run.ByHand | Should -Not -Contain 'percent-http'
+        $run.ByHand | Should -Not -Contain 'percent-stdio'
+    }
+
+    It 'gives an MCP server with no type the type of its URL or command' -Skip:$ElevatedAtDiscovery {
+        $run = Invoke-WithClaude (New-Profile) $SecretBackup
+        $run.Servers['untyped-http'].Json.type | Should -Be 'http'
+    }
+
+    It 'leaves an MCP server Claude Code refuses, or whose name cmd.exe would rewrite, to do by hand' -Skip:$ElevatedAtDiscovery {
+        $run = Invoke-WithClaude (New-Profile) $SecretBackup
+        $run.Servers.Contains('bad') | Should -BeFalse -Because 'a name holding & never reaches claude.cmd'
+        $run.Servers.Contains('refused-http') | Should -BeTrue
+        $run.ByHand | Should -Be @('refused-http', 'bad name&')
+        $run.Output | Should -Match '; 6 MCP server\(s\) added'
     }
 
     It 'adds only the MCP servers with no values withheld when the Backup holds only the redacted copy, and lists the rest to do' -Skip:$ElevatedAtDiscovery {
@@ -214,7 +250,7 @@ Describe 'Restore.ps1 -Backup holding passwords and keys' {
         $run.ExitCode | Should -Be 0 -Because $run.Output
         $run.Calls | Should -Match 'plain-http'
         $run.Calls | Should -Not -Match 'planted-'
-        $run.ByHand | Should -Be @('planted-http', 'planted-stdio', 'percent-http', 'percent-stdio')
+        $run.ByHand | Should -Be @('planted-http', 'planted-stdio', 'percent-http', 'refused-http', 'bad name&')
     }
 }
 

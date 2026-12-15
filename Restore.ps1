@@ -88,6 +88,8 @@ $Steps = @($Steps | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim(
 $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 . (Join-Path $scriptDir 'lib\Common.ps1')
 . (Join-Path $scriptDir 'lib\Browsers.ps1')
+# Start-InputProcess, for claude mcp add-json's standard input.
+. (Join-Path $scriptDir 'lib\Backup.ps1')
 
 # From a Backup: check it opens and is one this Hopover can read, unpack it (or reuse the copy a
 # previous run unpacked), and restore from that copy as a data folder plus migration root. A dry
@@ -212,6 +214,32 @@ function Invoke-Change([string]$What, [scriptblock]$Do) {
 }
 
 function Test-Tool([string]$Name) { [bool](Get-Command $Name -ErrorAction SilentlyContinue) }
+
+# Adds the user MCP server $Name with `claude mcp add-json <name> - --scope user`, $Json on its
+# standard input as UTF-8 with no BOM, so no cmd.exe reads the values (the npm claude is a .cmd).
+# What claude prints may hold them, so it is read and dropped. Returns claude's exit code.
+function Add-McpServerJson([string]$Name, [string]$Json) {
+    $claude = @(Get-Command claude -CommandType Application -ErrorAction SilentlyContinue)[0]
+    if (-not $claude) { return 127 }
+    $si = New-Object System.Diagnostics.ProcessStartInfo
+    $si.FileName = $claude.Source
+    $si.Arguments = "mcp add-json $Name - --scope user"
+    $si.RedirectStandardOutput = $true
+    $si.RedirectStandardError = $true
+    $si.CreateNoWindow = $true
+    $p = Start-InputProcess $si
+    $err = $p.StandardError.ReadToEndAsync()
+    $out = $p.StandardOutput.ReadToEndAsync()
+    try {
+        $bytes = $Utf8.GetBytes($Json)
+        $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+        $p.StandardInput.BaseStream.Flush()
+        $p.StandardInput.Close()
+    } catch [System.IO.IOException] { }
+    [void]$out.Result; [void]$err.Result
+    $p.WaitForExit()
+    return $p.ExitCode
+}
 
 # Reload PATH so tools installed earlier in this run are found.
 function Update-SessionPath {
@@ -633,7 +661,8 @@ $StepList = @(
     $r = Copy-Config (Join-Path $S 'claude\claude_desktop_config.json') (Join-Path $env:APPDATA 'Claude\claude_desktop_config.json')
 
     # User MCP servers, with their header and env values from the original a Backup with
-    # passwords and keys keeps (Read-McpServers); one Get-McpAdd can't add is left to you.
+    # passwords and keys keeps (Read-McpServers); one Get-McpAdd can't add, or claude refuses, is
+    # left to you.
     $mcp = Read-McpServers $S $Secrets
     $added = 0; $byHand = @()
     if ($mcp -and (Test-Tool claude)) {
@@ -642,9 +671,12 @@ $StepList = @(
             if ($existing -match [regex]::Escape($prop.Name) -or -not (Test-Planned 'mcp' $prop.Name)) { continue }
             $add = Get-McpAdd $prop.Name $prop.Value
             if ($null -eq $add) { $byHand += $prop.Name; continue }
-            $addArgs = @('mcp', 'add') + $add.Arguments
-            # What claude prints may hold the values too.
-            if (Invoke-Change $add.Shown { claude @addArgs 2>&1 | Out-Null }) { $added++ }
+            $mcpName = $prop.Name; $mcpJson = $add.Json
+            $done = Invoke-Change $add.Shown {
+                $exit = Add-McpServerJson $mcpName $mcpJson
+                if ($exit) { throw "claude mcp add-json exited with $exit" }
+            }
+            if ($done) { $added++ } else { $byHand += $prop.Name }
         }
     }
     if ($byHand.Count) {

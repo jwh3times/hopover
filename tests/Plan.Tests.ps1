@@ -117,11 +117,11 @@ Describe 'The items Customize lists' {
 
         New-Item -ItemType Directory -Path (Join-Path $pc.Root 'secrets\settings\claude') | Out-Null
         [IO.File]::WriteAllText((Join-Path $pc.Root 'hopover.json'), '{ "formatVersion": 1 }', $Utf8)
-        [IO.File]::WriteAllText((Join-Path $pc.Root 'secrets\settings\claude\mcp-servers.json'), $servers.Replace('VALUE', 'Bearer a planted token'), $Utf8)
+        [IO.File]::WriteAllText((Join-Path $pc.Root 'secrets\settings\claude\mcp-servers.json'), $servers.Replace('VALUE', 'Bearer a&planted!token%'), $Utf8)
         $with = Get-FixtureCatalog $pc
         $item = Find-PlanItem $with 'claude' 'planted-http'
         $item.detail | Should -Match 'kept in this Backup'
-        $item.detail | Should -Not -Match 'planted token'
+        $item.detail | Should -Not -Match 'planted'
         & $mcpNote $with | Should -Not -Match 'planted-http'
     }
 

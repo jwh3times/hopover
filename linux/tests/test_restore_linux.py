@@ -742,6 +742,7 @@ class McpServerTests(UnpackedCopyCase):
 
     HEADER = "PlantedMcpHeaderValue0123456789"
     ENV = "PlantedMcpEnvValue0123456789"
+    REWRITTEN = 'Bearer "100%" ^a&b|c<d>e!'
 
     def make_copy(self, name, secrets=True):
         root = super().make_copy(name, secrets)
@@ -762,6 +763,16 @@ class McpServerTests(UnpackedCopyCase):
                         "env": {"PLANTED_KEY": value},
                     },
                     "plain-http": {"type": "http", "url": "https://example.invalid/plain"},
+                    "percent-http": {
+                        "type": "http",
+                        "url": "https://example.invalid/percent",
+                        "headers": {
+                            "Authorization": self.REWRITTEN if header != "<redacted>" else header
+                        },
+                    },
+                    "untyped-http": {"url": "https://example.invalid/untyped"},
+                    "refused-http": {"type": "http", "url": "https://example.invalid/refused"},
+                    "bad name&": {"type": "http", "url": "https://example.invalid/bad"},
                     # Commands written for Windows, each in one way only.
                     "windows-shell": {"command": "powershell", "args": ["-NoProfile"]},
                     "windows-script": {"command": "planted.ps1"},
@@ -785,8 +796,10 @@ class McpServerTests(UnpackedCopyCase):
         return root
 
     def claude_step(self, ctx):
-        """The step with claude installed and listing no servers; what it ran, and printed."""
+        """The step with claude installed, listing no servers and refusing refused-http; what it
+        ran, and printed. self.servers: the JSON each add-json read on standard input, by name."""
         calls = []
+        self.servers = {}
         ctx.tool = lambda name: name == "claude"
         ctx.run.query = lambda cmd, cwd=None: restore_linux.Proc(0, "")
         real = ctx.run.run
@@ -796,7 +809,9 @@ class McpServerTests(UnpackedCopyCase):
                 # What claude prints may hold the values: it is captured, never shown.
                 self.assertTrue(kw.get("capture"), cmd[:4])
                 calls.append(cmd)
-                return restore_linux.Proc(0, "")
+                if kw.get("input") is not None:
+                    self.servers[cmd[3]] = json.loads(kw["input"])
+                return restore_linux.Proc(1 if cmd[3] == "refused-http" else 0, "")
             return real(cmd, **kw)
 
         ctx.run.run = run
@@ -810,24 +825,34 @@ class McpServerTests(UnpackedCopyCase):
             n for i in ctx.items if i["code"] == "todo-mcp-servers" for n in i["details"]["names"]
         ]
 
-    def test_adds_each_server_with_its_header_and_env_values(self):
+    def test_adds_each_server_with_its_header_and_env_values_on_standard_input(self):
         ctx = self.ctx(self.make_copy("with"))
         calls, _, status = self.claude_step(ctx)
-        add = ["claude", "mcp", "add"]
-        self.assertIn(
-            add
-            + ["planted-http", "https://example.invalid/mcp", "--transport", "http"]
-            + ["--header", f"Authorization: Bearer {self.HEADER}", "--scope", "user"],
-            calls,
+        self.assertIn(["claude", "mcp", "add-json", "planted-http", "-", "--scope", "user"], calls)
+        s = self.servers
+        self.assertEqual(
+            s["planted-http"],
+            {
+                "type": "http",
+                "url": "https://example.invalid/mcp",
+                "headers": {"Authorization": f"Bearer {self.HEADER}"},
+            },
         )
-        self.assertIn(
-            add
-            + ["planted-stdio", "--transport", "stdio", "--env", f"PLANTED_KEY={self.ENV}"]
-            + ["--scope", "user", "--", "npx", "-y", "planted-server"],
-            calls,
-        )
-        self.assertIn("plain-http", [c[3] for c in calls])
-        self.assertIn("3 MCP server(s) added", status)
+        # Linux runs the command itself, not through cmd /c.
+        self.assertEqual(s["planted-stdio"]["command"], "npx")
+        self.assertEqual(s["planted-stdio"]["args"], ["-y", "planted-server"])
+        self.assertEqual(s["planted-stdio"]["env"], {"PLANTED_KEY": self.ENV})
+        self.assertEqual(s["plain-http"]["url"], "https://example.invalid/plain")
+        self.assertEqual(s["percent-http"]["headers"]["Authorization"], self.REWRITTEN)
+        self.assertEqual(s["untyped-http"]["type"], "http")
+        self.assertIn("5 MCP server(s) added", status)
+
+    def test_leaves_a_server_claude_refuses_or_with_a_name_it_cannot_take_to_do_by_hand(self):
+        ctx = self.ctx(self.make_copy("with"))
+        calls, _, _ = self.claude_step(ctx)
+        self.assertNotIn("bad name&", [c[3] for c in calls])
+        self.assertIn("refused-http", self.by_hand(ctx))
+        self.assertIn("bad name&", self.by_hand(ctx))
 
     WINDOWS_ONLY = ["windows-shell", "windows-script", "windows-drive", "windows-path"]
 
@@ -835,7 +860,7 @@ class McpServerTests(UnpackedCopyCase):
         ctx = self.ctx(self.make_copy("with"))
         calls, _, _ = self.claude_step(ctx)
         self.assertEqual([c[3] for c in calls if c[3] in self.WINDOWS_ONLY], [])
-        self.assertEqual(self.by_hand(ctx), self.WINDOWS_ONLY)
+        self.assertEqual(self.by_hand(ctx), ["refused-http", "bad name&", *self.WINDOWS_ONLY])
 
     def test_prints_neither_value_nor_a_commands_arguments_even_in_a_dry_run(self):
         _, out, _ = self.claude_step(self.ctx(self.make_copy("with"), dry_run=True))
@@ -844,12 +869,22 @@ class McpServerTests(UnpackedCopyCase):
         self.assertNotIn(self.HEADER, out)
         self.assertNotIn(self.ENV, out)
         self.assertNotIn("planted-server", out)
+        self.assertNotIn("100%", out)
+        self.assertIn(
+            "claude mcp add-json planted-stdio --scope user: stdio npx (2 argument(s) not shown)"
+            " (with 1 header and env value(s), not shown)",
+            out,
+        )
 
     def test_adds_only_the_servers_with_no_values_withheld_from_the_redacted_copy(self):
         ctx = self.ctx(self.make_copy("without", secrets=False))
         calls, _, _ = self.claude_step(ctx)
-        self.assertEqual([c[3] for c in calls], ["plain-http"])
-        self.assertEqual(self.by_hand(ctx), ["planted-http", "planted-stdio", *self.WINDOWS_ONLY])
+        self.assertEqual([c[3] for c in calls], ["plain-http", "untyped-http", "refused-http"])
+        self.assertEqual(
+            self.by_hand(ctx),
+            ["planted-http", "planted-stdio", "percent-http", "refused-http", "bad name&"]
+            + self.WINDOWS_ONLY,
+        )
 
 
 class RunnerTests(unittest.TestCase):
