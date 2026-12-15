@@ -11,7 +11,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 | `Catalog-InstalledApps.ps1` | old PC | Lists installed, Store and portable apps and runs `winget export`. |
 | `Export-Settings.ps1` | old PC | Writes `settings\`: PATH, env vars (secrets withheld), Windows preferences, drive layout, hardware, dev config and package lists, VS Code, Terminal, Claude Code, Codex, startup apps, and `settings\dev\repos.md` (work not in git). |
 | `Set-WindowsPreferences.ps1` | both | Captures and applies Explorer, taskbar, theme, input, Game Bar, power plan, time zone, long paths, Developer Mode and optional features. |
-| `Backup-Extras.ps1` | old PC | Archives Your files (Desktop, Documents, Pictures, Music, Videos, Downloads), app data, files cloud backups skip, dev extras and Docker volumes to `<migrationRoot>\extras`, leaving out what the plan turns off. |
+| `Backup-Extras.ps1` | old PC | Archives Your files (Desktop, Documents, Pictures, Music, Videos, Downloads), app data, files cloud backups skip, dev extras and Docker volumes to `<migrationRoot>\extras`, and the Wi-Fi networks with their keys when asked (a Back up that includes passwords and keys asks), leaving out what the plan turns off. |
 | `Save-Drivers.ps1` | old PC, elevated | Exports every third-party driver to `<migrationRoot>\drivers`, including network drivers. |
 | `Measure-Backup.ps1` | old PC | Looks through this PC for what a Back up would hold, with sizes, and archives nothing. Hopover's **Back up** runs it for you. |
 | `Show-RestorePlan.ps1` | both | A page in your browser to look through the exports and untick anything you don't want restored. Saves `restore-plan.json`. |
@@ -19,7 +19,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 | `Restore.ps1` | new Windows | Does the scriptable setup. Run it once elevated and once normally; every step is safe to rerun. |
 | `Restore-Backup.ps1` | new Windows | Restores a Backup in one go, with one administrator prompt: runs `Restore.ps1` elevated, then normally, then elevated again for app data under Program Files. Hopover's **Restore** runs it for you. |
 | `hopover.sh` | Linux | Paste `bash "<Hopover folder>/hopover.sh"` into a terminal: Hopover's page in your browser, with **Back up** and **Restore** on Linux. It asks for your sudo password once, restores a Backup it finds (or one you choose) with `restore_linux.py`, and keeps the to-do list it leaves. **Back up** there shows the groups it found on this Linux PC to turn off, and **Customize…** every item, then makes a Backup with `linux/backup_job.py`, leaving out the dev folders, SSH keys and Docker volumes the plan turns off. |
-| `linux/restore-linux.sh` | Linux | Installs Linux equivalents of your apps and restores dev config, repos and extras. |
+| `linux/restore-linux.sh` | Linux | Adds your Wi-Fi networks, installs Linux equivalents of your apps and restores dev config, repos and extras. |
 
 ## Days before
 
@@ -40,7 +40,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 3. `Export-Settings.ps1`
 4. `Backup-Extras.ps1`. It must end without "Needs attention".
 5. From an elevated prompt, `Save-Drivers.ps1`.
-6. Optional: `Show-RestorePlan.ps1` to untick apps, repos, settings or anything else you don't want back. Save the plan. The Backup leaves out the folders of Your files, app data, dev folders, Docker volumes and drivers it turns off, so the new PC can't have them back.
+6. Optional: `Show-RestorePlan.ps1` to untick apps, repos, settings or anything else you don't want back. Save the plan. The Backup leaves out the folders of Your files, app data, dev folders, Docker volumes, Wi-Fi networks and drivers it turns off, so the new PC can't have them back.
 7. Commit and push the data folder (and the tool, if you changed it).
 8. Wait for the cloud backup to upload the new archives on the migration drive.
 9. Make a Backup (`New-Backup.ps1 -Destination <a drive you keep>`, or **Back up** in `Hopover.cmd`, where you can also turn groups off or **Customize…** the plan), and copy it anywhere else you want a copy.
@@ -67,9 +67,9 @@ With a Backup, Hopover's page does steps 2 to 4 in one go, after step 1: get Hop
    ```
    Optional: `.\Show-RestorePlan.ps1` to check or change the plan. **Preview restore** shows what will happen.
    With a Backup, give every `.\Restore.ps1` below `-Backup "<path>\<name>.hopover.7z"`: each run asks for its password (if it has one), and they all share one unpacked copy, which you delete once the restore is finished (the run tells you where it is, and **I'm done** on Hopover's page deletes it for you).
-3. **Elevated** PowerShell in the tool folder: `.\Restore.ps1`. This runs drivers, drive letters, machine preferences and Windows features, Chocolatey, machine env vars and hosts. When a step needs Windows to restart (a driver, a Windows feature or an installer), the run stops after it and says so: restart, then run it again.
-4. **Normal** PowerShell: `.\Restore.ps1`. This runs winget apps, Your files, preferences, env vars and PATH, git config, cloning repos, dev extras, dev packages, VS Code, Terminal, Claude Code, Codex, app data and Docker volumes. An installer that needs a restart stops it the same way.
-5. Work through the "Still to do by hand" list it prints: sign-ins, skills, the apps winget can't install, and, from a Backup without passwords and keys, secrets from your password manager and `npm login`.
+3. **Elevated** PowerShell in the tool folder: `.\Restore.ps1`. This runs drivers, Wi-Fi networks, drive letters, machine preferences and Windows features, Chocolatey, machine env vars and hosts. When a step needs Windows to restart (a driver, a Windows feature or an installer), the run stops after it and says so: restart, then run it again.
+4. **Normal** PowerShell: `.\Restore.ps1`. This runs Wi-Fi networks (any the elevated run didn't add), winget apps, Your files, preferences, env vars and PATH, git config, cloning repos, dev extras, dev packages, VS Code, Terminal, Claude Code, Codex, app data and Docker volumes. An installer that needs a restart stops it the same way.
+5. Work through the "Still to do by hand" list it prints: sign-ins, skills, the apps winget can't install, Wi-Fi networks Windows didn't take, and, from a Backup without passwords and keys, secrets from your password manager and `npm login`. With no working Wi-Fi adapter yet, install its driver: on Hopover's page, the Wi-Fi item then has **Wi-Fi works now, finish it**, which adds your networks.
 6. Launch apps whose data needs their folder to exist (Windows Terminal, Stream Deck, SimHub, games, Docker Desktop). On Hopover's page, each one's to-do item then has **I've opened it, finish it**, which runs just that step again. From the command line, run steps 3 and 4 again instead: every step is safe to run again, and what's already there is left alone.
 7. Sign in to your dev services (`az login`, `gh auth login`, cloud CLIs, Claude Code, Codex, Docker Hub).
 8. Compare startup apps against `settings\windows\startup-apps.md`.
