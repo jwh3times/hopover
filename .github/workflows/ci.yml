@@ -61,9 +61,27 @@ jobs:
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run shellcheck hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh
-      - run: for f in hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh; do bash -n "$f"; done
+      - run: uv run shellcheck hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh .github/build-release-zip.sh
+      - run: for f in hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh .github/build-release-zip.sh; do bash -n "$f"; done
       - run: uv run python -m unittest discover -s linux/tests -v
+      # The release zip as the release workflow builds it, from this commit: the pinned 7zr.exe
+      # and its notice in lib/, no development files; and a 7zr.exe the pin doesn't match refused.
+      - name: Release zip
+        run: |
+          bash .github/build-release-zip.sh fetch "$RUNNER_TEMP/7zr"
+          bash .github/build-release-zip.sh zip HEAD 0.0.0-ci "$RUNNER_TEMP/hopover.zip" "$RUNNER_TEMP/7zr/7zr.exe"
+          bash .github/build-release-zip.sh check "$RUNNER_TEMP/hopover.zip" 0.0.0-ci
+          zeros=0000000000000000000000000000000000000000000000000000000000000000
+          sed "s/\"sha256\": \"[0-9a-f]*\"/\"sha256\": \"$zeros\"/" lib/7zip.json > "$RUNNER_TEMP/bad-pin.json"
+          if HOPOVER_7ZIP_PIN="$RUNNER_TEMP/bad-pin.json" bash .github/build-release-zip.sh fetch "$RUNNER_TEMP/bad"; then
+            echo "::error::a 7zr.exe that doesn't match the pin was accepted"; exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/bad/7zr.exe"
+          echo tampered > "$RUNNER_TEMP/fake.exe"
+          if bash .github/build-release-zip.sh zip HEAD 0.0.0-ci "$RUNNER_TEMP/fake.zip" "$RUNNER_TEMP/fake.exe"; then
+            echo "::error::a zip was built with a 7zr.exe the pin doesn't match"; exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/fake.zip"
       - name: Unit tests on Python 3.10, the floor
         run: uv run --isolated --no-project --python 3.10 python -m unittest discover -s linux/tests -v
 

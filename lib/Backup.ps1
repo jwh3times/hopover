@@ -8,11 +8,21 @@ function Get-SevenZipPin {
     return Get-Content -LiteralPath (Join-Path $PSScriptRoot '7zip.json') -Raw | ConvertFrom-Json
 }
 
-# The path of a 7zr.exe whose SHA-256 matches the pin, downloading it into the cache
-# (%LOCALAPPDATA%\Hopover\bin by default) when it isn't there or no longer matches.
-# A download whose hash differs is deleted and refused: nothing that fails the check is ever run.
-function Get-SevenZip([string]$CacheDir, $Pin) {
+# The path of a 7zr.exe whose SHA-256 matches the pin: the one the release zip carries beside
+# this file (lib\7zr.exe, -BundleDir), so a PC with no network yet can open a Backup; else the
+# cached one (%LOCALAPPDATA%\Hopover\bin by default, -CacheDir), downloaded into the cache when it
+# isn't there or no longer matches. A copy whose hash differs, bundled or downloaded, is refused:
+# nothing that fails the check is ever run.
+function Get-SevenZip([string]$CacheDir, $Pin, [string]$BundleDir = $PSScriptRoot) {
     if (-not $Pin) { $Pin = Get-SevenZipPin }
+    $refused = ''
+    $bundled = Join-Path $BundleDir '7zr.exe'
+    if (Test-Path -LiteralPath $bundled) {
+        $hash = (Get-FileHash -LiteralPath $bundled -Algorithm SHA256).Hash
+        if ($hash -eq $Pin.sha256) { return $bundled }
+        $refused = "Refused $bundled`: its SHA-256 is $hash, not the pinned $($Pin.sha256)."
+        Write-Warning "$refused Using a downloaded 7zr.exe instead."
+    }
     if (-not $CacheDir) { $CacheDir = Join-Path (Split-Path -Parent (Get-OptionsPath)) 'bin' }
     $exe = Join-Path $CacheDir "7zr-$($Pin.version).exe"
     if ((Test-Path -LiteralPath $exe) -and (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $Pin.sha256) { return $exe }
@@ -23,7 +33,11 @@ function Get-SevenZip([string]$CacheDir, $Pin) {
         # Windows PowerShell 5.1 on an older .NET may not offer TLS 1.2 unless asked.
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $ProgressPreference = 'SilentlyContinue'
-        Invoke-WebRequest -Uri $Pin.url -OutFile $part -UseBasicParsing
+        try { Invoke-WebRequest -Uri $Pin.url -OutFile $part -UseBasicParsing }
+        catch {
+            if (-not $refused) { throw }
+            throw "$refused And downloading $($Pin.url) failed: $($_.Exception.Message)"
+        }
         $hash = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash
         if ($hash -ne $Pin.sha256) {
             throw "Refused $($Pin.url): its SHA-256 is $hash, not the pinned $($Pin.sha256)."

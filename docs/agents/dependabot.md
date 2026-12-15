@@ -49,7 +49,7 @@ runs `linux/backup.py` in `tests/Backup.Tests.ps1`, installs the two modules, th
 - The `[tool.ruff]` sections of `pyproject.toml` (`select = ["E", "F", "I", "B", "UP", "SIM"]`,
   `target-version = "py310"`, the ignores with their reasons).
 - The Python in `linux/` (`restore_linux.py`, `hopover_server.py` and the modules beside them), `linux/tests/`, and
-  the shell scripts: `hopover.sh`, `linux/restore-linux.sh`, `linux/bootstrap.sh` and `linux/tests/check-hopover-sh.sh`.
+  the shell scripts: `hopover.sh`, `linux/restore-linux.sh`, `linux/bootstrap.sh`, `linux/tests/check-hopover-sh.sh` and `.github/build-release-zip.sh`.
 - The `with:` inputs in `ci.yml` and `release.yml`.
 
 ## Grounding facts
@@ -66,7 +66,7 @@ runs `linux/backup.py` in `tests/Backup.Tests.ps1`, installs the two modules, th
 - **ruff bump:** run `uv run ruff check .` and `uv run ruff format --check .`; cite the rule or
   style change against `[tool.ruff]`. A formatter change is fixed in the same PR with
   `uv run ruff format .`, which must change no behaviour.
-- **shellcheck-py bump:** run `uv run shellcheck hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh`; a new warning names its
+- **shellcheck-py bump:** run `uv run shellcheck hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh .github/build-release-zip.sh`; a new warning names its
   `SC` code, which the fix or a `# shellcheck disable=SCxxxx` comment with a reason addresses.
 - **GitHub Actions major:** NEEDS EFFORT only when a removed or renamed input, or a changed default,
   reaches a `with:` input; name the step. The inputs in use: `actions/checkout` (`fetch-depth: 0`,

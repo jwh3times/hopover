@@ -2,8 +2,9 @@ name: Release
 
 # Every merge to main is a release: `tag` stamps the changelog and tags the merge commit
 # v<major>.<minor>.<build> (`Scheme: stamp-on-tag`, docs/adr/0001-stamp-changelog-on-tag.md), then
-# creates a GitHub Release with the tool attached as hopover-<version>.zip. Nothing deploys:
-# people clone the repository or download that zip.
+# creates a GitHub Release with the tool attached as hopover-<version>.zip, built by
+# .github/build-release-zip.sh with the pinned 7zr.exe in lib/, so a PC with no network yet can
+# open a Backup. Nothing deploys: people clone the repository or download that zip.
 #
 # `tag` runs `scripts/stamp-changelog.mjs`, which walks main's first-parent history back to the
 # newest three-part tag and, for each untagged merge, oldest first, builds its dated CHANGELOG.md
@@ -59,6 +60,11 @@ jobs:
         with:
           node-version-file: .nvmrc
 
+      # Before any tag is pushed: a 7zr.exe that doesn't match lib/7zip.json fails the run here,
+      # with nothing pushed or published, and the next merge's run releases this one's too.
+      - name: Fetch the pinned 7zr.exe
+        run: bash .github/build-release-zip.sh fetch "$RUNNER_TEMP/7zr"
+
       - name: Stamp the changelog and push the tags
         id: stamp
         env:
@@ -93,8 +99,9 @@ jobs:
           cat "$RUNNER_TEMP/push.log" >&2
           echo "result=released" >> "$GITHUB_OUTPUT"
 
-      # Each Release carries the tool as `git archive` exports the tagged merge: .gitattributes
-      # marks the development and agent files export-ignore, so the zip holds what a user runs.
+      # Each Release carries the tool as `git archive` exports the tagged merge (.gitattributes
+      # marks the development and agent files export-ignore, so the zip holds what a user runs),
+      # with the 7zr.exe fetched above at lib/7zr.exe, checked against the tag's own pin.
       - name: Create GitHub Releases
         if: steps.stamp.outputs.result == 'released'
         env:
@@ -104,7 +111,8 @@ jobs:
           while read -r tag sha; do
             version="${tag#v}"
             zip="$RUNNER_TEMP/hopover-${version}.zip"
-            git archive --format=zip --prefix="hopover-${version}/" --output="$zip" "$tag"
+            bash .github/build-release-zip.sh zip "$tag" "$version" "$zip" "$RUNNER_TEMP/7zr/7zr.exe"
+            bash .github/build-release-zip.sh check "$zip" "$version"
             gh release create "$tag" "$zip" \
               --verify-tag \
               --title "Hopover ${version}" \

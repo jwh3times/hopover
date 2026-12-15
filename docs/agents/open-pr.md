@@ -7,8 +7,8 @@
 - Repo root: `uv run ruff format --check .`, only when a `*.py` file or `pyproject.toml` changed,
   fixed by `uv run ruff format .`.
 - Repo root: `uv run ruff check .`, only when a `*.py` file or `pyproject.toml` changed.
-- Repo root: `uv run shellcheck hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh`,
-  then `for f in hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh; do bash -n "$f"; done`,
+- Repo root: `uv run shellcheck hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh .github/build-release-zip.sh`,
+  then `for f in hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh .github/build-release-zip.sh; do bash -n "$f"; done`,
   only when a `*.sh` file changed.
 - Repo root: `uv run python -m unittest discover -s linux/tests`, only when `linux/`, `catalog/`,
   `tests/api-cases.json` or `ui/index.html` changed (`linux/tests/test_api.py` runs the API cases

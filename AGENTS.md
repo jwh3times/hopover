@@ -55,8 +55,8 @@ powershell -NoProfile -File tests/Invoke-PowerShellChecks.ps1   # parse, PSScrip
 pwsh -NoProfile -File tests/Invoke-PowerShellChecks.ps1         # the same in PowerShell 7
 uv sync --frozen                                                # ruff and shellcheck, pinned in uv.lock
 uv run ruff check . && uv run ruff format --check .             # Python lint and format
-uv run shellcheck hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh
-for f in hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh; do bash -n "$f"; done
+uv run shellcheck hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh .github/build-release-zip.sh
+for f in hopover.sh linux/restore-linux.sh linux/bootstrap.sh linux/tests/check-hopover-sh.sh .github/build-release-zip.sh; do bash -n "$f"; done
 uv run python -m unittest discover -s linux/tests               # linux/ unit tests (test_api.py's server tests skip off Linux)
 uv run --isolated --no-project --python 3.10 python -m unittest discover -s linux/tests   # the same on the 3.10 floor
 node scripts/sync-agents.mjs --check     # agent config is in sync
