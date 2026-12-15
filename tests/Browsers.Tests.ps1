@@ -76,15 +76,15 @@ BeforeAll {
         $local = if (Test-Path -LiteralPath $state) { Read-JsonFile $state } else { [pscustomobject]@{ profile = [pscustomobject]@{ info_cache = [pscustomobject]@{} } } }
         $local.profile.info_cache | Add-Member -NotePropertyName $Dir -NotePropertyValue ([pscustomobject]@{ name = $Name }) -Force
         Write-Json $state $local
-        $profile = Join-Path $UserData $Dir
-        if ($Bookmarks) { Write-Json (Join-Path $profile 'Bookmarks') $Bookmarks }
-        foreach ($f in 'Cookies', 'Login Data', 'History', 'Web Data') { Write-Text (Join-Path $profile $f) 'never in a Backup' }
+        $profileDir = Join-Path $UserData $Dir
+        if ($Bookmarks) { Write-Json (Join-Path $profileDir 'Bookmarks') $Bookmarks }
+        foreach ($f in 'Cookies', 'Login Data', 'History', 'Web Data') { Write-Text (Join-Path $profileDir $f) 'never in a Backup' }
         $settings = [ordered]@{}
         foreach ($e in $Extensions) {
             $manifest = [ordered]@{ manifest_version = 3; version = '1.2.3'; name = $e.Name }
             if ($e.Store -eq 'chrome') { $manifest.update_url = 'https://clients2.google.com/service/update2/crx' }
             if ($e.Store -eq 'edge') { $manifest.update_url = 'https://edge.microsoft.com/extensionwebstorebase/v1/crx' }
-            $dir = Join-Path $profile "Extensions\$($e.Id)\1.2.3_0"
+            $dir = Join-Path $profileDir "Extensions\$($e.Id)\1.2.3_0"
             if ($e.Locale) {
                 $manifest.name = '__MSG_appName__'
                 $manifest.default_locale = 'en'
@@ -93,7 +93,7 @@ BeforeAll {
             Write-Json (Join-Path $dir 'manifest.json') $manifest
             $settings[$e.Id] = [ordered]@{ location = 1; from_webstore = ($e.Store -eq 'chrome'); was_installed_by_default = [bool]$e.Default }
         }
-        Write-Json (Join-Path $profile 'Secure Preferences') @{ extensions = @{ settings = $settings } }
+        Write-Json (Join-Path $profileDir 'Secure Preferences') @{ extensions = @{ settings = $settings } }
     }
 
     # A Firefox folder (profiles.ini beside Profiles\) with a profile: its daily bookmark backups
@@ -106,17 +106,17 @@ BeforeAll {
         $rel = "Profiles/x$n.$Name"
         $text += "`r`n[Profile$n]`r`nName=$Name`r`nIsRelative=1`r`nPath=$rel`r`n"
         Write-Text $ini $text
-        $profile = Join-Path $Firefox $rel.Replace('/', '\')
-        New-Item -ItemType Directory -Path (Join-Path $profile 'bookmarkbackups') -Force | Out-Null
+        $profileDir = Join-Path $Firefox $rel.Replace('/', '\')
+        New-Item -ItemType Directory -Path (Join-Path $profileDir 'bookmarkbackups') -Force | Out-Null
         foreach ($d in $BackupDates) {
             $json = ConvertTo-Json -Depth 30 -Compress -InputObject $Bookmarks
-            [IO.File]::WriteAllBytes((Join-Path $profile "bookmarkbackups\bookmarks-$($d)_3_abcdef==.jsonlz4"), (ConvertTo-MozLz4 $json))
+            [IO.File]::WriteAllBytes((Join-Path $profileDir "bookmarkbackups\bookmarks-$($d)_3_abcdef==.jsonlz4"), (ConvertTo-MozLz4 $json))
         }
         $list = @(foreach ($a in $Addons) {
                 [ordered]@{ id = $a.Id; type = $(if ($a.Type) { $a.Type } else { 'extension' }); location = $a.Location; defaultLocale = [ordered]@{ name = $a.Name } }
             })
-        Write-Json (Join-Path $profile 'extensions.json') ([ordered]@{ schemaVersion = 36; addons = $list })
-        foreach ($f in 'cookies.sqlite', 'logins.json', 'key4.db', 'places.sqlite') { Write-Text (Join-Path $profile $f) 'never in a Backup' }
+        Write-Json (Join-Path $profileDir 'extensions.json') ([ordered]@{ schemaVersion = 36; addons = $list })
+        foreach ($f in 'cookies.sqlite', 'logins.json', 'key4.db', 'places.sqlite') { Write-Text (Join-Path $profileDir $f) 'never in a Backup' }
     }
 
     function New-Pc {
@@ -332,9 +332,12 @@ Describe 'Browsers and printers put back by the Windows restore' {
     BeforeAll {
         # An old PC with Chrome (main profile, one extension), Edge (a second profile) and Firefox
         # (one add-on), backed up; then a new PC's Documents and its browsers.
-        function New-Restore {
+        # -AccountOnly: Chrome's main profile keeps its bookmarks only in its account's file.
+        function New-Restore([switch]$AccountOnly) {
             $old = New-Pc
-            New-ChromiumProfile $old.Roots.chrome 'Default' 'Person 1' -Extensions @(@{ Id = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; Name = 'Tab Tamer'; Store = 'chrome' })
+            $own = if ($AccountOnly) { $null } else { $script:ChromeBookmarks }
+            New-ChromiumProfile $old.Roots.chrome 'Default' 'Person 1' -Bookmarks $own -Extensions @(@{ Id = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; Name = 'Tab Tamer'; Store = 'chrome' })
+            if ($AccountOnly) { Write-Json (Join-Path $old.Roots.chrome 'Default\AccountBookmarks') $script:ChromeBookmarks }
             New-ChromiumProfile $old.Roots.edge 'Profile 1' 'Work'
             New-FirefoxProfile $old.Roots.firefox 'default-release' -Addons @(@{ Id = 'blocker@example.org'; Name = 'Ad Blocker'; Location = 'app-profile' })
             $null = Invoke-BrowsersBackup $old
@@ -415,6 +418,15 @@ Describe 'Browsers and printers put back by the Windows restore' {
         $result = Invoke-Restore $r
         (Get-FileHash -LiteralPath $mine).Hash | Should -Be $before
         Get-Codes $result.Todo | Should -Contain 'todo-browser-bookmarks|Chrome'
+    }
+
+    It 'imports no profile whose bookmarks are only in its account, and saves them as a file' -Skip:$ElevatedAtDiscovery {
+        $r = New-Restore -AccountOnly
+        $result = Invoke-Restore $r
+        Test-Path -LiteralPath (Join-Path $r.Chrome 'Default\Bookmarks') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $r.Saved 'Chrome - Person 1\bookmarks.html') | Should -BeTrue
+        Get-Codes $result.Todo | Should -Contain 'todo-browser-bookmarks|Chrome'
+        $result.Out | Should -Match 'browsers\s+imported 0 profile'
     }
 
     It 'imports into a profile that has no bookmarks yet' -Skip:$ElevatedAtDiscovery {
