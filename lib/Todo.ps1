@@ -110,8 +110,8 @@ function Save-RestoreTodo([string]$Backup, [string]$Copy, $Items, [string]$Step,
 # Is $Folder a copy Hopover unpacked, inside its restore folder? Only such a folder is ever deleted.
 function Test-UnpackedCopy([string]$Folder) {
     if (-not $Folder -or -not (Test-Path -LiteralPath (Join-Path $Folder '.hopover-unpacked.json') -PathType Leaf)) { return $false }
-    $root = (Get-RestoreRoot).TrimEnd('\') + '\'
-    try { $full = [IO.Path]::GetFullPath($Folder) } catch { return $false }
+    # Both written out the same way: GetFullPath writes a short 8.3 name (RUNNER~1) out in full.
+    try { $root = [IO.Path]::GetFullPath((Get-RestoreRoot)).TrimEnd('\') + '\'; $full = [IO.Path]::GetFullPath($Folder) } catch { return $false }
     return $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -and $full.Length -gt $root.Length
 }
 

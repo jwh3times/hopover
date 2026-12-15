@@ -195,6 +195,17 @@ Describe 'Remove-RestoreCopy' {
         Test-UnpackedCopy (New-Copy 'Laptop') | Should -BeTrue -Because 'a copy inside it is Hopover''s'
     }
 
+    It 'knows its own copy when the per-user folder is written with short 8.3 names' {
+        # GitHub's runners have TEMP and LOCALAPPDATA as C:\Users\RUNNER~1\...; GetFullPath writes
+        # a short name out in full, so the restore folder has to be compared written out too.
+        $long = Join-Path $TestDrive ('long-named-appdata-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $long | Out-Null
+        $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($long).ShortPath
+        if ($short -eq $long) { Set-ItResult -Skipped -Because 'this volume makes no 8.3 names'; return }
+        $env:LOCALAPPDATA = $short
+        Test-UnpackedCopy (New-Copy 'Laptop') | Should -BeTrue
+    }
+
     It 'keeps the copy when the same Backup''s Restore records it again' {
         $copy = New-Copy 'Laptop'
         [void](Save-RestoreTodo 'E:\Laptop.hopover.7z' $copy @((New-TodoItem 'todo-claude' 'Claude')))
