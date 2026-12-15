@@ -146,7 +146,7 @@ function Sync-Job([string]$Dir) {
     }
     $status = Get-JobStatusFromEvents (Read-JobEvents $events).Events
     $summary = [ordered]@{ id = $job.id; kind = $job.kind; status = $status; started = $job.started; name = $job.name; destination = $job.destination }
-    if ($job.kind -in 'restore', 'open') { $summary.backup = $job.backup }
+    if ($job.kind -in $CopyJobKinds) { $summary.backup = $job.backup }
     $summary
 }
 
@@ -180,17 +180,26 @@ function Get-ScanSource {
     return @{ DataDir = (Join-Path $scan 'data'); MigrationRoot = $scan; DevRoot = (Expand-ConfigPath $options.devRoot); PlanPath = (Join-Path $data 'restore-plan.json'); Config = $options }
 }
 
-# The Backup Open unpacked last, while its copy is whole: { Name; Path; Copy }, or $null. One is
-# open at a time; a Restore of another Backup, or I'm done, deletes its copy, and it's open no more.
+# The Backup Open unpacked last, while its copy is whole and still holds it: { Name; Path; Copy },
+# or $null. One is open at a time. An Open the password stopped, or a Restore that stopped or
+# failed, leaves the one before it open; a Restore that ran (or waits for a restart) closes it, as
+# do I'm done and a Restore of another Backup, which delete its copy.
 function Get-OpenBackup {
-    # The newest Open that worked: one the password stopped leaves the one before it open.
-    foreach ($dir in @(Get-JobDirs | Where-Object { (Read-Job $_).kind -eq 'open' })) {
-        if ((Sync-Job $dir).status -ne 'finished') { continue }
-        $path = [string](Read-Job $dir).backup
+    foreach ($dir in @(Get-JobDirs | Where-Object { (Read-Job $_).kind -in $CopyJobKinds })) {
+        $job = Read-Job $dir
+        $status = (Sync-Job $dir).status
+        if ($job.kind -eq 'restore') {
+            if ($status -in 'running', 'finished', 'restart') { return $null }
+            continue
+        }
+        if ($status -ne 'finished') { continue }
+        $path = [string]$job.backup
         $copy = Get-UnpackFolder $path
         $marker = $null
         if (Test-UnpackedCopy $copy) { try { $marker = Read-JsonFile (Join-Path $copy '.hopover-unpacked.json') } catch { } }
-        if ($marker -and $marker.complete) { return [pscustomobject]@{ Name = (Get-BackupName $path); Path = $path; Copy = $copy } }
+        # Two Backups of the same name share a copy's folder: it must hold this one.
+        $holds = $marker -and $marker.complete -and [string]::Equals([string]$marker.from, $path, [StringComparison]::OrdinalIgnoreCase)
+        if ($holds) { return [pscustomobject]@{ Name = (Get-BackupName $path); Path = $path; Copy = $copy } }
         return $null
     }
     return $null
@@ -350,8 +359,6 @@ function Start-RestoreProcess([string]$Path, [string]$Code, $Details, [string[]]
     return $dir
 }
 
-# A Restore from the page: Restore-Backup.ps1, the password on its standard input. It checks the
-# password itself, so a big Backup's check doesn't hold up the page.
 # The Backup a Restore or an Open names: its whole path, or $null once an error is sent.
 function Resolve-RequestedBackup($Ctx, $Body) {
     $path = [Environment]::ExpandEnvironmentVariables(([string]$Body.path).Trim().Trim('"'))
@@ -376,6 +383,9 @@ function Start-OpenJob($Ctx, $Body) {
     Send-Json $Ctx @{ job = (Sync-Job $dir) }
 }
 
+# A Restore from the page: Restore-Backup.ps1, the password on its standard input. It checks the
+# password itself, so a big Backup's check doesn't hold up the page. The open Backup restores from
+# its copy, with no password.
 function Start-RestoreJob($Ctx, $Body) {
     if (Get-ActiveJob) { Send-Error $Ctx 409 'job-running'; return }
     if (Get-RestartWaiting) { Send-Error $Ctx 409 'restart-waiting'; return }
@@ -585,16 +595,16 @@ function Set-HopoverConfirmed($Ctx, $Body) {
 function Set-HopoverTodo($Ctx, $Body) {
     $active = Get-ActiveJob
     # A Restore waiting for a restart carries on from the copy too.
-    $restoring = [bool]($active -and $active.kind -eq 'restore') -or [bool](Get-RestartWaiting)
+    $restoring = [bool]($active -and $active.kind -in $CopyJobKinds) -or [bool](Get-RestartWaiting)
     if (-not (Set-TodoItem ([string]$Body.id) ($Body.done -eq $true) -KeepCopy:$restoring)) { Send-Error $Ctx 404 'todo-not-found'; return }
     Send-Json $Ctx @{ todo = (Get-TodoState) }
 }
 
 # I'm done: deletes the unpacked copy, which holds the Backup's files unencrypted. Not while a
-# Restore runs from it.
+# Restore runs from it, or an Open unpacks it.
 function Complete-HopoverRestore($Ctx) {
     $active = Get-ActiveJob
-    if ($active -and $active.kind -eq 'restore') { Send-Error $Ctx 409 'job-running'; return }
+    if ($active -and $active.kind -in $CopyJobKinds) { Send-Error $Ctx 409 'job-running'; return }
     if (Get-RestartWaiting) { Send-Error $Ctx 409 'restart-waiting'; return }
     $problem = Remove-RestoreCopy
     if ($problem) { Send-Error $Ctx 500 'copy-not-removed' @{ reason = $problem }; return }
@@ -685,6 +695,8 @@ function Invoke-Request($Ctx) {
     # Customize: the latest scan's items, the plan, groups and the dry run (lib\Plan.ps1).
     if ($PlanRoutes.ContainsKey($path)) {
         if ($req.QueryString['over'] -eq 'backup') {
+            $active = Get-ActiveJob
+            if ($active -and $active.kind -in $CopyJobKinds) { Send-Error $Ctx 409 'job-running'; return }
             $source = Get-OpenBackupSource
             if (-not $source) { Send-Error $Ctx 404 'backup-not-open'; return }
         } else { $source = Get-ScanSource }

@@ -61,8 +61,9 @@ function Get-FolderBytes([string]$Path) {
 # The to-do list of a Restore of $Backup (its path) from the unpacked copy $Copy. $Items are the
 # passes' items ({ code, details, text }); one listed twice is kept once. An item already on the
 # list keeps its tick. With no $Items ($null) the list keeps the items it has: a Restore records
-# its copy as soon as it's unpacked, so a Restore that ends early still leaves it for I'm done.
-# The list names one copy: an earlier Restore's copy of another Backup is deleted here, since
+# its copy as soon as it's unpacked, so a Restore that ends early still leaves it for I'm done; an
+# Open records it the same way. Those items are kept only for the same Backup: another Backup's
+# items aren't this one's to finish. The list names one copy: an earlier Restore's copy of another Backup is deleted here, since
 # nothing would ever delete it otherwise (that Backup unpacks again if it's restored again).
 # With -Step, only that step ran again, in one pass (with administrator rights when -Elevated):
 # the other items stay as they were, and those that step left in that pass and leaves no more are
@@ -78,7 +79,8 @@ function Save-RestoreTodo([string]$Backup, [string]$Copy, $Items, [string]$Step,
     $ids = @{}
     $new = @{}
     foreach ($i in @($Items | Where-Object { $_ -and $_.code })) { $new[(Get-TodoId $i.code $i.details)] = $true }
-    if (($null -eq $Items -or $Step) -and $old) {
+    $sameBackup = $old -and $old.backup -and [string]::Equals([string]$old.backup.path, $Backup, [StringComparison]::OrdinalIgnoreCase)
+    if ((($null -eq $Items -and $sameBackup) -or $Step) -and $old) {
         foreach ($i in @($old.items | Where-Object { $_.id })) {
             $id = [string]$i.id
             $done = [bool]$i.done

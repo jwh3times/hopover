@@ -570,6 +570,8 @@
         },
         { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "openBackup": { "name": "Fixture PC", "path": "{backups}/Fixture PC.hopover.7z" }, "todo": { "copy": { "path": "{restore}/Fixture PC" } } } } },
         { "request": { "method": "GET", "path": "/api/data?over=backup" }, "expect": { "status": 200, "json": { "groups": [ { "id": "settings", "found": true, "state": "on" } ] } } },
+        { "request": { "method": "POST", "path": "/api/plan/group?over=backup", "body": { "group": "settings", "off": true } }, "expect": { "status": 200, "json": { "groups": [ { "id": "settings", "state": "off" } ], "planText": "*\"SkipSteps\"*" } }, "files": { "present": [ "{restore}/Fixture PC/data/restore-plan.json" ], "absent": [ "{data}/restore-plan.json" ] } },
+        { "request": { "method": "POST", "path": "/api/plan/group?over=backup", "body": { "group": "settings", "off": false } }, "expect": { "status": 200, "json": { "groups": [ { "id": "settings", "state": "on" } ] } } },
         {
           "request": { "method": "POST", "path": "/api/plan?over=backup", "body": { "SkipSteps": [], "Skip": { "extras": [ "app-fixture" ] } } },
           "expect": { "status": 200, "json": { "ok": true, "groups": [ { "id": "settings", "state": "some" } ] } },
@@ -606,6 +608,23 @@
         { "request": { "method": "POST", "path": "/api/restore/finish" }, "expect": { "status": 200 }, "files": { "absent": [ "{restore}/renamed" ] } },
         { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "openBackup": null } } },
         { "request": { "method": "GET", "path": "/api/data?over=backup" }, "expect": { "status": 404, "json": { "error": "backup-not-open" } } }
+      ]
+    },
+    {
+      "name": "refuses an Open, choosing over the open Backup and I'm done while a Restore runs from its copy, and a stopped one leaves it open",
+      "os": [ "windows" ],
+      "helper": "waits",
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/restore/open", "body": { "path": "{backups}/Fixture PC.hopover.7z", "password": "correct horse battery" } }, "expect": { "status": 200 }, "save": { "open": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{open}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" } } } },
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}/Fixture PC.hopover.7z", "steps": [ "{userstep}" ] } }, "expect": { "status": 200, "json": { "job": { "kind": "restore", "status": "running" } } }, "save": { "job": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "until": { "events": [ { "type": "step-started" } ] }, "expect": { "status": 200, "json": { "job": { "status": "running" } } } },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "openBackup": null } } },
+        { "request": { "method": "POST", "path": "/api/restore/open", "body": { "path": "{backups}/old/renamed.7z", "password": "correct horse battery" } }, "expect": { "status": 409, "json": { "error": "job-running" } }, "files": { "absent": [ "{restore}/renamed" ] } },
+        { "request": { "method": "GET", "path": "/api/data?over=backup" }, "expect": { "status": 409, "json": { "error": "job-running" } } },
+        { "request": { "method": "POST", "path": "/api/restore/finish" }, "expect": { "status": 409, "json": { "error": "job-running" } }, "files": { "present": [ "{restore}/Fixture PC/.hopover-unpacked.json" ] } },
+        { "request": { "method": "POST", "path": "/api/jobs/{job}/stop", "body": { "confirm": true } }, "expect": { "status": 200, "json": { "job": { "id": "{job}", "status": "stopped" } } } },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "openBackup": { "name": "Fixture PC" } } }, "files": { "present": [ "{restore}/Fixture PC/.hopover-unpacked.json" ] } }
       ]
     },
     {
