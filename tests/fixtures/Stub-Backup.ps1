@@ -1,6 +1,7 @@
 # A stand-in for New-Backup.ps1 in the page API tests: the same parameters and the password on
 # standard input, with events written the way New-Backup.ps1 writes them. HOPOVER_STUB says what
-# it does: "finishes" makes a pretend Backup file and ends; "waits" leaves a staging file and a
+# it does: "finishes" makes a pretend Backup file (and its copy, given -CopyTo) and ends;
+# "copy-fails" makes it and ends with its copy failed (copy-failed); "waits" leaves a staging file and a
 # part-written Backup behind, then waits to be stopped; "packed" finishes the Backup but waits
 # before saying so; "torn" leaves an event line half written; "slow" writes one in two halves,
 # seconds apart. Each records what it was given in
@@ -18,7 +19,8 @@ param(
     [string]$ScanDir,
     [string]$DataDir,
     [string]$EventLog,
-    [string]$AdminHelper
+    [string]$AdminHelper,
+    [string]$CopyTo
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,8 +29,9 @@ $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $root 'lib\Jobs.ps1')
 
 $line = [Console]::In.ReadLine()
-$received = [ordered]@{ commandLine = [Environment]::CommandLine; stdin = $line; steps = @($Steps); passwordsAndKeys = -not $NoPasswordsAndKeys; scanDir = $ScanDir }
+$received = [ordered]@{ commandLine = [Environment]::CommandLine; stdin = $line; steps = @($Steps); passwordsAndKeys = -not $NoPasswordsAndKeys; scanDir = $ScanDir; copyTo = $CopyTo }
 [IO.File]::WriteAllText((Join-Path (Split-Path -Parent $EventLog) 'received.json'), (ConvertTo-Json -InputObject $received), $Utf8)
+New-Item -ItemType Directory -Path $Destination -Force | Out-Null
 
 if ($env:HOPOVER_STUB -eq 'waits') {
     # Left behind before the step says it started: tests wait for that event, then look for these.
@@ -64,4 +67,15 @@ $file = Join-Path $Destination "$Name.hopover.7z"
 Set-Content -LiteralPath $file -Value 'a pretend Backup' -Encoding ASCII
 Add-JobEvent -Path $EventLog -Type 'item' -Code 'backup-file' -Details @{ path = $file; bytes = (Get-Item -LiteralPath $file).Length }
 Add-JobEvent -Path $EventLog -Type 'percent' -Percent 100
-Add-JobEvent -Path $EventLog -Type 'job-finished' -Ok $true -Code 'backup-made' -Details @{ path = $file; bytes = (Get-Item -LiteralPath $file).Length; pieces = 1; encrypted = $true }
+if ($env:HOPOVER_STUB -eq 'copy-fails') {
+    Add-JobEvent -Path $EventLog -Type 'job-finished' -Ok $false -Code 'copy-failed' -Details @{ path = $file; copy = (Join-Path $CopyTo "$Name.hopover.7z"); reason = 'the copy did not pass its test (damaged)' }
+    exit 1
+}
+$copies = @($file)
+if ($CopyTo) {
+    $copy = Join-Path $CopyTo "$Name.hopover.7z"
+    New-Item -ItemType Directory -Path $CopyTo -Force | Out-Null
+    Copy-Item -LiteralPath $file -Destination $copy
+    $copies += $copy
+}
+Add-JobEvent -Path $EventLog -Type 'job-finished' -Ok $true -Code 'backup-made' -Details @{ path = $file; bytes = (Get-Item -LiteralPath $file).Length; pieces = 1; encrypted = $true; copies = @($copies) }

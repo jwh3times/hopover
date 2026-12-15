@@ -140,6 +140,9 @@ table.summary tr.link:hover td { background: var(--hover); }
 .field > label.tick { display: inline-flex; gap: 6px; align-items: center; font-weight: 400; margin-bottom: 0; cursor: pointer; }
 .field input[type=text], .field input[type=password] { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.places { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.places .btn { font-size: 12.5px; padding: 4px 10px; text-align: left; }
+.places .btn small { display: block; color: var(--muted); font-size: 11.5px; }
 .row input[type=text], .row input[type=password] { flex: 1; min-width: 160px; }
 .warn { background: var(--differs-bg); color: var(--differs); border-radius: 8px; padding: 9px 12px; margin: 10px 0; }
 .error { background: var(--danger); color: #fff; border-radius: 8px; padding: 9px 12px; margin: 10px 0; }
@@ -632,8 +635,8 @@ window.addEventListener('beforeunload', e => { if (D && planJson() !== savedSnap
 const size = b => b == null ? '' : b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : b < 1024 ** 3 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${(b / 1024 ** 3).toFixed(2)} GB`;
 const MSG = {
   // what a Back up reports
-  'backup-started': d => `Backing up to ${d.destination}.`,
-  'backup-made': d => `Backup made: ${d.path} (${size(d.bytes)}${d.pieces > 1 ? `, in ${d.pieces} pieces` : ''}).` + (d.encrypted ? ' It is encrypted: without its password nobody can open it, including you.' : ''),
+  'backup-started': d => `Backing up to ${d.destination}${d.copyTo ? `, with a copy in ${d.copyTo}` : ''}.`,
+  'backup-made': d => `Backup made: ${d.path} (${size(d.bytes)}${d.pieces > 1 ? `, in ${d.pieces} pieces` : ''}).` + ((d.copies || []).length > 1 ? ` A copy, tested with the password: ${d.copies[1]}.` : '') + (d.encrypted ? ' It is encrypted: without its password nobody can open it, including you.' : ''),
   'backup-failed': d => `The Backup wasn't made: ${d.reason}`,
   'backup-file': d => `${d.path} (${size(d.bytes)})`,
   'admin-skipped': d => `${d.reason ? `Hopover couldn't get administrator rights (${d.reason})` : 'Administrator rights weren\'t given'}, so this Backup leaves out: ${(d.steps || []).join(', ')}. To include them, start the Back up again and choose Yes when Windows asks.`,
@@ -662,6 +665,16 @@ const MSG = {
   'destination-not-found': d => `${d.path} isn't there. Connect the drive, or choose another folder.`,
   'destination-not-whole': d => onLinux() ? `Give the whole folder, starting with /: for example /media/you/USB, not "${d.path}".` : `Give the whole folder, starting with its drive: for example E:\\ or E:\\Backups, not "${d.path}".`,
   'backup-exists': d => `There is already a Backup called "${d.name}" in ${d.path}. Choose another name.`,
+  'copy-same-place': d => `The copy needs a folder of its own, not the Backup's: ${d.path}.`,
+  'copy-not-supported': () => 'A second copy can only be saved on Windows for now.',
+  'copy-folder-missing': () => 'Choose where to save the copy, or untick Also save a copy to.',
+  'place-removable': () => 'USB drive',
+  'place-drive': () => 'Drive',
+  'place-synced': d => ({ onedrive: 'OneDrive', dropbox: 'Dropbox', 'google-drive': 'Google Drive' })[d.service] || 'Synced folder',
+  'place-free': d => `${size(d.bytes)} free`,
+  'place-pieces': () => 'saved in 4 GB pieces (FAT32)',
+  'place-uploads': () => 'kept once it has uploaded',
+  'place-wiped': () => 'you said you\'ll wipe this',
   'password-too-short': () => 'The password needs at least 8 characters.',
   'passwords-differ': () => 'The two passwords are different.',
   'confirm-needed': () => 'That needs a confirmation first.',
@@ -679,6 +692,8 @@ const MSG = {
   'step-extras': () => 'Archiving app data and other files',
   'step-drivers': () => 'Saving drivers',
   'step-pack': () => 'Packing and encrypting the Backup',
+  'step-copy': () => 'Copying the Backup and testing the copy',
+  'copy-failed': d => `The Backup is saved at ${d.path}, but its copy at ${d.copy} failed, so it was removed (${d.reason}). Copy the Backup there yourself, or back up again with another place for the copy.`,
   'last-job': d => `Last ${t('kind-' + d.kind)}, "${d.name}": ${{ finished: 'finished', failed: 'didn\'t finish', stopped: 'stopped', restart: 'waiting for Windows to restart' }[d.status] || d.status}.`,
   'working': d => `Working… ${d.percent}%. You can close this tab; opening Hopover again comes back here.`,
   'stop-title': d => `Stop the ${t('kind-' + d.kind)}?`,
@@ -1401,7 +1416,11 @@ function renderReady(job) {
     result);
   (async () => {
     await load();
-    picked = R && R.check ? [...R.check.copies] : R && R.lastBackup ? [R.lastBackup.path] : [];
+    // The last check's copies, unless a Back up finished since: then its copies, the second copy
+    // too, so one on a drive that's kept counts at once.
+    const last = R && R.lastBackup;
+    const newer = last && (!R.check || Date.parse(last.made) > Date.parse(R.check.checked));
+    picked = newer ? [...(last.copies || [last.path])] : R && R.check ? [...R.check.copies] : [];
     drawList();
     look();
     if (job) follow(job);
@@ -1478,23 +1497,55 @@ function renderBackupForm(values) {
   const show = el('button', { class: 'btn', 'aria-label': 'Show or hide the password', onclick: () => reveal(pw1.type === 'password') }, 'Show');
   const msg = el('div');
   const say = text => msg.replaceChildren(text ? el('div', { class: 'error' }, text) : '');
-  const choose = el('button', { class: 'btn', onclick: async () => {
-    choose.disabled = true;
-    try {
-      const r = await (await api('/api/pick-folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: dest.value }) })).json();
-      if (r.path) dest.value = r.path;
-      else if (r.picker === false) browseFolders(dest.value, null, p => { dest.value = p; });
-    }
-    catch (e) { say(e.message); }
-    finally { choose.disabled = false; }
-  } }, 'Choose…');
+  // Choose… for a save field: Windows' folder dialog, or the page's own browser where there's none.
+  const chooser = input => {
+    const b = el('button', { class: 'btn', onclick: async () => {
+      b.disabled = true;
+      try {
+        const r = await (await api('/api/pick-folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: input.value }) })).json();
+        if (r.path) input.value = r.path;
+        else if (r.picker === false) browseFolders(input.value, null, p => { input.value = p; });
+      }
+      catch (e) { say(e.message); }
+      finally { b.disabled = false; }
+    } }, 'Choose…');
+    return b;
+  };
+  const choose = chooser(dest);
+  // The places to save the server suggests (Windows only for now), under each save field.
+  const destPlaces = el('div', { class: 'places' });
+  const copyDest = el('input', { type: 'text', value: '', placeholder: 'For example F:\\  (another drive)', 'aria-label': 'Where to save the copy' });
+  const copyPlaces = el('div', { class: 'places' });
+  const copy = el('input', { type: 'checkbox' });
+  const copyField = el('div', { class: 'row' }, copyDest, chooser(copyDest));
+  const showCopy = () => { copyField.hidden = copyPlaces.hidden = !copy.checked; };
+  copy.onchange = showCopy;
+  showCopy();
+  const placeButton = (place, input) => {
+    const notes = place.freeBytes == null ? [] : [t('place-free', { bytes: place.freeBytes })];
+    if (place.fileSystem === 'FAT32') notes.push(t('place-pieces'));
+    if (place.kind === 'synced') notes.push(t('place-uploads'));
+    if (place.wiped) notes.push(t('place-wiped'));
+    const kind = place.kind === 'synced' ? t('place-synced', place) : t('place-' + place.kind);
+    return el('button', { class: 'btn', disabled: !!place.wiped, title: place.path, onclick: () => { input.value = place.path; } },
+      place.kind === 'synced' ? (place.label && place.label !== kind ? `${kind}: ${place.label}` : kind)
+        : `${kind}: ${place.label ? `${place.label} (${place.path})` : place.path}`, el('small', {}, notes.join(' · ')));
+  };
+  if (!linux) {
+    api('/api/destinations').then(r => r.json()).then(r => {
+      const places = r.places || [];
+      destPlaces.replaceChildren(...places.map(p => placeButton(p, dest)));
+      copyPlaces.replaceChildren(...places.map(p => placeButton(p, copyDest)));
+    }).catch(() => {});
+  }
   const go = el('button', { class: 'btn primary', onclick: async () => {
     if (pw1.value.length < 8) { say(t('password-too-short')); return; }
     if (pw1.value !== pw2.value) { say(t('passwords-differ')); return; }
+    if (!linux && copy.checked && !copyDest.value.trim()) { say(t('copy-folder-missing')); return; }
     go.disabled = true; say('');
     try {
       const r = await (await api('/api/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.value, destination: dest.value, password: pw1.value, passwordAgain: pw2.value, passwordsAndKeys: keys.checked }) })).json();
+        body: JSON.stringify({ name: name.value, destination: dest.value, copyTo: !linux && copy.checked ? copyDest.value : '', password: pw1.value, passwordAgain: pw2.value, passwordsAndKeys: keys.checked }) })).json();
       pw1.value = pw2.value = '';
       followJob(r.job);
     } catch (e) { say(e.message); go.disabled = false; }
@@ -1506,8 +1557,10 @@ function renderBackupForm(values) {
     el('div', { class: 'sub' }, `Hopover saves this PC's ${linux ? 'apps, their settings and your developer setup' : 'apps, settings and files'} into one encrypted file. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.`),
     el('div', { class: 'form' },
       el('div', { class: 'field' }, el('label', {}, 'Name'), name, el('div', { class: 'hint' }, 'The file is called this, with .hopover.7z after it.')),
-      el('div', { class: 'field' }, el('label', {}, 'Where to save it'), el('div', { class: 'row' }, dest, choose),
+      el('div', { class: 'field' }, el('label', {}, 'Where to save it'), el('div', { class: 'row' }, dest, choose), destPlaces,
         el('div', { class: 'hint' }, 'Somewhere the reinstall won\'t erase: a USB drive, another drive, or a folder that syncs to the cloud.')),
+      linux ? null : el('div', { class: 'field' }, el('label', { class: 'tick' }, copy, 'Also save a copy to'), copyField, copyPlaces,
+        el('div', { class: 'hint' }, 'A second place, in case one fails. Hopover tests the copy with the password before it says the Back up is done.')),
       el('div', { class: 'field' }, el('label', {}, 'What to back up'), groups),
       el('div', { class: 'field' }, el('label', {}, 'Password'), el('div', { class: 'row' }, pw1,
         show, el('button', { class: 'btn', onclick: () => { pw1.value = pw2.value = suggestPassphrase(); reveal(true); } }, 'Suggest one')),

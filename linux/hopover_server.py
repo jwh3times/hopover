@@ -544,6 +544,9 @@ class Hopover:
         destination = os.path.normpath(destination)
         if not os.path.isdir(destination):
             return req.send_error_code(400, "destination-not-found", {"path": destination})
+        # A second copy is Windows-only for now (#21).
+        if str(body.get("copyTo") or "").strip():
+            return req.send_error_code(400, "copy-not-supported")
         if backup.backup_files(destination, name):
             return req.send_error_code(400, "backup-exists", {"name": name, "path": destination})
         if len(password) < 8:
@@ -707,6 +710,9 @@ class Hopover:
             return req.send_json(self.state())
         if route == "GET /api/backups":
             return req.send_json({"backups": self.found_backups()})
+        if route == "GET /api/destinations":
+            # Suggested places to save are Windows-only for now (#21): none here.
+            return req.send_json({"places": []})
         if route == "POST /api/pick-file":
             start = str(body.get("start") or "") if isinstance(body, dict) else ""
             entry, shown = picked_file(start)
