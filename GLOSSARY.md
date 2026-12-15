@@ -10,6 +10,10 @@ Hopover moves one PC's apps, settings and files onto a fresh install of Windows 
 The one file Hopover makes of a PC: its apps, settings, app data, drivers and the user's own files, encrypted by default. The user names it and keeps it anywhere, on a drive or in the cloud. Each Backup holds everything a restore needs.
 _Avoid_: snapshot, export, archive, capsule, migration drive
 
+**Copy**:
+The same Backup saved in one more place. A Back up can save a second copy, which it tests there with the password; the Ready check tests every copy, and needs one that survives the wipe. Not the unpacked copy a restore works from, which is a Backup opened up and is removed when the restore is done.
+_Avoid_: duplicate, mirror
+
 **Back up**:
 Making a Backup: the button on Hopover's page, and the work it starts, which runs in the background until the Backup is made or the user stops it. Two words, capitalised, for the action; one word for the file.
 _Avoid_: backup (for the action), save

@@ -129,6 +129,84 @@ function Get-ProbeInstallerMedia([object[]]$Volumes) {
     }
 }
 
+# The drives a Back up could be saved to, in the drives' shape above, for the page's suggested
+# places: from .NET's drive list and two CIM queries, well under a second, since the page waits
+# for it (Get-Volume's first call can take many seconds). Fixed and removable drives only: a network
+# drive or a disc isn't suggested. A drive on a USB disk is removable, as Get-ProbeDrives says.
+function Get-QuickDrives {
+    $system = ([string]$env:SystemDrive).TrimEnd(':').ToUpper()
+    $usbDisks = @{}
+    foreach ($d in @(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue)) { if ([string]$d.InterfaceType -eq 'USB') { $usbDisks[[int]$d.Index] = $true } }
+    $onUsb = @{}
+    foreach ($m in @(Get-CimInstance Win32_LogicalDiskToPartition -ErrorAction SilentlyContinue)) {
+        if ([string]$m.Antecedent.DeviceID -match 'Disk #(\d+)' -and $usbDisks[[int]$Matches[1]]) { $onUsb[([string]$m.Dependent.DeviceID).TrimEnd(':').ToUpper()] = $true }
+    }
+    foreach ($d in [IO.DriveInfo]::GetDrives()) {
+        if (@('Fixed', 'Removable') -notcontains [string]$d.DriveType) { continue }
+        try {
+            if (-not $d.IsReady) { continue }
+            $letter = $d.Name.Substring(0, 1).ToUpper()
+            [pscustomobject]@{
+                letter = $letter; label = [string]$d.VolumeLabel; sizeBytes = [long]$d.TotalSize; freeBytes = [long]$d.AvailableFreeSpace
+                fileSystem = [string]$d.DriveFormat; system = $letter -eq $system
+                removable = [string]$d.DriveType -eq 'Removable' -or [bool]$onUsb[$letter]; dynamicDisks = @()
+            }
+        } catch { continue }
+    }
+}
+
+# The places to save on this PC, quickly: Get-QuickDrives, and the synced folders found among them.
+function Get-QuickSaveProbe {
+    $drives = @(Get-QuickDrives)
+    $volumes = @($drives | ForEach-Object { [pscustomobject]@{ DriveLetter = $_.letter; FileSystemLabel = $_.label } })
+    [pscustomobject]@{ drives = $drives; syncedFolders = @(Get-ProbeSyncedFolders $volumes) }
+}
+
+# The places the page suggests saving a Backup, from the system probe's drives and synced folders
+# (lib\Probe.ps1's shape) and the Options' wipedDrives: removable drives first, then each synced
+# folder's "Hopover Backups" folder, then the other internal drives, each as
+# { path; kind (removable, synced, drive); service; label; freeBytes; fileSystem; wiped }.
+# The Windows drive, a drive with no file system (an empty card reader), a disc (CDFS, UDF) and a
+# synced folder's own drive aren't listed; a synced folder is never wiped, since its copy is kept online.
+function Get-SavePlaces($Probe, $Options) {
+    $drives = @($Probe.drives | Where-Object { $_ })
+    $system = @($drives | Where-Object { $_.system } | ForEach-Object { [string]$_.letter })
+    $wiped = @(Get-WipedDrives $Options $system)
+    $synced = @($Probe.syncedFolders | Where-Object { $_ -and $_.path })
+    $syncedRoots = @($synced | ForEach-Object { ([string]$_.path).TrimEnd('\') } | Where-Object { $_ -match '^[A-Za-z]:$' } | ForEach-Object { $_.Substring(0, 1).ToUpper() })
+    $byLetter = @{}
+    foreach ($d in $drives) { $byLetter[([string]$d.letter).ToUpper()] = $d }
+
+    $shown = @($drives | Where-Object {
+        $l = ([string]$_.letter).ToUpper()
+        -not $_.system -and $_.fileSystem -and @('CDFS', 'UDF') -notcontains $_.fileSystem -and [long]$_.sizeBytes -gt 0 -and $syncedRoots -notcontains $l
+    } | Sort-Object { [string]$_.letter })
+    $place = {
+        param($Path, $Kind, $Service, $Label, $Drive, $Wiped)
+        [pscustomobject][ordered]@{
+            path = $Path; kind = $Kind; service = $Service; label = $Label
+            freeBytes = $(if ($Drive) { [long]$Drive.freeBytes } else { $null })
+            fileSystem = $(if ($Drive) { [string]$Drive.fileSystem } else { '' })
+            wiped = [bool]$Wiped
+        }
+    }
+    foreach ($d in @($shown | Where-Object { $_.removable })) {
+        $l = ([string]$d.letter).ToUpper()
+        & $place "${l}:\" 'removable' $null ([string]$d.label) $d ($wiped -contains $l)
+    }
+    foreach ($s in $synced) {
+        $folder = [string]$s.path
+        $drive = if ($folder -match '^([A-Za-z]):') { $byLetter[$Matches[1].ToUpper()] } else { $null }
+        # Path text, not Join-Path or Split-Path: Windows PowerShell 5.1's refuse a drive that isn't there.
+        $trimmed = $folder.TrimEnd('\')
+        & $place "$trimmed\Hopover Backups" 'synced' ([string]$s.service) ([IO.Path]::GetFileName($trimmed)) $drive $false
+    }
+    foreach ($d in @($shown | Where-Object { -not $_.removable })) {
+        $l = ([string]$d.letter).ToUpper()
+        & $place "${l}:\" 'drive' $null ([string]$d.label) $d ($wiped -contains $l)
+    }
+}
+
 # What the Ready check needs to know about this PC.
 function Get-SystemProbe($Options) {
     $volumes = Get-ProbeVolumes

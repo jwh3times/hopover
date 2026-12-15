@@ -40,6 +40,8 @@
         -NoPasswordsAndKeys  leave passwords and keys out of an encrypted Backup
         -Steps a,b      capture only these: catalog, settings, extras, drivers (default: all)
         -SplitMB n      write the Backup in pieces of n MB (.001, .002, ...); on FAT32, 4000 MB unless given
+        -CopyTo         also save a copy in this folder, tested there with the password
+                        before the Back up reports success
         -StagingDir     where to build it first (default: %TEMP%); a folder is made inside and removed after
         -ScanDir        a scan's folder (Measure-Backup.ps1 -Destination): the room check reads its sizes
                         instead of measuring; Hopover's page passes its latest scan
@@ -47,6 +49,9 @@
                         Hopover's page runs it this way
         -AdminHelper    for tests: a script run in place of the administrator helper, without asking
                         for administrator rights (same parameters as Invoke-AdminSteps.ps1)
+        -DamageCopy     for tests: cut the copy's last byte before its test, as a failing drive might
+
+    A save folder that isn't there is made, when the folder it would go in is.
 
     Defaults come from the Options; parameters override them. Your data folder is only read.
 #>
@@ -64,7 +69,9 @@ param(
     # Data folder (default: $env:HOPOVER_DATA, else .\data).
     [string]$DataDir,
     [string]$EventLog,
-    [string]$AdminHelper
+    [string]$AdminHelper,
+    [string]$CopyTo,
+    [switch]$DamageCopy
 )
 
 $ErrorActionPreference = 'Stop'
@@ -103,7 +110,23 @@ $drive = [IO.Path]::GetPathRoot($Destination)
 if (-not (Test-Path -LiteralPath $drive)) { throw "$drive isn't connected." }
 if (-not $Name) { $Name = "$env:COMPUTERNAME $(Get-Date -Format 'yyyy-MM-dd')" }
 if ($Name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0) { throw "A Backup's name can't contain any of: \ / : * ? "" < > |" }
+# A save folder that isn't there is made, once the folder it would go in is.
+function Assert-SaveFolder([string]$Folder) {
+    if (Test-Path -LiteralPath $Folder -PathType Container) { return }
+    $parent = Split-Path -Parent $Folder
+    if (-not ($parent -and (Test-Path -LiteralPath $parent -PathType Container))) { throw "$Folder isn't there, and neither is the folder it would go in. Nothing was backed up." }
+}
+Assert-SaveFolder $Destination
 if ((Get-BackupFiles $Destination $Name).Count) { throw "There is already a Backup called ""$Name"" in $Destination. Choose another -Name." }
+# The second copy's folder: a folder of its own, on a drive that's there.
+if ($CopyTo) {
+    $CopyTo = [IO.Path]::GetFullPath($CopyTo)
+    if ($CopyTo.TrimEnd('\') -eq $Destination.TrimEnd('\')) { throw "The copy needs a folder of its own, not the Backup's: $CopyTo. Nothing was backed up." }
+    $copyDrive = [IO.Path]::GetPathRoot($CopyTo)
+    if (-not (Test-Path -LiteralPath $copyDrive)) { throw "$copyDrive isn't connected." }
+    Assert-SaveFolder $CopyTo
+    if ((Get-BackupFiles $CopyTo $Name).Count) { throw "There is already a Backup called ""$Name"" in $CopyTo. Choose another -Name." }
+}
 $base = if ($StagingDir) { $StagingDir } else { $env:TEMP }
 
 # Room for it, before anything is staged: what the plan keeps of the extras, from a scan or
@@ -125,7 +148,10 @@ if ($Steps -contains 'extras') {
 }
 $driverBytes = if ($Steps -contains 'drivers') { Get-DriverStoreBytes } else { 0 }
 $estimate = Get-BackupEstimate -Manifest $manifest -Plan (Read-PlanFile $DataDir) -Steps $Steps -DriverBytes $driverBytes
-$short = @(Test-BackupRoom -Bytes $estimate -Places $base, $Destination)
+# Where the Backup is saved: the save folder, and the copy's when there is one. The room check and
+# the pieces both read this one list.
+$savePlaces = @(@($Destination, $CopyTo) | Where-Object { $_ })
+$short = @(Test-BackupRoom -Bytes $estimate -Places (@($base) + $savePlaces))
 if ($short.Count) {
     $gb = { param($b) '{0:N1} GB' -f ($b / 1GB) }
     Write-Host "There isn't room for this Backup (about $(& $gb $estimate) before compression). Nothing was backed up." -ForegroundColor Red
@@ -155,9 +181,11 @@ if ($NoEncryption) {
 
 $sevenZip = Get-SevenZip
 
-# On FAT32 no file can pass 4 GB: the Backup goes in pieces.
-$splitBytes = Get-AutoSplitBytes -FileSystem (Get-FileSystem $drive) -SplitMB $SplitMB
-if ($splitBytes -and -not $SplitMB) { Write-Host "$drive is FAT32, so the Backup is saved in pieces of $($splitBytes / 1MB) MB (.001, .002, ...)." -ForegroundColor Cyan }
+# On FAT32 no file can pass 4 GB: the Backup goes in pieces, when either place is FAT32.
+$fileSystems = @($savePlaces | ForEach-Object { Get-FileSystem ([IO.Path]::GetPathRoot($_)) })
+$splitBytes = Get-AutoSplitBytes -FileSystem $fileSystems -SplitMB $SplitMB
+if ($splitBytes -and -not $SplitMB) { Write-Host "A place it's saved is FAT32, so the Backup is saved in pieces of $($splitBytes / 1MB) MB (.001, .002, ...)." -ForegroundColor Cyan }
+New-Item -ItemType Directory -Path $Destination -Force | Out-Null
 $staging = Join-Path $base "hopover-backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$PID"
 $stagingData = Join-Path $staging 'data'
 New-Item -ItemType Directory -Path $stagingData -Force | Out-Null
@@ -267,29 +295,51 @@ try {
     }
 }
 
-# The tool and START HERE.txt beside the Backup, so a fresh PC can open it with no network. The
-# Backup is made by now: what goes wrong here is a problem, not a failed Backup.
-$toolThere = $false
-try {
-    $tool = Copy-ToolFolder -Destination $Destination -ToolRoot $scriptDir -SevenZip $sevenZip -DataDir $DataDir
-    $toolThere = $tool.Written
-    if (-not $tool.Written) {
-        $problems.Add("There is a Hopover folder in $Destination that isn't Hopover's, so the tool wasn't saved beside the Backup; START HERE.txt says where to download it.")
-        Send-Event -Type 'message' -Code 'tool-folder-taken' -Details @{ path = $tool.Path }
+# The tool and START HERE.txt beside a copy of the Backup, so a fresh PC can open it with no
+# network. The Backup is made by now: what goes wrong here is a problem, not a failed Backup.
+function Save-ToolBeside([string]$Folder) {
+    $toolThere = $false
+    try {
+        $tool = Copy-ToolFolder -Destination $Folder -ToolRoot $scriptDir -SevenZip $sevenZip -DataDir $DataDir
+        $toolThere = $tool.Written
+        if (-not $tool.Written) {
+            $problems.Add("There is a Hopover folder in $Folder that isn't Hopover's, so the tool wasn't saved beside the Backup; START HERE.txt says where to download it.")
+            Send-Event -Type 'message' -Code 'tool-folder-taken' -Details @{ path = $tool.Path }
+        }
+    } catch {
+        $problems.Add("Couldn't save the Hopover folder beside the Backup: $($_.Exception.Message)")
+        Send-Event -Type 'message' -Code 'tool-folder-failed' -Details @{ path = (Join-Path $Folder 'Hopover'); reason = $_.Exception.Message }
     }
-} catch {
-    $problems.Add("Couldn't save the Hopover folder beside the Backup: $($_.Exception.Message)")
-    Send-Event -Type 'message' -Code 'tool-folder-failed' -Details @{ path = (Join-Path $Destination 'Hopover'); reason = $_.Exception.Message }
+    try { Write-StartHere -Destination $Folder -ToolThere $toolThere }
+    catch {
+        $problems.Add("Couldn't write START HERE.txt beside the Backup: $($_.Exception.Message)")
+        Send-Event -Type 'message' -Code 'start-here-failed' -Details @{ path = (Join-Path $Folder 'START HERE.txt'); reason = $_.Exception.Message }
+    }
 }
-try { Write-StartHere -Destination $Destination -ToolThere $toolThere }
-catch {
-    $problems.Add("Couldn't write START HERE.txt beside the Backup: $($_.Exception.Message)")
-    Send-Event -Type 'message' -Code 'start-here-failed' -Details @{ path = (Join-Path $Destination 'START HERE.txt'); reason = $_.Exception.Message }
+Save-ToolBeside $Destination
+
+# The second copy: copied, then tested where it landed with the password, before the job says it
+# finished. One that fails is removed, and the job ends failed, though the Backup itself is made.
+$copies = @($made.Path)
+$copyFailed = $null
+if ($CopyTo) {
+    Write-Host ''
+    Write-Host "== Backup: copying it to $CopyTo and testing the copy" -ForegroundColor Cyan
+    Send-Event -Type 'step-started' -Step 'copy'
+    $copied = Copy-BackupTo -Files @($made.Files) -Destination $CopyTo -Password $(if ($made.Encrypted) { $password }) -SevenZip $sevenZip -Damage:$DamageCopy
+    Send-Event -Type 'step-finished' -Step 'copy' -Ok ([bool]$copied.Ok)
+    if ($copied.Ok) {
+        Save-ToolBeside $CopyTo
+        $copies += $copied.Path
+    } else {
+        $copyFailed = $copied
+    }
 }
 
 $size = (@($made.Files) | ForEach-Object { (Get-Item -LiteralPath $_).Length } | Measure-Object -Sum).Sum
 Write-Host ''
 Write-Host "Backup made: $($made.Path) ($([math]::Round($size / 1MB, 1)) MB$(if (@($made.Files).Count -gt 1) { " in $(@($made.Files).Count) pieces" }))" -ForegroundColor Green
+if ($copies.Count -gt 1) { Write-Host "A copy, tested with the password: $($copies[1])" -ForegroundColor Green }
 if ($made.Encrypted) { Write-Host 'It is encrypted. Without its password nobody can open it, including you.' }
 if ($NoEncryption -and @($made.LeftOut).Count) {
     Write-Host "  [!] Left out because the Backup isn't encrypted (they hold passwords and keys): $(@($made.LeftOut) -join ', ')." -ForegroundColor Yellow
@@ -304,4 +354,10 @@ if ($Steps.Count -lt $known.Count) {
 }
 foreach ($f in @($made.Files)) { Send-Event -Type 'item' -Code 'backup-file' -Details @{ path = $f; bytes = (Get-Item -LiteralPath $f).Length } }
 Send-Event -Type 'percent' -Percent 100
-Send-Event -Type 'job-finished' -Ok $true -Code 'backup-made' -Details @{ path = $made.Path; bytes = $size; pieces = @($made.Files).Count; encrypted = [bool]$made.Encrypted }
+if ($copyFailed) {
+    Write-Host "  [!] The copy at $CopyTo failed, so it was removed: $($copyFailed.Reason)" -ForegroundColor Red
+    Write-Host "      The Backup itself is saved at $($made.Path). Copy it there yourself, or back up again." -ForegroundColor Red
+    Send-Event -Type 'job-finished' -Ok $false -Code 'copy-failed' -Details @{ path = $made.Path; copy = $copyFailed.Path; reason = $copyFailed.Reason }
+    exit 1
+}
+Send-Event -Type 'job-finished' -Ok $true -Code 'backup-made' -Details @{ path = $made.Path; bytes = $size; pieces = @($made.Files).Count; encrypted = [bool]$made.Encrypted; copies = @($copies) }

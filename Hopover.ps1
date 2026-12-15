@@ -48,8 +48,9 @@
                          (same parameters)
         -SearchFolder    for tests: look for Backups in this folder (two folders deep) instead
                          of this PC's drives and your folders
-        -ProbeFile       for tests: the Ready check reads this system probe fixture (JSON, the
-                         shape lib\Probe.ps1 documents) instead of this PC
+        -ProbeFile       for tests: the Ready check and the suggested places to save read this
+                         system probe fixture (JSON, the shape lib\Probe.ps1 documents) instead
+                         of this PC
         -RestartAfter    for tests: a Restore acts as though this step needed Windows to restart
         -RunOnceKey      for tests: the registry key for the RunOnce entry, in place of
                          HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce
@@ -86,6 +87,7 @@ $scriptDir = $scriptDir.TrimEnd('\')
 . (Join-Path $scriptDir 'lib\Plan.ps1')
 . (Join-Path $scriptDir 'lib\Todo.ps1')
 . (Join-Path $scriptDir 'lib\Ready.ps1')
+. (Join-Path $scriptDir 'lib\Probe.ps1')
 if (-not $BackupScript) { $BackupScript = Join-Path $scriptDir 'New-Backup.ps1' }
 $RestoreScript = Join-Path $scriptDir 'Restore-Backup.ps1'
 $ReadyScript = Join-Path $scriptDir 'Test-WipeReady.ps1'
@@ -209,21 +211,43 @@ function Close-InterruptedJobs { foreach ($dir in Get-JobDirs) { [void](Sync-Job
 # A name Windows keeps for a device: a file called that (with any extension) can't be made.
 function Test-DeviceName([string]$Name) { $Name.Split('.')[0].Trim() -match '^(con|prn|aux|nul|com[0-9]|lpt[0-9])$' }
 
-# A Back up from the page: the same New-Backup.ps1 the command line runs.
+# A folder to save a Backup in, as the page gives it: { Path } once it's a whole path that is
+# there, or whose own folder is there (New-Backup.ps1 makes it, once it has room), else
+# { Error; Details }.
+function Resolve-SaveFolder([string]$Given) {
+    $path = [Environment]::ExpandEnvironmentVariables($Given.Trim())
+    # A whole path: a drive (E:\) or a network share (\\server\share). Anything else would be
+    # taken from wherever Hopover happens to run.
+    if ($path -notmatch '^([A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)') { return @{ Error = 'destination-not-whole'; Details = @{ path = $path } } }
+    try { $path = [IO.Path]::GetFullPath($path) } catch { return @{ Error = 'destination-not-found'; Details = @{ path = $path } } }
+    $parent = Split-Path -Parent $path
+    if (-not (Test-Path -LiteralPath $path -PathType Container) -and -not ($parent -and (Test-Path -LiteralPath $parent -PathType Container))) {
+        return @{ Error = 'destination-not-found'; Details = @{ path = $path } }
+    }
+    return @{ Path = $path }
+}
+
+# A Back up from the page: the same New-Backup.ps1 the command line runs, with a second copy when
+# the page asks for one (copyTo).
 function Start-BackupJob($Ctx, $Body) {
     if (Get-ActiveJob) { Send-Error $Ctx 409 'job-running'; return }
     $name = ([string]$Body.name).Trim()
-    $destination = [Environment]::ExpandEnvironmentVariables(([string]$Body.destination).Trim())
     $password = [string]$Body.password
     if (-not $name) { Send-Error $Ctx 400 'name-missing'; return }
     if ($name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or $name.Trim('.') -ne $name -or (Test-DeviceName $name)) { Send-Error $Ctx 400 'name-invalid' @{ name = $name }; return }
-    if (-not $destination) { Send-Error $Ctx 400 'destination-missing'; return }
-    # A whole path: a drive (E:\) or a network share (\\server\share). Anything else would be
-    # taken from wherever Hopover happens to run.
-    if ($destination -notmatch '^([A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)') { Send-Error $Ctx 400 'destination-not-whole' @{ path = $destination }; return }
-    try { $destination = [IO.Path]::GetFullPath($destination) } catch { Send-Error $Ctx 400 'destination-not-found' @{ path = $destination }; return }
-    if (-not (Test-Path -LiteralPath $destination -PathType Container)) { Send-Error $Ctx 400 'destination-not-found' @{ path = $destination }; return }
+    if (-not ([string]$Body.destination).Trim()) { Send-Error $Ctx 400 'destination-missing'; return }
+    $place = Resolve-SaveFolder ([string]$Body.destination)
+    if ($place.Error) { Send-Error $Ctx 400 $place.Error $place.Details; return }
+    $destination = $place.Path
     if (@(Get-BackupFiles $destination $name).Count) { Send-Error $Ctx 400 'backup-exists' @{ name = $name; path = $destination }; return }
+    $copyTo = ''
+    if (([string]$Body.copyTo).Trim()) {
+        $place = Resolve-SaveFolder ([string]$Body.copyTo)
+        if ($place.Error) { Send-Error $Ctx 400 $place.Error $place.Details; return }
+        $copyTo = $place.Path
+        if ($copyTo.TrimEnd('\') -eq $destination.TrimEnd('\')) { Send-Error $Ctx 400 'copy-same-place' @{ path = $copyTo }; return }
+        if (@(Get-BackupFiles $copyTo $name).Count) { Send-Error $Ctx 400 'backup-exists' @{ name = $name; path = $copyTo }; return }
+    }
     if ($password.Length -lt 8) { Send-Error $Ctx 400 'password-too-short'; return }
     if ($password -cne [string]$Body.passwordAgain) { Send-Error $Ctx 400 'passwords-differ'; return }
 
@@ -233,9 +257,10 @@ function Start-BackupJob($Ctx, $Body) {
     $job = [ordered]@{ id = $id; kind = 'backup'; started = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); name = $name; destination = $destination }
     [IO.File]::WriteAllText((Join-Path $dir 'job.json'), (ConvertTo-Json -InputObject $job), $Utf8)
     $events = Get-JobEventsPath $dir
-    Add-JobEvent -Path $events -Type 'job-started' -Code 'backup-started' -Details @{ name = $name; destination = $destination }
+    Add-JobEvent -Path $events -Type 'job-started' -Code 'backup-started' -Details @{ name = $name; destination = $destination; copyTo = $copyTo }
 
     $arguments = @('-Destination', $destination, '-Name', $name, '-StagingDir', (Join-Path $dir 'staging'), '-EventLog', $events)
+    if ($copyTo) { $arguments += @('-CopyTo', $copyTo) }
     # "Include passwords and keys", ticked unless the page says false.
     if ($Body.PSObject.Properties.Name -contains 'passwordsAndKeys' -and $Body.passwordsAndKeys -is [bool] -and -not $Body.passwordsAndKeys) { $arguments += '-NoPasswordsAndKeys' }
     if ($AdminHelper) { $arguments += @('-AdminHelper', $AdminHelper) }
@@ -257,6 +282,12 @@ function Start-BackupJob($Ctx, $Body) {
     }
     Write-Host "Back up started: $name -> $destination" -ForegroundColor Cyan
     Send-Json $Ctx @{ job = (Sync-Job $dir) }
+}
+
+# The places the page suggests saving a Backup: from the system probe, or the tests' probe fixture.
+function Get-HopoverSavePlaces {
+    $probe = if ($ProbeFile) { Read-JsonFile $ProbeFile } else { Get-QuickSaveProbe }
+    @(Get-SavePlaces -Probe $probe -Options (Get-Options (Resolve-DataDir $null)))
 }
 
 # A Backup as the page lists it.
@@ -449,8 +480,15 @@ function Get-LastBackupMade {
     foreach ($dir in Get-JobDirs) {
         $job = Read-Job $dir
         if ($job.kind -ne 'backup') { continue }
-        $end = @((Read-JobEvents (Get-JobEventsPath $dir)).Events | Where-Object { $_.type -eq 'job-finished' -and $_.ok -and $_.details.path }) | Select-Object -Last 1
-        if ($end) { return [ordered]@{ name = (Get-BackupName ([string]$end.details.path)); path = [string]$end.details.path } }
+        # A Back up whose copy failed still made its Backup.
+        $end = @((Read-JobEvents (Get-JobEventsPath $dir)).Events | Where-Object { $_.type -eq 'job-finished' -and ($_.ok -or $_.code -eq 'copy-failed') -and $_.details.path }) | Select-Object -Last 1
+        if ($end) {
+            $copies = @(@($end.details.copies) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+            if (-not $copies.Count) { $copies = @([string]$end.details.path) }
+            # When it finished, in UTC: PowerShell 7's JSON reader turns the text into a date.
+            $made = if ($end.time -is [datetime]) { $end.time.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') } else { [string]$end.time }
+            return [ordered]@{ name = (Get-BackupName ([string]$end.details.path)); path = [string]$end.details.path; copies = $copies; made = $made }
+        }
     }
     return $null
 }
@@ -628,6 +666,7 @@ function Invoke-Request($Ctx) {
         'POST /api/scan' { Start-ScanJob $Ctx }
         'POST /api/pick-folder' { Send-Json $Ctx @{ path = (Get-PickedFolder ([string]$body.start)); picker = $true } }
         'GET /api/backups' { Send-Json $Ctx @{ backups = @(Get-FoundBackups) } }
+        'GET /api/destinations' { Send-Json $Ctx @{ places = @(Get-HopoverSavePlaces) } }
         # picker: Windows always has its file dialog (the Linux server may have none, and says so).
         'POST /api/pick-file' { Send-Json $Ctx @{ backup = (Get-PickedFile ([string]$body.start)); picker = $true } }
         'POST /api/restore' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-RestoreJob $Ctx $body } }

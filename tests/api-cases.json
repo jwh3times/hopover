@@ -2,13 +2,13 @@
   "$comment": [
     "The page API's request and expected-response cases (seam 2 of spec #12). Every Hopover server runs them: tests/Api.Tests.ps1 for Hopover.ps1 on Windows, and linux/tests/test_api.py for linux/hopover_server.py on Linux. A change to the API changes this file, and every server, together.",
     "'os' lists the servers a case is for ('windows', 'linux'); a case without it is for every server. A scan's catalog lists the restore steps of the server's own OS, so the cases that read one have a Windows and a Linux twin; the archive view and the dry run of Customize are Windows-only (a Linux scan archives nothing, and restore_linux.py can't preview a Linux PC's Backup yet), as is the administrator prompt, which Linux has none of: its Back up cases run every step as the user. The page's own folder browser is Linux's: there may be no file dialog to show (no zenity or kdialog, or no display), as in the tests, whereas Windows always has one.",
-    "Each case starts a fresh server for a user with nothing on record, whose Back up runs a stand-in for the real one: 'backup' says which. A scan (POST /api/scan) always runs a stand-in: on Windows for Measure-Backup.ps1, finding one app (Mozilla.Firefox), Windows Terminal's settings, Notepad++'s app data (2 MB) and Steam's (60 GB, a game), and no repos or dev tools; on Linux for scan.py, finding one app (Mozilla.Firefox, a Flatpak), a secret environment variable (GH_TOKEN), Git's config (25 bytes) and one dev folder (dev-folder-notes, 2 MB). 'finishes' makes a pretend Backup and ends; 'waits' leaves a staging copy and a part-written Backup, then waits to be stopped; 'real' runs the server's real Back up. 'options' are written to the user's options file before the server starts.",
+    "Each case starts a fresh server for a user with nothing on record, whose Back up runs a stand-in for the real one: 'backup' says which. A scan (POST /api/scan) always runs a stand-in: on Windows for Measure-Backup.ps1, finding one app (Mozilla.Firefox), Windows Terminal's settings, Notepad++'s app data (2 MB) and Steam's (60 GB, a game), and no repos or dev tools; on Linux for scan.py, finding one app (Mozilla.Firefox, a Flatpak), a secret environment variable (GH_TOKEN), Git's config (25 bytes) and one dev folder (dev-folder-notes, 2 MB). 'finishes' makes a pretend Backup (and its copy, given copyTo) and ends; 'copy-fails' makes the Backup and ends with its copy failed (copy-failed); 'waits' leaves a staging copy and a part-written Backup, then waits to be stopped; 'real' runs the server's real Back up. 'options' are written to the user's options file before the server starts.",
     "The elevated helper, which runs the steps that need administrator rights, is always a stand-in started without the administrator prompt. It acts as though another administrator approved the prompt, with Options of their own, and reports what it was given as the event { type: 'message', code: 'helper-given', details: { steps, devRoot } }, devRoot being the Option it read. For each step it runs, it sends step-started and step-finished and leaves a file in that step's folder of the Backup. With 'helper': 'declines' it stands for a declined prompt instead, and with 'helper': 'fails' for a helper that failed before its first step; either way it does nothing. With 'helper': 'waits' it starts its first step and works on it until the job ends, like an administrator step that takes a long time. Linux has no such helper (restore_linux.py asks for sudo itself): there 'helper': 'waits' runs a stand-in for restore_linux.py that starts a step and works on it until the job ends.",
     "Restore looks for Backups in one folder, '{backups}', instead of the PC's drives and the user's folders. It holds a fixture Backup (password 'correct horse battery') as 'Fixture PC.hopover.7z' and, renamed, as 'old/renamed.7z': its exports, and two app-data items of the pass the test runs in, app-fixture, which restores <LOCALAPPDATA>\\FixtureApp\\settings.txt on Windows, and app-waiting, whose app isn't installed. A Restore's 'steps' are the steps its pass as the user runs (the helper's two passes run none of Restore.ps1). '{userstep}' is the one that puts exactly one item on the to-do list from the fixture: app-data on Windows (app-waiting waits for its app), dev-extras on Linux (the two items are Windows app data, to copy by hand).",
     "A step sends 'request' (token: false leaves out this run's token), repeats it while 'until' doesn't match (for up to 30 seconds), then checks 'expect' (its status, its headers, 'json', and 'text', the body as a string that may hold * wildcards), and stores values from the response in 'save' (a dotted path into its JSON, where a number picks an array's item). 'files' names paths that must exist ('present') or not ('absent') after the step. A step that is { 'restart': true } stops the server, as closing its window does, and starts it again for the same user.",
     "Matching: an object matches when each of its keys does; an array matches when its items match items of the response's array in the same order, others allowed between them, and [] matches only an empty array; a string may hold * wildcards; null matches null or a missing key. '{name}' is replaced by a saved value, or by 'destination' (an empty folder), 'missing' (a folder that isn't there), 'data' (the user's data folder, where the plan is written), 'backups' (the folder Restore looks in), 'restore' (the folder Backups are unpacked in: <LOCALAPPDATA>\\Hopover\\restore, or ~/.local/share/hopover/restore), 'appdata' (the user's LOCALAPPDATA, on Windows), 'userstep' (above) or 'os' (windows or linux).",
     "The Ready check (Check I'm ready) is Windows-only until the Linux server has it. A case's 'probe' is the system probe fixture it reads instead of the PC (the shape lib/Probe.ps1 documents), with its '{name}'s replaced as a step's are; '{here}' is the drive letter of the user's folders, the fixture Backup's among them, and '{windows}' and '{usb}' are two letters that aren't it. The fixture Backup was made as the tests started, so the check finds it recent, and holds the settings group only, not Your files.",
-    "A Restore that needs Windows to restart is Windows-only. A case's 'restartAfter' makes the restore act as though that step asked for a restart. The server never writes the real RunOnce key: each user has a scratch registry key of their own, and restarting Windows runs a stand-in that leaves 'restarted.txt' in the user's Hopover folder. A { 'restart': true, 'resume': true } step starts the server as the RunOnce entry would after sign-in (Hopover.cmd -Resume). A step's 'make' names folders to create before its request, standing for an app opened once.",
+    "Suggested places to save (GET /api/destinations, from the case's 'probe'), a second copy (copyTo) and a save folder that isn't there yet are Windows-only for now: the Linux server suggests none, refuses copyTo with copy-not-supported, and wants the save folder there.", "A Restore that needs Windows to restart is Windows-only. A case's 'restartAfter' makes the restore act as though that step asked for a restart. The server never writes the real RunOnce key: each user has a scratch registry key of their own, and restarting Windows runs a stand-in that leaves 'restarted.txt' in the user's Hopover folder. A { 'restart': true, 'resume': true } step starts the server as the RunOnce entry would after sign-in (Hopover.cmd -Resume). A step's 'make' names folders to create before its request, standing for an app opened once.",
     "Paths: a '/' in a request's body, an expected JSON value or a file a case for every server names stands for the OS's own separator, so the Windows runner turns each into '\\'. A Windows-only case may write '\\' itself."
   ],
   "cases": [
@@ -63,7 +63,7 @@
       "os": [ "windows", "linux" ],
       "steps": [
         {
-          "request": { "method": "POST", "path": "/api/backup", "body": { "name": "Test PC", "password": "correct horse battery", "passwordAgain": "correct horse battery", "destination": "{missing}" } },
+          "request": { "method": "POST", "path": "/api/backup", "body": { "name": "Test PC", "password": "correct horse battery", "passwordAgain": "correct horse battery", "destination": "{missing}/deeper" } },
           "expect": { "status": 400, "json": { "error": "destination-not-found" } }
         }
       ]
@@ -93,6 +93,108 @@
         {
           "request": { "method": "POST", "path": "/api/backup", "body": { "name": "Test PC", "password": "correct horse battery", "passwordAgain": "correct horse battery", "destination": "out" } },
           "expect": { "status": 400, "json": { "error": "destination-not-whole" } }
+        }
+      ]
+    },
+    {
+      "name": "suggests places to save a Backup: removable drives, synced folders, then other drives, with their free space",
+      "os": [ "windows" ],
+      "probe": {
+        "drives": [
+          { "letter": "{windows}", "label": "Windows", "sizeBytes": 500000000000, "freeBytes": 100000000000, "fileSystem": "NTFS", "system": true, "removable": false, "dynamicDisks": [] },
+          { "letter": "{here}", "label": "Data", "sizeBytes": 2000000000000, "freeBytes": 1000000000000, "fileSystem": "NTFS", "system": false, "removable": false, "dynamicDisks": [] },
+          { "letter": "{usb}", "label": "STICK", "sizeBytes": 32000000000, "freeBytes": 25000000000, "fileSystem": "FAT32", "system": false, "removable": true, "dynamicDisks": [] }
+        ],
+        "syncedFolders": [ { "service": "onedrive", "path": "{destination}" } ],
+        "cloudBackup": null,
+        "repos": [],
+        "installerMedia": []
+      },
+      "steps": [
+        {
+          "request": { "method": "GET", "path": "/api/destinations" },
+          "expect": { "status": 200, "json": { "places": [
+            { "path": "{usb}:/", "kind": "removable", "label": "STICK", "freeBytes": 25000000000, "fileSystem": "FAT32", "wiped": false },
+            { "path": "{destination}/Hopover Backups", "kind": "synced", "service": "onedrive", "freeBytes": 1000000000000, "wiped": false },
+            { "path": "{here}:/", "kind": "drive", "label": "Data", "freeBytes": 1000000000000, "wiped": false }
+          ] } }
+        }
+      ]
+    },
+    {
+      "name": "suggests no places on Linux yet",
+      "os": [ "linux" ],
+      "steps": [
+        { "request": { "method": "GET", "path": "/api/destinations" }, "expect": { "status": 200, "json": { "places": [] } } }
+      ]
+    },
+    {
+      "name": "takes a save folder and a copy's folder that aren't there yet, when the folder each would go in is",
+      "os": [ "windows" ],
+      "backup": "finishes",
+      "steps": [
+        {
+          "request": { "method": "POST", "path": "/api/backup", "body": { "name": "Test PC", "password": "correct horse battery", "passwordAgain": "correct horse battery", "destination": "{destination}/Hopover Backups", "copyTo": "{destination}/Copy" } },
+          "expect": { "status": 200, "json": { "job": { "kind": "backup", "status": "running", "destination": "{destination}/Hopover Backups" } } },
+          "save": { "job": "job.id" }
+        },
+        {
+          "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" },
+          "until": { "job": { "status": "finished" } },
+          "expect": { "status": 200, "json": { "events": [ { "type": "job-started", "code": "backup-started", "details": { "copyTo": "{destination}/Copy" } }, { "type": "job-finished", "ok": true, "code": "backup-made", "details": { "copies": [ "{destination}/Hopover Backups/Test PC.hopover.7z", "{destination}/Copy/Test PC.hopover.7z" ] } } ] } }
+        },
+        {
+          "request": { "method": "GET", "path": "/api/ready" },
+          "expect": { "status": 200, "json": { "lastBackup": { "name": "Test PC", "path": "{destination}/Hopover Backups/Test PC.hopover.7z", "copies": [ "{destination}/Hopover Backups/Test PC.hopover.7z", "{destination}/Copy/Test PC.hopover.7z" ] } } }
+        }
+      ]
+    },
+    {
+      "name": "refuses a copy in the Backup's own folder, or in a folder whose folder isn't there",
+      "os": [ "windows" ],
+      "steps": [
+        {
+          "request": { "method": "POST", "path": "/api/backup", "body": { "name": "Test PC", "password": "correct horse battery", "passwordAgain": "correct horse battery", "destination": "{destination}", "copyTo": "{destination}/" } },
+          "expect": { "status": 400, "json": { "error": "copy-same-place" } }
+        },
+        {
+          "request": { "method": "POST", "path": "/api/backup", "body": { "name": "Test PC", "password": "correct horse battery", "passwordAgain": "correct horse battery", "destination": "{destination}", "copyTo": "{missing}/deeper" } },
+          "expect": { "status": 400, "json": { "error": "destination-not-found" } }
+        },
+        {
+          "request": { "method": "POST", "path": "/api/backup", "body": { "name": "Test PC", "password": "correct horse battery", "passwordAgain": "correct horse battery", "destination": "{destination}", "copyTo": "out" } },
+          "expect": { "status": 400, "json": { "error": "destination-not-whole" } }
+        }
+      ]
+    },
+    {
+      "name": "still offers the Backup to the Ready check when its copy failed",
+      "os": [ "windows" ],
+      "backup": "copy-fails",
+      "steps": [
+        {
+          "request": { "method": "POST", "path": "/api/backup", "body": { "name": "Test PC", "password": "correct horse battery", "passwordAgain": "correct horse battery", "destination": "{destination}", "copyTo": "{destination}/Copy" } },
+          "expect": { "status": 200 },
+          "save": { "job": "job.id" }
+        },
+        {
+          "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" },
+          "until": { "job": { "status": "failed" } },
+          "expect": { "status": 200, "json": { "events": [ { "type": "job-finished", "ok": false, "code": "copy-failed" } ] } }
+        },
+        {
+          "request": { "method": "GET", "path": "/api/ready" },
+          "expect": { "status": 200, "json": { "lastBackup": { "path": "{destination}/Test PC.hopover.7z", "copies": [ "{destination}/Test PC.hopover.7z" ] } } }
+        }
+      ]
+    },
+    {
+      "name": "refuses a second copy on Linux yet",
+      "os": [ "linux" ],
+      "steps": [
+        {
+          "request": { "method": "POST", "path": "/api/backup", "body": { "name": "Test PC", "password": "correct horse battery", "passwordAgain": "correct horse battery", "destination": "{destination}", "copyTo": "{missing}" } },
+          "expect": { "status": 400, "json": { "error": "copy-not-supported" } }
         }
       ]
     },

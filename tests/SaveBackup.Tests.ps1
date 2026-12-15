@@ -1,7 +1,8 @@
 # Pester 6 tests for saving a Backup (#21): the room check before anything is staged
 # (Get-BackupEstimate in lib\Plan.ps1, Test-BackupRoom in lib\Backup.ps1), splitting on FAT32
-# (Get-AutoSplitBytes), and the Hopover folder and START HERE.txt left beside the Backup
-# (Copy-ToolFolder, Write-StartHere), through New-Backup.ps1 where they show. The New-Backup.ps1
+# (Get-AutoSplitBytes), the Hopover folder and START HERE.txt left beside the Backup
+# (Copy-ToolFolder, Write-StartHere), the second copy (Copy-BackupTo) and the places the page
+# suggests (Get-SavePlaces in lib\Probe.ps1), through New-Backup.ps1 where they show. The New-Backup.ps1
 # runs use the pinned 7zr.exe, downloaded into TestDrive, so they need the network.
 
 BeforeAll {
@@ -9,6 +10,7 @@ BeforeAll {
     . (Join-Path $root 'lib\Common.ps1')
     . (Join-Path $root 'lib\Backup.ps1')
     . (Join-Path $root 'lib\Plan.ps1')
+    . (Join-Path $root 'lib\Probe.ps1')
     $Pin = Get-SevenZipPin
 
     # A scan's extras manifest: what Backup-Extras.ps1 -ListOnly lists, every item sized.
@@ -38,12 +40,13 @@ BeforeAll {
         Copy-Item -LiteralPath $SevenZip -Destination (Join-Path $d "appdata\Hopover\bin\7zr-$($Pin.version).exe")
         [pscustomobject]@{ Dir = $d; Out = (Join-Path $d 'out'); Temp = (Join-Path $d 'temp'); Data = (Join-Path $d 'data') }
     }
-    function Invoke-NewBackup($Run, [string]$Name, [string[]]$More = @(), [string]$Steps = ',') {
+    function Invoke-NewBackup($Run, [string]$Name, [string[]]$More = @(), [string]$Steps = ',', [string]$Destination) {
+        if (-not $Destination) { $Destination = $Run.Out }
         $stdin = Join-Path $Run.Dir "stdin-$([guid]::NewGuid().ToString('N')).txt"
         [IO.File]::WriteAllText($stdin, "correct horse battery`r`n")
         $log = Join-Path $Run.Dir "out-$([guid]::NewGuid().ToString('N')).txt"
         $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', """$(Join-Path $root 'New-Backup.ps1')""",
-            '-Destination', """$($Run.Out)""", '-Name', """$Name""", '-Steps', $Steps, '-DataDir', """$($Run.Data)""") + $More
+            '-Destination', """$Destination""", '-Name', """$Name""", '-Steps', $Steps, '-DataDir', """$($Run.Data)""") + $More
         $saved = @{ LOCALAPPDATA = $env:LOCALAPPDATA; TEMP = $env:TEMP; TMP = $env:TMP }
         try {
             $env:LOCALAPPDATA = Join-Path $Run.Dir 'appdata'; $env:TEMP = $Run.Temp; $env:TMP = $Run.Temp
@@ -122,6 +125,69 @@ Describe 'Get-AutoSplitBytes' {
         Get-AutoSplitBytes -FileSystem 'FAT32' -SplitMB 100 | Should -Be ([long]100MB)
         Get-AutoSplitBytes -FileSystem 'NTFS' -SplitMB 100 | Should -Be ([long]100MB)
     }
+
+    It 'writes pieces when either place is FAT32, so the copy fits there too' {
+        Get-AutoSplitBytes -FileSystem 'NTFS', 'FAT32' | Should -Be ([long]4000MB)
+        Get-AutoSplitBytes -FileSystem 'FAT32', 'NTFS' | Should -Be ([long]4000MB)
+        Get-AutoSplitBytes -FileSystem 'NTFS', 'exFAT' | Should -Be 0
+        Get-AutoSplitBytes -FileSystem 'NTFS', 'FAT32' -SplitMB 100 | Should -Be ([long]100MB)
+    }
+}
+
+Describe 'Get-SavePlaces' {
+    BeforeAll {
+        # The probe's drives and synced folders, as lib\Probe.ps1 documents them.
+        function New-Drive([string]$Letter, [string]$FileSystem = 'NTFS', [switch]$Removable, [switch]$System, [string]$Label = '', [long]$Free = 50GB, [long]$Size = 100GB) {
+            [pscustomobject]@{ letter = $Letter; label = $Label; sizeBytes = $Size; freeBytes = $Free; fileSystem = $FileSystem; system = [bool]$System; removable = [bool]$Removable; dynamicDisks = @() }
+        }
+        $Probe = [pscustomobject]@{
+            drives = @(
+                (New-Drive 'C' -System -Free 80GB)
+                (New-Drive 'D' -Label 'Data' -Free 900GB)
+                # Q:, a letter no test PC is likely to have: the places must not need the drive there.
+                (New-Drive 'Q' -FileSystem 'FAT32' -Label 'Google Drive' -Free 15GB)
+                (New-Drive 'G' -FileSystem 'FAT32' -Removable -Label 'STICK' -Free 30GB)
+                (New-Drive 'H' -FileSystem 'exFAT' -Removable -Label 'Passport' -Free 1500GB)
+                (New-Drive 'I' -FileSystem '' -Removable -Free 0 -Size 0)
+                (New-Drive 'K' -FileSystem 'UDF' -Removable -Label 'DISC' -Free 0 -Size 4GB)
+                (New-Drive 'S' -Label 'Games' -Free 200GB))
+            syncedFolders = @(
+                [pscustomobject]@{ service = 'onedrive'; path = 'C:\Users\someone\OneDrive' }
+                [pscustomobject]@{ service = 'google-drive'; path = 'Q:\' })
+        }
+    }
+
+    It 'lists removable drives, then synced folders, then the other internal drives, each with its free space' {
+        $places = @(Get-SavePlaces -Probe $Probe -Options @{})
+        @($places | ForEach-Object path) | Should -Be @('G:\', 'H:\', 'C:\Users\someone\OneDrive\Hopover Backups', 'Q:\Hopover Backups', 'D:\', 'S:\')
+        @($places | ForEach-Object kind) | Should -Be @('removable', 'removable', 'synced', 'synced', 'drive', 'drive')
+        $places[0].label | Should -Be 'STICK'
+        $places[0].freeBytes | Should -Be ([long]30GB)
+        $places[0].fileSystem | Should -Be 'FAT32'
+        $places[2].service | Should -Be 'onedrive'
+        $places[2].freeBytes | Should -Be ([long]80GB) -Because 'a synced folder fills the drive it is on before it uploads'
+        $places[2].fileSystem | Should -Be 'NTFS'
+        $places[3].freeBytes | Should -Be ([long]15GB)
+        $places[4].label | Should -Be 'Data'
+    }
+
+    It 'leaves out the Windows drive, a drive with nothing in it, a disc, and a synced drive as a plain drive' {
+        $letters = @(Get-SavePlaces -Probe $Probe -Options @{} | Where-Object kind -ne 'synced' | ForEach-Object { $_.path.Substring(0, 1) })
+        $letters | Should -Not -Contain 'C'
+        $letters | Should -Not -Contain 'I'
+        $letters | Should -Not -Contain 'K'
+        $letters | Should -Not -Contain 'Q'
+    }
+
+    It 'marks the drives the user said they''ll wipe, but not a synced folder on one' {
+        $places = @(Get-SavePlaces -Probe $Probe -Options @{ wipedDrives = @('D', 'g:') })
+        @($places | Where-Object wiped | ForEach-Object path) | Should -Be @('G:\', 'D:\')
+        @($places | Where-Object { $_.kind -eq 'synced' -and $_.wiped }).Count | Should -Be 0 -Because 'its copy is kept online, whatever happens to the drive'
+    }
+
+    It 'gives nothing for a probe with no drives' {
+        @(Get-SavePlaces -Probe ([pscustomobject]@{ drives = @(); syncedFolders = @() }) -Options @{}).Count | Should -Be 0
+    }
 }
 
 Describe 'The room check in New-Backup.ps1' {
@@ -148,6 +214,22 @@ Describe 'The room check in New-Backup.ps1' {
         [double]$room[0].details.drives[0].needed | Should -BeGreaterOrEqual 2.2e16
         [double]$room[0].details.drives[0].free | Should -BeGreaterThan 0
         @($all | Where-Object { $_.type -eq 'job-finished' })[0].ok | Should -BeFalse
+    }
+
+    It 'counts the second copy''s place too' {
+        $run = New-Run
+        $scan = Join-Path $run.Dir 'scan'
+        New-Item -ItemType Directory -Path (Join-Path $scan 'extras') | Out-Null
+        $manifest = @{ Items = @(@{ Name = 'dev-huge'; Status = 'listed'; Bytes = [long]1e16 }) }
+        [IO.File]::WriteAllText((Join-Path $scan 'extras\manifest.json'), (ConvertTo-Json -InputObject $manifest -Depth 4), $Utf8)
+        $events = Join-Path $run.Dir 'events.jsonl'
+        $copy = Join-Path $run.Dir 'copy'
+        $r = Invoke-NewBackup $run 'Too big twice' @('-ScanDir', """$scan""", '-EventLog', """$events""", '-CopyTo', """$copy""") 'extras'
+        $r.ExitCode | Should -Not -Be 0
+        $room = @(Get-Content -LiteralPath $events | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.code -eq 'no-room' })
+        # Staged, saved and copied on one drive: all three, each with a tenth more.
+        [double]$room[0].details.drives[0].needed | Should -BeGreaterOrEqual 3.3e16
+        $copy | Should -Not -Exist
     }
 }
 
@@ -267,5 +349,108 @@ Describe 'The Hopover folder and START HERE.txt beside a Backup' {
         $r.Out | Should -Match 'Hopover folder'
         $start = [IO.File]::ReadAllText((Join-Path $run.Out 'START HERE.txt'))
         $start | Should -Match 'github\.com/jwh3times/hopover/releases'
+    }
+}
+
+Describe 'A second copy of the Backup' {
+    It 'copies the Backup to a second folder, made if missing, tests it there, and leaves Hopover and START HERE.txt beside each' {
+        $run = New-Run
+        $events = Join-Path $run.Dir 'events.jsonl'
+        $copy = Join-Path $run.Dir 'copy'
+        $r = Invoke-NewBackup $run 'Twice' @('-EventLog', """$events""", '-CopyTo', """$copy""")
+        $r.ExitCode | Should -Be 0 -Because $r.Out
+        $first = Join-Path $run.Out 'Twice.hopover.7z'
+        $second = Join-Path $copy 'Twice.hopover.7z'
+        $second | Should -Exist
+        (Get-FileHash -LiteralPath $second).Hash | Should -Be (Get-FileHash -LiteralPath $first).Hash
+        $phrase = (New-Object System.Net.NetworkCredential('', 'correct horse battery')).SecurePassword
+        (Test-Backup -Path $second -Password $phrase -SevenZip $SevenZip).Result | Should -Be 'ok'
+        foreach ($place in $run.Out, $copy) {
+            Join-Path $place 'Hopover\Hopover.cmd' | Should -Exist
+            [IO.File]::ReadAllText((Join-Path $place 'START HERE.txt')) | Should -Match 'Twice\.hopover\.7z'
+        }
+        $all = @(Get-Content -LiteralPath $events | ForEach-Object { $_ | ConvertFrom-Json })
+        @($all | Where-Object { $_.type -eq 'step-finished' -and $_.step -eq 'copy' })[0].ok | Should -BeTrue
+        $end = @($all | Where-Object { $_.type -eq 'job-finished' })[0]
+        $end.ok | Should -BeTrue
+        @($end.details.copies) | Should -Be @($first, $second)
+    }
+
+    It 'copies every piece of a split Backup, and tests the copy from its first piece' {
+        # 3 MB that 7-Zip can't shrink, in 1 MB pieces.
+        $source = New-TestFolder
+        New-Item -ItemType Directory -Path (Join-Path $source 'data') | Out-Null
+        $bytes = New-Object byte[] (3MB)
+        (New-Object Random 7).NextBytes($bytes)
+        [IO.File]::WriteAllBytes((Join-Path $source 'data\noise.bin'), $bytes)
+        $phrase = (New-Object System.Net.NetworkCredential('', 'correct horse battery')).SecurePassword
+        $made = New-Backup -Source $source -Destination (New-TestFolder) -Name 'Pieces' -Password $phrase -SplitBytes 1MB -SevenZip $SevenZip
+        @($made.Files).Count | Should -BeGreaterThan 2
+        $copy = Join-Path (New-TestFolder) 'copy'
+        $copied = Copy-BackupTo -Files @($made.Files) -Destination $copy -Password $phrase -SevenZip $SevenZip
+        $copied.Ok | Should -BeTrue -Because $copied.Reason
+        $copied.Path | Should -Be (Join-Path $copy 'Pieces.hopover.7z.001')
+        @(Get-ChildItem -LiteralPath $copy | ForEach-Object Name | Sort-Object) | Should -Be @($made.Files | ForEach-Object { Split-Path -Leaf $_ } | Sort-Object)
+        $bad = Copy-BackupTo -Files @($made.Files) -Destination (Join-Path (New-TestFolder) 'bad') -Password $phrase -SevenZip $SevenZip -Damage
+        $bad.Ok | Should -BeFalse
+        Split-Path -Parent $bad.Path | Should -Not -Exist -Because 'every piece it copied is removed, and the folder it made'
+        # A folder that was there already stays, with what else it held.
+        $kept = New-TestFolder
+        [IO.File]::WriteAllText((Join-Path $kept 'mine.txt'), 'mine')
+        (Copy-BackupTo -Files @($made.Files) -Destination $kept -Password $phrase -SevenZip $SevenZip -Damage).Ok | Should -BeFalse
+        @(Get-ChildItem -LiteralPath $kept | ForEach-Object Name) | Should -Be @('mine.txt')
+        # An empty one too: it was the user's, not made for the copy.
+        $empty = New-TestFolder
+        (Copy-BackupTo -Files @($made.Files) -Destination $empty -Password $phrase -SevenZip $SevenZip -Damage).Ok | Should -BeFalse
+        $empty | Should -Exist
+        @(Get-ChildItem -LiteralPath $empty -Force) | Should -BeNullOrEmpty
+    }
+
+    It 'ends with copy-failed, removes the copy, and keeps the Backup, when the copy fails its test' {
+        $run = New-Run
+        $events = Join-Path $run.Dir 'events.jsonl'
+        $copy = Join-Path $run.Dir 'copy'
+        $r = Invoke-NewBackup $run 'Bad copy' @('-EventLog', """$events""", '-CopyTo', """$copy""", '-DamageCopy')
+        $r.ExitCode | Should -Not -Be 0
+        $first = Join-Path $run.Out 'Bad copy.hopover.7z'
+        $first | Should -Exist
+        Join-Path $run.Out 'Hopover\Hopover.cmd' | Should -Exist
+        $copy | Should -Not -Exist -Because 'a copy that failed its test is gone, with the folder made for it, and no tool or START HERE.txt points to it'
+        $r.Out | Should -Match ([regex]::Escape($copy))
+        $all = @(Get-Content -LiteralPath $events | ForEach-Object { $_ | ConvertFrom-Json })
+        @($all | Where-Object { $_.type -eq 'step-finished' -and $_.step -eq 'copy' })[0].ok | Should -BeFalse
+        $end = @($all | Where-Object { $_.type -eq 'job-finished' })
+        $end.Count | Should -Be 1
+        $end[0].ok | Should -BeFalse
+        $end[0].code | Should -Be 'copy-failed'
+        $end[0].details.path | Should -Be $first
+        $end[0].details.copy | Should -Be (Join-Path $copy 'Bad copy.hopover.7z')
+        $end[0].details.reason | Should -Match 'damaged'
+    }
+
+    It 'makes a save folder that isn''t there when the folder it would go in is, and refuses one whose folder isn''t' {
+        $run = New-Run
+        $new = Join-Path $run.Out 'New folder'
+        $copy = Join-Path $run.Dir 'copy'
+        $r = Invoke-NewBackup $run 'Somewhere new' @('-CopyTo', """$copy""") -Destination $new
+        $r.ExitCode | Should -Be 0 -Because $r.Out
+        Join-Path $new 'Somewhere new.hopover.7z' | Should -Exist
+        Join-Path $copy 'Somewhere new.hopover.7z' | Should -Exist
+        $nowhere = Join-Path $run.Dir 'no\such'
+        foreach ($r in (Invoke-NewBackup $run 'Nowhere' -Destination $nowhere), (Invoke-NewBackup $run 'Nowhere' @('-CopyTo', """$nowhere"""))) {
+            $r.ExitCode | Should -Not -Be 0
+            # PowerShell 7 colours an error and wraps its message to the console's width, with a |
+            # before each line.
+            ($r.Out -replace '\x1b\[[0-9;]*m', '' -replace '[\s|]+', ' ') | Should -Match 'neither is the folder it would go in'
+        }
+        Join-Path $run.Dir 'no' | Should -Not -Exist
+    }
+
+    It 'refuses the Backup''s own folder for the copy, before anything starts' {
+        $run = New-Run
+        $r = Invoke-NewBackup $run 'Same place' @('-CopyTo', """$($run.Out.ToUpper())""")
+        $r.ExitCode | Should -Not -Be 0
+        $r.Out | Should -Match 'folder of its own'
+        @(Get-ChildItem -LiteralPath $run.Out -Force) | Should -BeNullOrEmpty
     }
 }

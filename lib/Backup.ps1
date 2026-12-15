@@ -368,12 +368,55 @@ function Test-BackupRoom([long]$Bytes, [string[]]$Places, [scriptblock]$FreeByte
     }
 }
 
-# The size of each piece of a Backup saved on a drive of this file system: -SplitMB when given,
-# else 4000 MB on FAT32 (no file there can pass 4 GB), else 0, for one whole file.
-function Get-AutoSplitBytes([string]$FileSystem, [int]$SplitMB = 0) {
+# The size of each piece of a Backup saved on drives of these file systems (the save folder's, and
+# the second copy's): -SplitMB when given, else 4000 MB when any is FAT32 (no file there can pass
+# 4 GB), else 0, for one whole file.
+function Get-AutoSplitBytes([string[]]$FileSystem, [int]$SplitMB = 0) {
     if ($SplitMB -gt 0) { return [long]$SplitMB * 1MB }
-    if ($FileSystem -eq 'FAT32') { return [long]4000MB }
+    if (@($FileSystem) -contains 'FAT32') { return [long]4000MB }
     return [long]0
+}
+
+# Copies a Backup's files (every piece of a split one) into a second folder, made if missing, and
+# tests the copy there with its password (none for an unencrypted Backup). Returns { Ok; Path (the
+# copy's first file); Files } or, when the copy or its test fails, { Ok = $false; Path; Reason },
+# with whatever it copied removed again, and the folder too when it made it. -Damage, for tests, cuts the copy's last byte before the
+# test, as a failing drive might.
+function Copy-BackupTo {
+    [CmdletBinding(PositionalBinding = $false)]
+    param(
+        [Parameter(Mandatory)][string[]]$Files,
+        [Parameter(Mandatory)][string]$Destination,
+        [securestring]$Password,
+        [string]$SevenZip,
+        [switch]$Damage
+    )
+    $first = Join-Path $Destination (Split-Path -Leaf $Files[0])
+    $copied = New-Object System.Collections.Generic.List[string]
+    $madeFolder = -not (Test-Path -LiteralPath $Destination -PathType Container)
+    try {
+        New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+        foreach ($f in $Files) {
+            $to = Join-Path $Destination (Split-Path -Leaf $f)
+            $copied.Add($to)
+            Copy-Item -LiteralPath $f -Destination $to -Force
+        }
+        if ($Damage) {
+            $last = $copied[$copied.Count - 1]
+            $stream = [IO.File]::Open($last, 'Open', 'ReadWrite')
+            try { $stream.SetLength([Math]::Max(0, $stream.Length - 1)) } finally { $stream.Dispose() }
+        }
+        $test = Test-Backup -Path $first -Password $Password -SevenZip $SevenZip
+        if ($test.Result -ne 'ok') { throw "the copy didn't pass its test ($($test.Result)): $($test.Message)" }
+        return [pscustomobject]@{ Ok = $true; Path = $first; Files = @($copied) }
+    } catch {
+        $reason = $_.Exception.Message
+        foreach ($c in $copied) { Remove-Item -LiteralPath $c -Force -ErrorAction SilentlyContinue }
+        if ($madeFolder -and -not @(Get-ChildItem -LiteralPath $Destination -Force -ErrorAction SilentlyContinue).Count) {
+            Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+        }
+        return [pscustomobject]@{ Ok = $false; Path = $first; Reason = $reason }
+    }
 }
 
 # The size of the driver packages Save-Drivers.ps1 saves (every one not Windows' own, oem*.inf),

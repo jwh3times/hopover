@@ -289,6 +289,13 @@ Describe 'The page''s string table' {
         foreach ($c in $codes) { $page | Should -Match "'$([regex]::Escape($c))':" -Because "the code $c" }
     }
 
+    It 'words each code once: a second entry would silently replace the first' {
+        $page = Get-Content -LiteralPath (Join-Path $root 'ui\index.html') -Raw
+        $keys = @([regex]::Matches($page, "(?m)^  '([a-z0-9-]+)':") | ForEach-Object { $_.Groups[1].Value })
+        $keys.Count | Should -BeGreaterThan 100
+        @($keys | Group-Object | Where-Object Count -gt 1 | ForEach-Object Name) | Should -BeNullOrEmpty
+    }
+
     It 'words every result of the Ready check, each rule''s name and every item to confirm' {
         $page = Get-Content -LiteralPath (Join-Path $root 'ui\index.html') -Raw
         $ready = Get-Content -LiteralPath (Join-Path $root 'lib\Ready.ps1') -Raw
