@@ -121,6 +121,19 @@ function Add-SyncedNote($Item, [string]$Service) {
     $Item.detail = "$($Item.detail); synced with $name, so it comes back when you sign in to $name".TrimStart('; ')
 }
 
+# A Wi-Fi network's security in words: its authentication as a profile names it (WPA2PSK, ...).
+function Get-WifiSecurityName([string]$Security, [string]$Encryption = '') {
+    switch ($Security) {
+        'open'     { if ($Encryption -eq 'WEP') { return 'WEP' }; return 'Open' }
+        'shared'   { return 'WEP' }
+        'WPAPSK'   { return 'WPA-Personal' }
+        'WPA2PSK'  { return 'WPA2-Personal' }
+        'WPA3SAE'  { return 'WPA3-Personal' }
+        'OWE'      { return 'Enhanced Open' }
+        default    { return 'Work or school (802.1X)' }
+    }
+}
+
 $script:FeatureCache = $null
 function Get-EnabledFeatures {
     if ($null -eq $script:FeatureCache) {

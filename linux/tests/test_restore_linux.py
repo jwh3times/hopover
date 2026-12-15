@@ -315,9 +315,10 @@ class WifiTests(UnpackedCopyCase):
         root = self.make_copy("wifi", secrets=False)
         listed = []
         with zipfile.ZipFile(root / "extras" / "wifi.zip", "w") as z:
-            for name, xml in networks:
-                z.writestr(f"Wi-Fi-{name}.xml", xml)
-                listed.append({"Name": name, "File": f"Wi-Fi-{name}.xml", "LeftOut": False})
+            # Files named by position: a name's backslash would be a folder in a zip.
+            for i, (name, xml) in enumerate(networks):
+                z.writestr(f"Wi-Fi-{i}.xml", xml)
+                listed.append({"Name": name, "File": f"Wi-Fi-{i}.xml", "LeftOut": False})
         manifest = root / "extras" / "manifest.json"
         m = json.loads(manifest.read_text(encoding="utf-8"))
         m["Items"].append(
@@ -369,7 +370,8 @@ class WifiTests(UnpackedCopyCase):
         written, calls, _, status = self.wifi_step(self.ctx(root))
         home, mode = self.connection(written, "Home")
         self.assertEqual(mode, "600")
-        self.assertIn("\nssid=Home\n", home)
+        # As bytes, which NetworkManager reads whatever the name holds.
+        self.assertIn("\nssid=72;111;109;101;\n", home)
         self.assertIn("\nkey-mgmt=wpa-psk\n", home)
         self.assertIn(f"\npsk={self.KEY}\n", home)
         self.assertNotIn("permissions=", home)
@@ -384,6 +386,38 @@ class WifiTests(UnpackedCopyCase):
         self.assertNotIn(self.KEY, out)
         _, _, dry_out, _ = self.wifi_step(self.ctx(root, dry_run=True))
         self.assertNotIn(self.KEY, dry_out)
+
+    def test_writes_a_key_or_name_with_a_backslash_or_a_leading_space_as_networkmanager_reads_it(
+        self,
+    ):
+        root = self.copy_with_networks(
+            [("Back\\Slash", self.profile("Back\\Slash", key=" key\\one"))]
+        )
+        written, _, _, _ = self.wifi_step(self.ctx(root))
+        text = self.connection(written, "Back_Slash")[0]
+        self.assertIn("\nid=Back\\\\Slash\n", text)
+        self.assertIn("\npsk=\\skey\\\\one\n", text)
+
+    def test_gives_networks_whose_names_differ_only_in_punctuation_a_file_each(self):
+        root = self.copy_with_networks(
+            [("My Net", self.profile("My Net")), ("My_Net", self.profile("My_Net"))]
+        )
+        written, _, _, status = self.wifi_step(self.ctx(root))
+        self.assertEqual(len(written), 2)
+        self.assertEqual(status, "added 2 network(s)")
+
+    def test_knows_a_connection_already_there_whose_name_nmcli_escapes(self):
+        root = self.copy_with_networks([("Cafe:5G", self.profile("Cafe:5G"))])
+        written, _, _, status = self.wifi_step(self.ctx(root), have=["Cafe\\:5G"])
+        self.assertEqual(written, {})
+        self.assertEqual(status, "added 0 network(s); 1 already there, kept")
+
+    def test_adds_an_enhanced_open_network(self):
+        root = self.copy_with_networks([("Airport", self.profile("Airport", auth="OWE", key=""))])
+        written, _, _, _ = self.wifi_step(self.ctx(root))
+        text = self.connection(written, "Airport")[0]
+        self.assertIn("\nkey-mgmt=owe\n", text)
+        self.assertNotIn("psk=", text)
 
     def test_adds_an_open_network_with_no_key_and_keeps_a_hidden_one_hidden(self):
         root = self.copy_with_networks(

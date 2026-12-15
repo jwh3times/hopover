@@ -9,7 +9,8 @@
 #                                                    to $env:HOPOVER_STUB_NETSH_LOG; exit 1 for a
 #                                                    name in $env:HOPOVER_STUB_NETSH_FAIL
 #
-# Anything else exits 1.
+# Anything else exits 1. It takes netsh's own words, unbound, so it has no param() block and no
+# [CmdletBinding()]: binding would turn "name=..." and the rest into parameters netsh doesn't have.
 
 $store = $env:HOPOVER_STUB_NETSH
 $named = @{}

@@ -2351,9 +2351,10 @@ def step_codex(ctx):
 
 # Wi-Fi networks: the profile files a Windows Backup carries (wifi.zip), read as Restore.ps1's
 # Read-WifiProfile in lib/Common.ps1 reads them, and the NetworkManager key management each kind
-# of personal network takes. Work or school (802.1X) and WEP networks have none here.
+# of personal network takes (Enhanced Open's has no key). Work or school (802.1X) and WEP
+# networks have none here.
 WIFI_NS = "{http://www.microsoft.com/networking/WLAN/profile/v1}"
-WIFI_KEY_MGMT = {"WPAPSK": "wpa-psk", "WPA2PSK": "wpa-psk", "WPA3SAE": "sae"}
+WIFI_KEY_MGMT = {"WPAPSK": "wpa-psk", "WPA2PSK": "wpa-psk", "WPA3SAE": "sae", "OWE": "owe"}
 NM_CONNECTIONS = PurePosixPath("/etc/NetworkManager/system-connections")
 
 
@@ -2362,9 +2363,10 @@ def read_wifi_profile(text):
     and encryption, whether it signs in with 802.1X, and its key in clear text, or ''."""
     root = ElementTree.fromstring(text)
 
-    def get(path):
+    def get(path, strip=True):
         node = root.find("/".join(WIFI_NS + part for part in path.split("/")))
-        return (node.text or "").strip() if node is not None else ""
+        text = (node.text or "") if node is not None else ""
+        return text.strip() if strip else text
 
     sec = "MSM/security/"
     protected = get(sec + "sharedKey/protected")
@@ -2375,7 +2377,8 @@ def read_wifi_profile(text):
         "security": get(sec + "authEncryption/authentication"),
         "encryption": get(sec + "authEncryption/encryption"),
         "onex": get(sec + "authEncryption/useOneX") == "true",
-        "key": get(sec + "sharedKey/keyMaterial") if protected == "false" else "",
+        # A key's spaces are part of it.
+        "key": get(sec + "sharedKey/keyMaterial", strip=False) if protected == "false" else "",
     }
 
 
@@ -2389,23 +2392,34 @@ def wifi_key_mgmt(p):
     return WIFI_KEY_MGMT.get(p["security"])
 
 
+def keyfile_value(text):
+    """A value as a keyfile holds it (GLib's escapes): NetworkManager reads a backslash as an
+    escape and drops a leading space, so a key with either would come back wrong."""
+    text = text.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
+    return "\\s" + text[1:] if text.startswith(" ") else text
+
+
 def nm_connection(p, key_mgmt):
     """A NetworkManager keyfile for a network: for every user (no permissions=), as Windows adds
-    it with user=all, connecting on its own."""
+    it with user=all, connecting on its own. The SSID goes in as its bytes, which NetworkManager
+    reads whatever characters the name holds."""
+    ssid = (p["ssid"] or p["name"]).encode("utf-8")
     lines = [
         "[connection]",
-        f"id={p['name']}",
+        f"id={keyfile_value(p['name'])}",
         f"uuid={uuid.uuid4()}",
         "type=wifi",
         "",
         "[wifi]",
         "mode=infrastructure",
-        f"ssid={p['ssid'] or p['name']}",
+        "ssid=" + "".join(f"{b};" for b in ssid),
     ]
     if p["hidden"]:
         lines.append("hidden=true")
     if key_mgmt:
-        lines += ["", "[wifi-security]", f"key-mgmt={key_mgmt}", f"psk={p['key']}"]
+        lines += ["", "[wifi-security]", f"key-mgmt={key_mgmt}"]
+        if key_mgmt != "owe":
+            lines.append(f"psk={keyfile_value(p['key'])}")
     lines += ["", "[ipv4]", "method=auto", "", "[ipv6]", "method=auto", ""]
     return "\n".join(lines)
 
@@ -2435,8 +2449,10 @@ def step_wifi(ctx):
             f"Wi-Fi: join these networks by hand (no NetworkManager here): {', '.join(names)}",
         )
         return "skipped: no NetworkManager"
-    have = set(ctx.run.query(["nmcli", "-t", "-f", "NAME", "connection", "show"]).out.splitlines())
-    added, kept, by_hand = 0, 0, []
+    # nmcli -t escapes a ':' or '\\' in a name with a backslash.
+    listed = ctx.run.query(["nmcli", "-t", "-f", "NAME", "connection", "show"]).out.splitlines()
+    have = {re.sub(r"\\(.)", r"\1", line) for line in listed}
+    added, kept, by_hand, files = 0, 0, [], set()
     with zipfile.ZipFile(root / item["File"]) as z:
         for n in networks:
             name = str(n["Name"])
@@ -2448,7 +2464,11 @@ def step_wifi(ctx):
             if key_mgmt is None:
                 by_hand.append(name)
                 continue
-            safe = re.sub(r"[^\w.-]+", "_", name) or "network"
+            # A file of its own, though another name may clean up to the same one.
+            safe = base = re.sub(r"[^\w.-]+", "_", name) or "network"
+            while safe.lower() in files:
+                safe = f"{base}-{len(files) + 1}"
+            files.add(safe.lower())
             if ctx.run.write_root_file(
                 NM_CONNECTIONS / f"{safe}.nmconnection", nm_connection(p, key_mgmt), mode="600"
             ):

@@ -162,9 +162,10 @@ function Assert-ConfigValue($Config, [string]$Name, [string]$Why) {
 # Read as UTF-8, as Hopover writes it ($Utf8, no BOM): Windows PowerShell 5.1's Get-Content would
 # read such a file in the ANSI code page, garbling a name like "Sam's Phone" with a typographic
 # apostrophe.
+# .NET resolves a relative path from the process's folder, not PowerShell's: resolve it first.
 function Read-JsonFile([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    return ([IO.File]::ReadAllText($Path) | ConvertFrom-Json)
+    return ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).ProviderPath) | ConvertFrom-Json)
 }
 # PS 5.1 returns a top-level JSON array as one object; this always yields the elements.
 function Read-JsonList([string]$Path) { $p = Read-JsonFile $Path; if ($null -eq $p) { return @() }; return @($p | ForEach-Object { $_ }) }
@@ -336,19 +337,6 @@ function Read-WifiProfile([string]$Path) {
     }
 }
 
-# A network's security in words: its authentication as a profile names it (WPA2PSK, WPA3SAE, ...).
-function Get-WifiSecurityName([string]$Security, [string]$Encryption = '') {
-    switch ($Security) {
-        'open'     { if ($Encryption -eq 'WEP') { return 'WEP' }; return 'Open' }
-        'shared'   { return 'WEP' }
-        'WPAPSK'   { return 'WPA-Personal' }
-        'WPA2PSK'  { return 'WPA2-Personal' }
-        'WPA3SAE'  { return 'WPA3-Personal' }
-        'OWE'      { return 'Enhanced Open' }
-        default    { return 'Work or school (802.1X)' }
-    }
-}
-
 # Exports every saved network's profile into $Folder, with its key in clear text when -WithKeys,
 # and returns each one read (Read-WifiProfile) with its file's name (File). None when the PC has no
 # Wi-Fi, or its WLAN service isn't running.
@@ -372,10 +360,11 @@ function Test-WifiAdapter {
 # Adds a Back up's networks ($Networks, the wifi item's list) from its archive $Zip for every user
 # of this PC, leaving out those $Skip names and keeping any network the PC already has by that
 # name. -DryRun says what it would add. With no Wi-Fi adapter ($HasAdapter) it adds nothing.
-# Returns the names added (or that would be), kept and failed, and whether there was no adapter.
+# Returns the names it was to add (Wanted), those added (or that would be), kept and failed, and
+# whether there was no adapter.
 function Add-WifiNetworks([string]$Zip, $Networks, [string[]]$Skip = @(), [switch]$DryRun, $Netsh = 'netsh', [scriptblock]$HasAdapter = { Test-WifiAdapter }) {
-    $result = [pscustomobject]@{ Added = @(); Kept = @(); Failed = @(); NoAdapter = $false }
     $wanted = @(@($Networks) | Where-Object { $_ -and -not $_.LeftOut -and $Skip -notcontains [string]$_.Name })
+    $result = [pscustomobject]@{ Wanted = @($wanted | ForEach-Object { [string]$_.Name }); Added = @(); Kept = @(); Failed = @(); NoAdapter = $false }
     if (-not $wanted.Count) { return $result }
     if (-not (& $HasAdapter)) { $result.NoAdapter = $true; return $result }
     $work = Join-Path ([IO.Path]::GetTempPath()) "hopover-wifi-$([guid]::NewGuid().ToString('N'))"

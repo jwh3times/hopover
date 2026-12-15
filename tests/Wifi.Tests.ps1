@@ -202,11 +202,11 @@ Describe 'Wi-Fi networks added back by the Windows restore' {
         @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'hopover-wifi-*' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.FullName }) | Should -BeNullOrEmpty
     }
 
-    It 'adds them in the first elevated pass, after the drivers and before Chocolatey' {
+    It 'adds them in the first elevated pass, after the drivers and before Chocolatey, and again as the user' {
         $steps = @((& (Join-Path $root 'Restore.ps1') -List -AsJson) | ConvertFrom-Json | ForEach-Object { $_ })
         $names = @($steps | ForEach-Object name)
         $wifi = @($steps | Where-Object name -EQ 'wifi')[0]
-        $wifi.admin | Should -BeTrue
+        $wifi.admin | Should -BeNullOrEmpty -Because 'a step of both prompts, so its to-do item''s finish can run it as the user'
         $wifi.group | Should -Be 'settings'
         $names.IndexOf('wifi') | Should -BeGreaterThan $names.IndexOf('drivers')
         $names.IndexOf('wifi') | Should -BeLessThan $names.IndexOf('choco')
