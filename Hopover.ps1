@@ -146,7 +146,7 @@ function Sync-Job([string]$Dir) {
     }
     $status = Get-JobStatusFromEvents (Read-JobEvents $events).Events
     $summary = [ordered]@{ id = $job.id; kind = $job.kind; status = $status; started = $job.started; name = $job.name; destination = $job.destination }
-    if ($job.kind -eq 'restore') { $summary.backup = $job.backup }
+    if ($job.kind -in $CopyJobKinds) { $summary.backup = $job.backup }
     $summary
 }
 
@@ -161,7 +161,7 @@ function Get-ActiveJob {
 # The last Back up or Restore, which the home page reports on: a scan is only a step towards a Back
 # up, and a Ready check shows its result on its own view.
 function Get-LastJob {
-    $dir = @(Get-JobDirs | Where-Object { (Read-Job $_).kind -notin 'scan', 'ready' }) | Select-Object -First 1
+    $dir = @(Get-JobDirs | Where-Object { (Read-Job $_).kind -notin 'scan', 'ready', 'open' }) | Select-Object -First 1
     if ($dir) { return Sync-Job $dir }
     return $null
 }
@@ -178,6 +178,41 @@ function Get-ScanSource {
     $options = Get-Options $data
     $scan = Join-Path $dir 'scan'
     return @{ DataDir = (Join-Path $scan 'data'); MigrationRoot = $scan; DevRoot = (Expand-ConfigPath $options.devRoot); PlanPath = (Join-Path $data 'restore-plan.json'); Config = $options }
+}
+
+# The Backup Open unpacked last, while its copy is whole and still holds it: { Name; Path; Copy },
+# or $null. One is open at a time. An Open the password stopped, or a Restore that stopped or
+# failed, leaves the one before it open; a Restore that ran (or waits for a restart) closes it, as
+# do I'm done and a Restore of another Backup, which delete its copy.
+function Get-OpenBackup {
+    foreach ($dir in @(Get-JobDirs | Where-Object { (Read-Job $_).kind -in $CopyJobKinds })) {
+        $job = Read-Job $dir
+        $status = (Sync-Job $dir).status
+        if ($job.kind -eq 'restore') {
+            if ($status -in 'running', 'finished', 'restart') { return $null }
+            continue
+        }
+        if ($status -ne 'finished') { continue }
+        $path = [string]$job.backup
+        $copy = Get-UnpackFolder $path
+        $marker = $null
+        if (Test-UnpackedCopy $copy) { try { $marker = Read-JsonFile (Join-Path $copy '.hopover-unpacked.json') } catch { } }
+        # Two Backups of the same name share a copy's folder: it must hold this one.
+        $holds = $marker -and $marker.complete -and [string]::Equals([string]$marker.from, $path, [StringComparison]::OrdinalIgnoreCase)
+        if ($holds) { return [pscustomobject]@{ Name = (Get-BackupName $path); Path = $path; Copy = $copy } }
+        return $null
+    }
+    return $null
+}
+
+# What Customize plans over the open Backup: its copy, with the copy's own plan and Options, as the
+# Restore from it reads them; $null when none is open.
+function Get-OpenBackupSource {
+    $open = Get-OpenBackup
+    if (-not $open) { return $null }
+    $data = Join-Path $open.Copy 'data'
+    $options = Get-Options $data
+    return @{ DataDir = $data; MigrationRoot = $open.Copy; DevRoot = (Expand-ConfigPath $options.devRoot); PlanPath = (Join-Path $data 'restore-plan.json'); Config = $options }
 }
 
 # A scan of this PC for Back up's groups and Customize. Only the latest scan is kept: it holds
@@ -304,11 +339,11 @@ function Get-FoundBackups {
 # A Restore job of the Backup at $Path: its record, its job-started event ($Code, with $Details),
 # and Restore-Backup.ps1 started with $Arguments and the password, if any, on its standard input.
 # Returns its folder.
-function Start-RestoreProcess([string]$Path, [string]$Code, $Details, [string[]]$Arguments, [securestring]$Password) {
+function Start-RestoreProcess([string]$Path, [string]$Code, $Details, [string[]]$Arguments, [securestring]$Password, [string]$Kind = 'restore') {
     $id = New-JobId
     $dir = Join-Path (Get-JobsRoot) $id
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    $job = [ordered]@{ id = $id; kind = 'restore'; started = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); name = (Get-BackupName $Path); backup = $Path }
+    $job = [ordered]@{ id = $id; kind = $Kind; started = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); name = (Get-BackupName $Path); backup = $Path }
     [IO.File]::WriteAllText((Join-Path $dir 'job.json'), (ConvertTo-Json -InputObject $job), $Utf8)
     $events = Get-JobEventsPath $dir
     Add-JobEvent -Path $events -Type 'job-started' -Code $Code -Details $Details
@@ -324,24 +359,50 @@ function Start-RestoreProcess([string]$Path, [string]$Code, $Details, [string[]]
     return $dir
 }
 
+# The Backup a Restore or an Open names: its whole path, or $null once an error is sent.
+function Resolve-RequestedBackup($Ctx, $Body) {
+    $path = [Environment]::ExpandEnvironmentVariables(([string]$Body.path).Trim().Trim('"'))
+    if (-not $path) { Send-Error $Ctx 400 'backup-path-missing'; return $null }
+    if ($path -notmatch '^([A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)') { Send-Error $Ctx 400 'backup-path-not-whole' @{ path = $path }; return $null }
+    try { $path = [IO.Path]::GetFullPath($path) } catch { Send-Error $Ctx 400 'backup-missing' @{ path = $path }; return $null }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Send-Error $Ctx 400 'backup-missing' @{ path = $path }; return $null }
+    return $path
+}
+
+# Open: the password checked and the Backup unpacked into its copy (Restore-Backup.ps1
+# -OpenOnly), so the page can show what comes back before restoring. Recording the copy replaces
+# the copy of a Backup opened or restored before (lib\Todo.ps1's Save-RestoreTodo).
+function Start-OpenJob($Ctx, $Body) {
+    if (Get-ActiveJob) { Send-Error $Ctx 409 'job-running'; return }
+    if (Get-RestartWaiting) { Send-Error $Ctx 409 'restart-waiting'; return }
+    $path = Resolve-RequestedBackup $Ctx $Body
+    if (-not $path) { return }
+    $secure = (New-Object System.Net.NetworkCredential('', [string]$Body.password)).SecurePassword
+    $dir = Start-RestoreProcess $path 'open-started' @{ name = (Get-BackupName $path); path = $path } @('-OpenOnly') $secure 'open'
+    Write-Host "Opening: $path" -ForegroundColor Cyan
+    Send-Json $Ctx @{ job = (Sync-Job $dir) }
+}
+
 # A Restore from the page: Restore-Backup.ps1, the password on its standard input. It checks the
-# password itself, so a big Backup's check doesn't hold up the page.
+# password itself, so a big Backup's check doesn't hold up the page. The open Backup restores from
+# its copy, with no password.
 function Start-RestoreJob($Ctx, $Body) {
     if (Get-ActiveJob) { Send-Error $Ctx 409 'job-running'; return }
     if (Get-RestartWaiting) { Send-Error $Ctx 409 'restart-waiting'; return }
-    $path = [Environment]::ExpandEnvironmentVariables(([string]$Body.path).Trim().Trim('"'))
-    if (-not $path) { Send-Error $Ctx 400 'backup-path-missing'; return }
-    if ($path -notmatch '^([A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)') { Send-Error $Ctx 400 'backup-path-not-whole' @{ path = $path }; return }
-    try { $path = [IO.Path]::GetFullPath($path) } catch { Send-Error $Ctx 400 'backup-missing' @{ path = $path }; return }
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Send-Error $Ctx 400 'backup-missing' @{ path = $path }; return }
+    $path = Resolve-RequestedBackup $Ctx $Body
+    if (-not $path) { return }
 
     $arguments = @()
+    # The open Backup restores from its copy, with the choices made over it, and no password.
+    $open = Get-OpenBackup
+    $fromCopy = $open -and [string]::Equals($open.Path, $path, [StringComparison]::OrdinalIgnoreCase)
+    if ($fromCopy) { $arguments += '-FromCopy' }
     # For tests, as for a Back up: only these steps in the pass that runs as you.
     if ($Body.PSObject.Properties.Name -contains 'steps') {
         $list = (@($Body.steps) | ForEach-Object { [string]$_ }) -join ','
         $arguments += @('-Steps', "$list,")
     }
-    $secure = (New-Object System.Net.NetworkCredential('', [string]$Body.password)).SecurePassword
+    $secure = if ($fromCopy) { $null } else { (New-Object System.Net.NetworkCredential('', [string]$Body.password)).SecurePassword }
     $dir = Start-RestoreProcess $path 'restore-started' @{ name = (Get-BackupName $path); path = $path } $arguments $secure
     Write-Host "Restore started: $path" -ForegroundColor Cyan
     Send-Json $Ctx @{ job = (Sync-Job $dir) }
@@ -534,16 +595,16 @@ function Set-HopoverConfirmed($Ctx, $Body) {
 function Set-HopoverTodo($Ctx, $Body) {
     $active = Get-ActiveJob
     # A Restore waiting for a restart carries on from the copy too.
-    $restoring = [bool]($active -and $active.kind -eq 'restore') -or [bool](Get-RestartWaiting)
+    $restoring = [bool]($active -and $active.kind -in $CopyJobKinds) -or [bool](Get-RestartWaiting)
     if (-not (Set-TodoItem ([string]$Body.id) ($Body.done -eq $true) -KeepCopy:$restoring)) { Send-Error $Ctx 404 'todo-not-found'; return }
     Send-Json $Ctx @{ todo = (Get-TodoState) }
 }
 
 # I'm done: deletes the unpacked copy, which holds the Backup's files unencrypted. Not while a
-# Restore runs from it.
+# Restore runs from it, or an Open unpacks it.
 function Complete-HopoverRestore($Ctx) {
     $active = Get-ActiveJob
-    if ($active -and $active.kind -eq 'restore') { Send-Error $Ctx 409 'job-running'; return }
+    if ($active -and $active.kind -in $CopyJobKinds) { Send-Error $Ctx 409 'job-running'; return }
     if (Get-RestartWaiting) { Send-Error $Ctx 409 'restart-waiting'; return }
     $problem = Remove-RestoreCopy
     if ($problem) { Send-Error $Ctx 500 'copy-not-removed' @{ reason = $problem }; return }
@@ -632,7 +693,16 @@ function Invoke-Request($Ctx) {
     }
 
     # Customize: the latest scan's items, the plan, groups and the dry run (lib\Plan.ps1).
-    if ($PlanRoutes.ContainsKey($path)) { [void](Invoke-PlanRequest $Ctx $method $path $text (Get-ScanSource)); return }
+    if ($PlanRoutes.ContainsKey($path)) {
+        if ($req.QueryString['over'] -eq 'backup') {
+            $active = Get-ActiveJob
+            if ($active -and $active.kind -in $CopyJobKinds) { Send-Error $Ctx 409 'job-running'; return }
+            $source = Get-OpenBackupSource
+            if (-not $source) { Send-Error $Ctx 404 'backup-not-open'; return }
+        } else { $source = Get-ScanSource }
+        [void](Invoke-PlanRequest $Ctx $method $path $text $source)
+        return
+    }
 
     if ($path -match '^/api/jobs/([^/]+)/(events|stop)$') {
         $dir = Get-JobDir $Matches[1]
@@ -649,6 +719,7 @@ function Invoke-Request($Ctx) {
         'GET /api/state' {
             $options = Get-Options (Resolve-DataDir $null)
             $suggested = Expand-ConfigPath $options.migrationRoot
+            $open = Get-OpenBackup
             Send-Json $Ctx ([ordered]@{
                 computer             = $env:COMPUTERNAME
                 os                   = 'windows'
@@ -660,6 +731,7 @@ function Invoke-Request($Ctx) {
                 scan                 = $(foreach ($d in @(Get-LastScanDir)) { Sync-Job $d })
                 todo                 = Get-TodoState
                 restart              = Get-RestartWaiting
+                openBackup           = $(if ($open) { [ordered]@{ name = $open.Name; path = $open.Path } } else { $null })
             })
         }
         'POST /api/backup' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-BackupJob $Ctx $body } }
@@ -670,6 +742,7 @@ function Invoke-Request($Ctx) {
         # picker: Windows always has its file dialog (the Linux server may have none, and says so).
         'POST /api/pick-file' { Send-Json $Ctx @{ backup = (Get-PickedFile ([string]$body.start)); picker = $true } }
         'POST /api/restore' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-RestoreJob $Ctx $body } }
+        'POST /api/restore/open' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-OpenJob $Ctx $body } }
         'POST /api/restore/finish' { Complete-HopoverRestore $Ctx }
         'POST /api/todo' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Set-HopoverTodo $Ctx $body } }
         'POST /api/todo/finish' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-FinishJob $Ctx $body } }

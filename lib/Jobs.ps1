@@ -166,8 +166,8 @@ function Close-EndedJob([string]$Dir, [string]$Code, $Details) {
         # FullName: in Windows PowerShell 5.1 a file from Get-ChildItem turns into its bare name.
         foreach ($f in @(Get-BackupFiles $job.destination $job.name)) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
     }
-    # A Restore ended part-way through unpacking leaves half a copy, unencrypted and of no use.
-    if ($job.kind -eq 'restore' -and $job.backup) {
+    # A Restore or an Open ended part-way through unpacking leaves half a copy, unencrypted and of no use.
+    if ($job.kind -in $CopyJobKinds -and $job.backup) {
         $folder = Get-UnpackFolder $job.backup
         $marker = Read-JsonFile (Join-Path $folder '.hopover-unpacked.json')
         if ($marker -and -not $marker.complete) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
@@ -265,6 +265,10 @@ function Start-JobProcess([string]$ScriptPath, [string[]]$Arguments, [securestri
 # The steps of each kind of job that need administrator rights. A Restore's two are its elevated
 # passes, before the apps and after them (Restore.ps1 -Pass first, -Pass last).
 $JobAdminSteps = @{ backup = @('drivers'); restore = @('admin-first', 'admin-last') }
+
+# The kinds of job that unpack a Backup into its copy and work from it: a Restore, and an Open
+# (Restore-Backup.ps1 -OpenOnly), which unpacks it so what comes back can be chosen first.
+$CopyJobKinds = @('restore', 'open')
 
 # Points this process, and every process it starts, at the user's options file. The helper runs as
 # whoever approved the administrator prompt, possibly another account with Options of its own, so

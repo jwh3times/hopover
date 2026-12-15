@@ -27,6 +27,8 @@
         -Backup         the Backup: <name>.hopover.7z, a split one's .001, or a renamed one
         -EventLog       append progress events to this job event log (lib\Jobs.ps1)
     For Hopover's page:
+        -OpenOnly       open the Backup and unpack it into its copy, then stop, restoring nothing:
+                        the page's Open, before choosing what comes back over the copy
         -FromCopy       restore from the copy this Backup was unpacked to before, without opening
                         the Backup or asking for its password
         -After p:step   with -FromCopy: carry on after this step of this pass (first, user, last),
@@ -53,6 +55,7 @@ param(
     [string[]]$Steps = @('all'),
     [string]$EventLog,
     [string]$AdminHelper,
+    [switch]$OpenOnly,
     [switch]$FromCopy,
     [string]$After,
     [string]$Carried,
@@ -109,7 +112,7 @@ function Test-PassRuns([string]$Pass) {
 function Get-PassAfter([string]$Pass) { if ($After -and $Pass -eq $afterPass) { $afterStep } else { $null } }
 
 # Each part is an equal share of the progress: opening, unpacking, the three passes.
-$total = 5
+$total = if ($OpenOnly) { 2 } else { 5 }
 $done = 0
 function Step-Progress { $script:done++; Send-Event -Type 'percent' -Percent ([int](100 * $script:done / $total)) }
 
@@ -153,7 +156,8 @@ $copy = if ($FromCopy) { $unpacked.Folder } else { Get-UnpackFolder $Backup }
 
 # Windows asks for the rights now, while you're here, and once: the helper holds its steps until
 # each is due. Only the passes still to run ask for them.
-$adminSteps = @(@(@{ Step = 'admin-first'; Pass = 'first' }, @{ Step = 'admin-last'; Pass = 'last' }) | Where-Object { Test-PassRuns $_.Pass } | ForEach-Object { $_.Step })
+# Open restores nothing, so it asks for none.
+$adminSteps = @(@(@{ Step = 'admin-first'; Pass = 'first' }, @{ Step = 'admin-last'; Pass = 'last' }) | Where-Object { -not $OpenOnly -and (Test-PassRuns $_.Pass) } | ForEach-Object { $_.Step })
 $skipped = $null
 if ($adminSteps.Count) {
     Write-Host ''
@@ -176,6 +180,11 @@ if (-not $FromCopy) {
     [void](Save-RestoreTodo $Backup $unpacked.Folder $null)
     Send-Event -Type 'step-finished' -Step 'unpack' -Ok $true
     Step-Progress
+}
+if ($OpenOnly) {
+    Write-Host "== Opened $($name): choose what comes back, then restore it from $copy" -ForegroundColor Green
+    Send-Event -Type 'job-finished' -Ok $true -Code 'backup-opened' -Details @{ name = $name; path = $Backup }
+    exit 0
 }
 
 $problems = New-Object System.Collections.Generic.List[string]

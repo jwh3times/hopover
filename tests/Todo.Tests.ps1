@@ -79,6 +79,23 @@ Describe 'The to-do list' {
         (Get-TodoState).copy.path | Should -Be $copy -Because 'I''m done is still there to delete it'
     }
 
+    It 'keeps no items of the Backup restored before when another Backup records its copy, as an Open does' {
+        $old = New-Copy 'Laptop'
+        [void](Save-RestoreTodo 'E:\Laptop.hopover.7z' $old @((New-TodoItem 'todo-claude' 'Claude' -Step 'claude' -Finish)))
+        $new = New-Copy 'Desktop'
+        [void](Save-RestoreTodo 'E:\Desktop.hopover.7z' $new $null)
+        $state = Get-TodoState
+        $state.backup.name | Should -Be 'Desktop'
+        @($state.items).Count | Should -Be 0
+    }
+
+    It 'keeps its items when the same Backup records its copy again, however its path is written' {
+        $copy = New-Copy 'Laptop'
+        [void](Save-RestoreTodo 'E:\Laptop.hopover.7z' $copy @((New-TodoItem 'todo-claude' 'Claude')))
+        [void](Save-RestoreTodo 'e:\LAPTOP.hopover.7z' $copy $null)
+        @((Get-TodoState).items | ForEach-Object code) | Should -Be @('todo-claude')
+    }
+
     It 'deletes the copy of the Backup restored before, when another Backup is restored' {
         $old = New-Copy 'Laptop'
         [void](Save-RestoreTodo 'E:\Laptop.hopover.7z' $old @((New-TodoItem 'todo-claude' 'Claude')))

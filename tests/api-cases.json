@@ -9,6 +9,7 @@
     "Matching: an object matches when each of its keys does; an array matches when its items match items of the response's array in the same order, others allowed between them, and [] matches only an empty array; a string may hold * wildcards; null matches null or a missing key. '{name}' is replaced by a saved value, or by 'destination' (an empty folder), 'missing' (a folder that isn't there), 'data' (the user's data folder, where the plan is written), 'backups' (the folder Restore looks in), 'restore' (the folder Backups are unpacked in: <LOCALAPPDATA>\\Hopover\\restore, or ~/.local/share/hopover/restore), 'appdata' (the user's LOCALAPPDATA, on Windows), 'userstep' (above) or 'os' (windows or linux).",
     "The Ready check (Check I'm ready) is Windows-only until the Linux server has it. A case's 'probe' is the system probe fixture it reads instead of the PC (the shape lib/Probe.ps1 documents), with its '{name}'s replaced as a step's are; '{here}' is the drive letter of the user's folders, the fixture Backup's among them, and '{windows}' and '{usb}' are two letters that aren't it. The fixture Backup was made as the tests started, so the check finds it recent, and holds the settings group only, not Your files.",
     "Suggested places to save (GET /api/destinations, from the case's 'probe'), a second copy (copyTo) and a save folder that isn't there yet are Windows-only for now: the Linux server suggests none, refuses copyTo with copy-not-supported, and wants the save folder there.", "A Restore that needs Windows to restart is Windows-only. A case's 'restartAfter' makes the restore act as though that step asked for a restart. The server never writes the real RunOnce key: each user has a scratch registry key of their own, and restarting Windows runs a stand-in that leaves 'restarted.txt' in the user's Hopover folder. A { 'restart': true, 'resume': true } step starts the server as the RunOnce entry would after sign-in (Hopover.cmd -Resume). A step's 'make' names folders to create before its request, standing for an app opened once.",
+    "Choosing what comes back over a Backup (POST /api/restore/open, and the plan routes with over=backup) is Windows-only for now: the Linux server answers choose-not-supported, and its openBackup is always null.",
     "Paths: a '/' in a request's body, an expected JSON value or a file a case for every server names stands for the OS's own separator, so the Windows runner turns each into '\\'. A Windows-only case may write '\\' itself."
   ],
   "cases": [
@@ -545,6 +546,94 @@
         { "request": { "method": "POST", "path": "/api/plan/group", "body": { "group": "apps", "off": true } }, "expect": { "status": 200 } },
         { "request": { "method": "POST", "path": "/api/plan/group", "body": { "group": "settings", "off": true } }, "expect": { "status": 200 } },
         { "request": { "method": "POST", "path": "/api/dryrun" }, "expect": { "status": 200, "text": "*== app-data*1 item(s) skipped by plan*" } }
+      ]
+    },
+    {
+      "name": "opens a Backup, chooses what comes back over it, previews it, and restores from its copy without the password again",
+      "os": [ "windows" ],
+      "steps": [
+        { "request": { "method": "GET", "path": "/api/data?over=backup" }, "expect": { "status": 404, "json": { "error": "backup-not-open" } } },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "openBackup": null } } },
+        { "request": { "method": "POST", "path": "/api/restore/open", "body": { "path": "{backups}/Fixture PC.hopover.7z", "password": "wrong horse battery" } }, "expect": { "status": 200, "json": { "job": { "kind": "open", "status": "running", "name": "Fixture PC" } } }, "save": { "wrong": "job.id" } },
+        {
+          "request": { "method": "GET", "path": "/api/jobs/{wrong}/events?since=0" },
+          "until": { "job": { "status": "failed" } },
+          "expect": { "status": 200, "json": { "events": [ { "type": "job-started", "code": "open-started" }, { "type": "job-finished", "ok": false, "code": "backup-wrong-password", "details": { "name": "Fixture PC" } } ] } },
+          "files": { "absent": [ "{restore}/Fixture PC" ] }
+        },
+        { "request": { "method": "POST", "path": "/api/restore/open", "body": { "path": "{backups}/Fixture PC.hopover.7z", "password": "correct horse battery" } }, "expect": { "status": 200, "json": { "job": { "kind": "open", "status": "running" } } }, "save": { "open": "job.id" } },
+        {
+          "request": { "method": "GET", "path": "/api/jobs/{open}/events?since=0" },
+          "until": { "job": { "status": "finished" } },
+          "expect": { "status": 200, "json": { "events": [ { "type": "job-started", "code": "open-started" }, { "type": "step-finished", "step": "open", "ok": true }, { "type": "step-finished", "step": "unpack", "ok": true }, { "type": "job-finished", "ok": true, "code": "backup-opened", "details": { "name": "Fixture PC" } } ] } },
+          "files": { "present": [ "{restore}/Fixture PC/.hopover-unpacked.json" ] }
+        },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "openBackup": { "name": "Fixture PC", "path": "{backups}/Fixture PC.hopover.7z" }, "todo": { "copy": { "path": "{restore}/Fixture PC" } } } } },
+        { "request": { "method": "GET", "path": "/api/data?over=backup" }, "expect": { "status": 200, "json": { "groups": [ { "id": "settings", "found": true, "state": "on" } ] } } },
+        { "request": { "method": "POST", "path": "/api/plan/group?over=backup", "body": { "group": "settings", "off": true } }, "expect": { "status": 200, "json": { "groups": [ { "id": "settings", "state": "off" } ], "planText": "*\"SkipSteps\"*" } }, "files": { "present": [ "{restore}/Fixture PC/data/restore-plan.json" ], "absent": [ "{data}/restore-plan.json" ] } },
+        { "request": { "method": "POST", "path": "/api/plan/group?over=backup", "body": { "group": "settings", "off": false } }, "expect": { "status": 200, "json": { "groups": [ { "id": "settings", "state": "on" } ] } } },
+        {
+          "request": { "method": "POST", "path": "/api/plan?over=backup", "body": { "SkipSteps": [], "Skip": { "extras": [ "app-fixture" ] } } },
+          "expect": { "status": 200, "json": { "ok": true, "groups": [ { "id": "settings", "state": "some" } ] } },
+          "files": { "present": [ "{restore}/Fixture PC/data/restore-plan.json" ], "absent": [ "{data}/restore-plan.json" ] }
+        },
+        { "request": { "method": "POST", "path": "/api/dryrun?over=backup" }, "expect": { "status": 200, "text": "*== app-data*1 item(s) skipped by plan*" }, "files": { "absent": [ "{appdata}/FixtureApp/settings.txt" ] } },
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}/Fixture PC.hopover.7z", "steps": [ "app-data" ] } }, "expect": { "status": 200, "json": { "job": { "kind": "restore", "status": "running", "name": "Fixture PC" } } }, "save": { "job": "job.id" } },
+        {
+          "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" },
+          "until": { "job": { "status": "finished" } },
+          "expect": { "status": 200, "json": { "events": [ { "type": "job-started", "code": "restore-started" }, { "type": "step-finished", "step": "app-data", "ok": true }, { "type": "job-finished", "ok": true, "code": "restore-made" } ] } },
+          "files": { "absent": [ "{appdata}/FixtureApp/settings.txt" ] }
+        },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "lastJob": { "id": "{job}", "kind": "restore" } } } }
+      ]
+    },
+    {
+      "name": "opens one Backup at a time, deleting the copy of one opened before, keeps it open when a later Open fails, and I'm done deletes the open one",
+      "os": [ "windows" ],
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/restore/open", "body": { "path": "{backups}/Fixture PC.hopover.7z", "password": "correct horse battery" } }, "expect": { "status": 200 }, "save": { "first": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{first}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" } } }, "files": { "present": [ "{restore}/Fixture PC/.hopover-unpacked.json" ] } },
+        { "request": { "method": "POST", "path": "/api/restore/open", "body": { "path": "{backups}/old/renamed.7z", "password": "correct horse battery" } }, "expect": { "status": 200, "json": { "job": { "kind": "open", "name": "renamed", "backup": "{backups}/old/renamed.7z" } } }, "save": { "second": "job.id" } },
+        {
+          "request": { "method": "GET", "path": "/api/jobs/{second}/events?since=0" },
+          "until": { "job": { "status": "finished" } },
+          "expect": { "status": 200, "json": { "job": { "status": "finished" } } },
+          "files": { "present": [ "{restore}/renamed/.hopover-unpacked.json" ], "absent": [ "{restore}/Fixture PC" ] }
+        },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "lastJob": null, "openBackup": { "name": "renamed", "path": "{backups}/old/renamed.7z" }, "todo": { "copy": { "path": "{restore}/renamed" } } } } },
+        { "request": { "method": "POST", "path": "/api/restore/open", "body": { "path": "{backups}/Fixture PC.hopover.7z", "password": "wrong horse battery" } }, "expect": { "status": 200 }, "save": { "third": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{third}/events?since=0" }, "until": { "job": { "status": "failed" } }, "expect": { "status": 200, "json": { "job": { "status": "failed" } } } },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "openBackup": { "name": "renamed" } } }, "files": { "present": [ "{restore}/renamed/.hopover-unpacked.json" ] } },
+        { "request": { "method": "POST", "path": "/api/restore/finish" }, "expect": { "status": 200 }, "files": { "absent": [ "{restore}/renamed" ] } },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "openBackup": null } } },
+        { "request": { "method": "GET", "path": "/api/data?over=backup" }, "expect": { "status": 404, "json": { "error": "backup-not-open" } } }
+      ]
+    },
+    {
+      "name": "refuses an Open, choosing over the open Backup and I'm done while a Restore runs from its copy, and a stopped one leaves it open",
+      "os": [ "windows" ],
+      "helper": "waits",
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/restore/open", "body": { "path": "{backups}/Fixture PC.hopover.7z", "password": "correct horse battery" } }, "expect": { "status": 200 }, "save": { "open": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{open}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200, "json": { "job": { "status": "finished" } } } },
+        { "request": { "method": "POST", "path": "/api/restore", "body": { "path": "{backups}/Fixture PC.hopover.7z", "steps": [ "{userstep}" ] } }, "expect": { "status": 200, "json": { "job": { "kind": "restore", "status": "running" } } }, "save": { "job": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "until": { "events": [ { "type": "step-started" } ] }, "expect": { "status": 200, "json": { "job": { "status": "running" } } } },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "openBackup": null } } },
+        { "request": { "method": "POST", "path": "/api/restore/open", "body": { "path": "{backups}/old/renamed.7z", "password": "correct horse battery" } }, "expect": { "status": 409, "json": { "error": "job-running" } }, "files": { "absent": [ "{restore}/renamed" ] } },
+        { "request": { "method": "GET", "path": "/api/data?over=backup" }, "expect": { "status": 409, "json": { "error": "job-running" } } },
+        { "request": { "method": "POST", "path": "/api/restore/finish" }, "expect": { "status": 409, "json": { "error": "job-running" } }, "files": { "present": [ "{restore}/Fixture PC/.hopover-unpacked.json" ] } },
+        { "request": { "method": "POST", "path": "/api/jobs/{job}/stop", "body": { "confirm": true } }, "expect": { "status": 200, "json": { "job": { "id": "{job}", "status": "stopped" } } } },
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "openBackup": { "name": "Fixture PC" } } }, "files": { "present": [ "{restore}/Fixture PC/.hopover-unpacked.json" ] } }
+      ]
+    },
+    {
+      "name": "leaves choosing what comes back over a Backup to Windows for now",
+      "os": [ "linux" ],
+      "steps": [
+        { "request": { "method": "GET", "path": "/api/state" }, "expect": { "status": 200, "json": { "openBackup": null } } },
+        { "request": { "method": "POST", "path": "/api/restore/open", "body": { "path": "{backups}/Fixture PC.hopover.7z", "password": "correct horse battery" } }, "expect": { "status": 400, "json": { "error": "choose-not-supported" } } },
+        { "request": { "method": "GET", "path": "/api/data?over=backup" }, "expect": { "status": 400, "json": { "error": "choose-not-supported" } } }
       ]
     },
     {
