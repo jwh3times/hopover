@@ -471,6 +471,21 @@ Describe 'Hopover.ps1 jobs' {
         (Read-JsonFile (Join-Path $server.Where.AppData "Hopover\jobs\$without\received.json")).passwordsAndKeys | Should -BeFalse
     }
 
+    It 'gives a Back up the latest scan that finished, for its room check' {
+        $server = Start-Server (New-Profile)
+        $before = Start-Backup $server 'Before a scan'
+        [void](Wait-HopoverJob $server $before { param($r) $r.job.status -eq 'finished' })
+        (Read-JsonFile (Join-Path $server.Where.AppData "Hopover\jobs\$before\received.json")).scanDir | Should -BeNullOrEmpty
+        # A scan that finished, as one the page ran.
+        $scan = Join-Path $server.Where.AppData 'Hopover\jobs\20260101-000000-aaaaaa'
+        New-Item -ItemType Directory -Path (Join-Path $scan 'scan') -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $scan 'job.json'), (ConvertTo-Json -InputObject ([ordered]@{ id = '20260101-000000-aaaaaa'; kind = 'scan'; started = '2026-01-01T00:00:00Z'; name = 'Test PC' })), $Utf8)
+        Add-JobEvent -Path (Join-Path $scan 'events.jsonl') -Type 'job-finished' -Ok $true -Code 'scan-made'
+        $after = Start-Backup $server 'After a scan'
+        [void](Wait-HopoverJob $server $after { param($r) $r.job.status -eq 'finished' })
+        (Read-JsonFile (Join-Path $server.Where.AppData "Hopover\jobs\$after\received.json")).scanDir | Should -Be (Join-Path $scan 'scan')
+    }
+
     It 'removes the job''s staging copy when the job is stopped' {
         $server = Start-Server (New-Profile) 'waits'
         $id = Start-Backup $server 'Waiting PC'

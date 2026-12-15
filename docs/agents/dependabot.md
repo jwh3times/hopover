@@ -6,7 +6,8 @@ and in the scheduled review. These facts apply to this repository only.
 ## Stack
 
 Hopover itself has one runtime dependency, 7-Zip. On Windows it is 7-Zip's `7zr.exe`, which every Windows script
-that makes, checks or restores a Backup runs from the release zip's `lib/7zr.exe`, or else downloads on first use
+that makes, checks or restores a Backup runs from the `lib/7zr.exe` that the release zip, and the `Hopover` folder a Back up
+leaves beside a Backup, carry, or else downloads on first use
 (`Get-SevenZip` in `lib/Backup.ps1`), pinned by version, URL and SHA-256 in `lib/7zip.json`. Dependabot does not
 track it: it moves by hand, with the new release asset's digest, and `lib/7zr-license.txt` rebuilt from that
 version's source (`tests/Backup.Tests.ps1` holds the notice to the pinned version). On Linux it is the distro's own `7zip` (or `p7zip`) package, which `linux/bootstrap.sh` installs (for `hopover.sh` and `restore-linux.sh`) and nothing pins. Otherwise the Windows scripts are Windows

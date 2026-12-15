@@ -239,6 +239,9 @@ function Start-BackupJob($Ctx, $Body) {
     # "Include passwords and keys", ticked unless the page says false.
     if ($Body.PSObject.Properties.Name -contains 'passwordsAndKeys' -and $Body.passwordsAndKeys -is [bool] -and -not $Body.passwordsAndKeys) { $arguments += '-NoPasswordsAndKeys' }
     if ($AdminHelper) { $arguments += @('-AdminHelper', $AdminHelper) }
+    # The latest scan's sizes, for the room check; without one, New-Backup.ps1 measures for itself.
+    $scanDir = Get-LastScanDir
+    if ($scanDir -and (Sync-Job $scanDir).status -eq 'finished') { $arguments += @('-ScanDir', (Join-Path $scanDir 'scan')) }
     # The command line's -Steps, which the tests use to make a quick Backup; the page sends none,
     # so every step runs. A trailing comma keeps an empty list a list: New-Backup.ps1 runs no step.
     if ($Body.PSObject.Properties.Name -contains 'steps') {
