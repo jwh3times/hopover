@@ -15,5 +15,6 @@
 
 ### Changed
 
-- Back up from the page makes the folder you save to when the folder it's in is there, so
-  `E:\Backups` works on a drive that has no such folder yet.
+- A Back up makes the folder you save to, or copy to, when the folder it would go in is there, so
+  `E:\Backups` works on a drive that has no such folder yet. It makes it only once it knows
+  there's room, and a folder whose own folder is missing is still refused.
