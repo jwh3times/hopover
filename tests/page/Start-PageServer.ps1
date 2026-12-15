@@ -2,8 +2,10 @@
 # helper, the scan, the restart), per-user folders inside -Dir, a probe fixture for Back up's
 # suggested places, and a fixture Backup (password "correct horse battery") in the folder Restore
 # looks in, built as tests\Api.Tests.ps1 builds its own. Prints one line of JSON once the server is
-# serving: its address with the token, its process id, and the scratch RunOnce key. Never touches
-# the real profile. It downloads the pinned 7zr.exe unless lib\7zr.exe matches the pin.
+# serving: its address with the token, its process id, the scratch RunOnce key, the places Back up
+# should suggest and the file a Restore puts back. The fixture's own plan turns off every restore
+# step but app-data, whose one item goes into the scratch folders, so a Restore from the page
+# changes nothing outside them. It downloads the pinned 7zr.exe unless lib\7zr.exe matches the pin.
 [CmdletBinding(PositionalBinding = $false)]
 param(
     # An empty folder for this run; page.test.mjs removes it afterwards.
@@ -33,6 +35,10 @@ Set-Content -LiteralPath (Join-Path $Dir 'app\FixtureApp\settings.txt') -Value '
 if ($LASTEXITCODE) { throw "tar exited with $LASTEXITCODE" }
 $items = @(@{ Name = 'app-fixture'; File = 'app-fixture.zip'; Status = 'ok'; Kind = 'folder'; Admin = (Test-IsAdmin); RestoreTo = '%LOCALAPPDATA%\FixtureApp'; Bytes = 2048 })
 Set-Content -LiteralPath (Join-Path $staging 'extras\manifest.json') -Value (ConvertTo-Json @{ Items = $items } -Depth 4) -Encoding UTF8
+$steps = @((& (Join-Path $repo 'Restore.ps1') -List -AsJson | Out-String | ConvertFrom-Json) | ForEach-Object { $_ } | ForEach-Object { $_.name })
+if ($steps -notcontains 'app-data') { throw 'Restore.ps1 -List names no app-data step.' }
+$plan = [ordered]@{ SkipSteps = @($steps | Where-Object { $_ -ne 'app-data' }) }
+[IO.File]::WriteAllText((Join-Path $staging 'data\restore-plan.json'), (ConvertTo-Json -InputObject $plan -Depth 4), $Utf8)
 Push-Location $staging
 try { & $sevenZip a -t7z '-pcorrect horse battery' -mhe=on (Join-Path $Dir 'backups\Fixture PC.hopover.7z') * | Out-Null } finally { Pop-Location }
 if ($LASTEXITCODE) { throw "7-Zip exited with $LASTEXITCODE" }

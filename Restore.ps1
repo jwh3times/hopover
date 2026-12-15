@@ -184,7 +184,8 @@ $PlanSkip = @{}
 $PlanSkipSteps = @()
 if ($PlanData) {
     $PlanSkipSteps = @(@($PlanData.SkipSteps) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLower() })
-    foreach ($g in @($PlanData.Skip.PSObject.Properties)) {
+    # A plan written by hand may have no Skip: its properties are then $null, not an empty list.
+    foreach ($g in @($PlanData.Skip.PSObject.Properties | Where-Object { $_ })) {
         $set = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
         foreach ($v in @($g.Value)) { if ($null -ne $v) { [void]$set.Add([string]$v) } }
         $PlanSkip[$g.Name] = $set
