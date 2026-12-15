@@ -2,6 +2,12 @@
 # in the plan Customize shows (lib\Plan.ps1), and put back by the Windows restore (Restore.ps1).
 # CI runs them in Windows PowerShell 5.1 and PowerShell 7.
 
+BeforeDiscovery {
+    # -Skip is read while Pester discovers the tests, before any BeforeAll runs.
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\Common.ps1')
+    $ElevatedAtDiscovery = Test-IsAdmin
+}
+
 BeforeAll {
     $root = Split-Path -Parent $PSScriptRoot
     . (Join-Path $root 'lib\Common.ps1')
@@ -217,7 +223,15 @@ Describe 'Your files put back by the Windows restore' {
         }
     }
 
-    It 'puts each folder into the new account''s own folder, wherever that is' {
+    # your-files is a step of the normal pass, which an elevated prompt (GitHub's runners) defers.
+    It 'leaves Your files to the normal prompt when run elevated, and writes nothing' -Skip:(-not $ElevatedAtDiscovery) {
+        $c = New-Copy
+        $out = Invoke-RestoreFiles $c
+        Test-Path -LiteralPath $c.New | Should -BeFalse
+        $out | Should -Match 'Run again from a normal \(non-elevated\) prompt for: your-files'
+    }
+
+    It 'puts each folder into the new account''s own folder, wherever that is' -Skip:$ElevatedAtDiscovery {
         $c = New-Copy
         $out = Invoke-RestoreFiles $c
         [IO.File]::ReadAllText((Join-Path $c.Folders.Documents 'Taxes\2025.txt')) | Should -Be 'old Documents\Taxes\2025.txt'
@@ -225,7 +239,7 @@ Describe 'Your files put back by the Windows restore' {
         $out | Should -Match 'your-files\s+restored 3 file\(s\) into 2 folder\(s\)'
     }
 
-    It 'never replaces a file already there, and counts it' {
+    It 'never replaces a file already there, and counts it' -Skip:$ElevatedAtDiscovery {
         $c = New-Copy
         New-Item -ItemType Directory -Path $c.Folders.Documents -Force | Out-Null
         [IO.File]::WriteAllText((Join-Path $c.Folders.Documents 'letter.txt'), 'newer letter', $Utf8)
@@ -234,7 +248,7 @@ Describe 'Your files put back by the Windows restore' {
         $out | Should -Match 'restored 2 file\(s\) into 2 folder\(s\); 1 already there, kept'
     }
 
-    It 'changes nothing in a dry run' {
+    It 'changes nothing in a dry run' -Skip:$ElevatedAtDiscovery {
         $c = New-Copy
         $out = Invoke-RestoreFiles $c -DryRun
         Test-Path -LiteralPath $c.New | Should -BeFalse
@@ -242,7 +256,7 @@ Describe 'Your files put back by the Windows restore' {
         $out | Should -Match 'would restore 3 file\(s\) into 2 folder\(s\)'
     }
 
-    It 'leaves out a folder inside one that the plan unticks' {
+    It 'leaves out a folder inside one that the plan unticks' -Skip:$ElevatedAtDiscovery {
         $c = New-Copy
         $null = Invoke-RestoreFiles $c -Plan '{ "SkipSteps": [], "Skip": { "your-files": [ "Documents/Taxes" ] } }'
         Test-Path -LiteralPath (Join-Path $c.Folders.Documents 'letter.txt') | Should -BeTrue
