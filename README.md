@@ -355,7 +355,7 @@ List the steps with `-List`, which also names the group each one belongs to ([ca
 | `dev-packages` | normal | npm, .NET, Go, Cargo, uv and PowerShell packages |
 | `vscode` | normal | VS Code extensions and settings |
 | `terminal` | normal | Windows Terminal settings |
-| `claude` / `codex` | normal | Claude Code and Codex config, memory, user MCP servers (one with header or env values is added with them only from a Backup that holds them, and it prints how many, never the values; one it can't add goes on the to-do list) |
+| `claude` / `codex` | normal | Claude Code and Codex config, memory, user MCP servers, each added with `claude mcp add-json` and its settings on standard input (one with header or env values is added with them only from a Backup that holds them, and it prints how many, never the values; one whose name isn't letters, digits, `-`, `_` or `.`, one whose values the Backup doesn't hold, or one Claude Code refuses goes on the to-do list) |
 | `app-data` | both | App data and the files from the extras archive |
 | `docker-volumes` | normal | Docker named volumes |
 
@@ -416,7 +416,7 @@ bash "/media/$USER/USB/Hopover/hopover.sh"
 | `repos` | Clones every repo into `linux.devRoot` |
 | `dev-extras` | Untracked dev folders, `.env` files and patches from the extras archive |
 | `vscode` | VS Code settings and extensions |
-| `claude` | Claude Code config and memory (memory folders are renamed from the Windows dev root to the Linux one) and user MCP servers, with their header and env values from a Backup that includes passwords and keys (one started through `cmd /c` runs its command directly; one whose command is written for Windows, or whose values the Backup doesn't hold, goes on the to-do list) |
+| `claude` | Claude Code config and memory (memory folders are renamed from the Windows dev root to the Linux one) and user MCP servers, with their header and env values from a Backup that includes passwords and keys (each added with `claude mcp add-json` and its settings on standard input; one started through `cmd /c` runs its command directly; one whose command is written for Windows, whose name isn't letters, digits, `-`, `_` or `.`, or whose values the Backup doesn't hold goes on the to-do list, and so does one Claude Code refuses) |
 | `codex` | Codex config |
 | `docker-volumes` | Docker named volumes from the extras archive |
 
