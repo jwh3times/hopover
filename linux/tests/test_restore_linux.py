@@ -854,6 +854,7 @@ class McpServerTests(UnpackedCopyCase):
         self.assertEqual(s["percent-stdio"]["args"], ["planted%server&!"])
         self.assertEqual(s["percent-stdio"]["env"], {"PLANTED_RAW": self.REWRITTEN})
         self.assertEqual(s["untyped-http"]["type"], "http")
+        self.assertEqual(s["percent-stdio"]["type"], "stdio")
         self.assertIn("6 MCP server(s) added", status)
 
     def test_leaves_a_server_claude_refuses_or_with_a_name_it_cannot_take_to_do_by_hand(self):
@@ -906,6 +907,15 @@ class RunnerTests(unittest.TestCase):
         with mock.patch("sys.stdout", out):
             runner.run(["tool", "--token", "a planted secret"], label="tool (token not shown)")
         self.assertIn("tool (token not shown)", out.getvalue())
+        self.assertNotIn("planted", out.getvalue())
+
+    def test_gives_a_command_its_standard_input_and_never_prints_it(self):
+        runner = restore_linux.Runner(SimpleNamespace(is_root=False), dry=False)
+        echo = [sys.executable, "-c", "import sys; sys.stdout.write(sys.stdin.read()[::-1])"]
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            proc = runner.run(echo, label="echo (input not shown)", capture=True, stdin="planted")
+        self.assertEqual((proc.code, proc.out), (0, "detnalp"))
         self.assertNotIn("planted", out.getvalue())
 
 

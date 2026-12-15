@@ -131,7 +131,7 @@ Describe 'Restore.ps1 -Backup holding passwords and keys' {
             'planted-stdio' = [ordered]@{ type = 'stdio'; command = 'npx'; args = @('-y', 'planted-server'); env = [ordered]@{ PLANTED_KEY = $value } }
             'plain-http'    = [ordered]@{ type = 'http'; url = 'https://example.invalid/plain' }
             'percent-http'  = [ordered]@{ type = 'http'; url = 'https://example.invalid/percent'; headers = [ordered]@{ Authorization = $rewritten } }
-            'percent-stdio' = [ordered]@{ type = 'stdio'; command = 'npx'; args = @('planted%server&!'); env = [ordered]@{ PLANTED_RAW = $rewritten } }
+            'percent-stdio' = [ordered]@{ command = 'npx'; args = @('planted%server&!'); env = [ordered]@{ PLANTED_RAW = $rewritten } }
             'untyped-http'  = [ordered]@{ url = 'https://example.invalid/untyped' }
             'refused-http'  = [ordered]@{ type = 'http'; url = 'https://example.invalid/refused' }
             'bad name&'     = [ordered]@{ type = 'http'; url = 'https://example.invalid/bad' } }; projects = @{} } }
@@ -237,6 +237,7 @@ Describe 'Restore.ps1 -Backup holding passwords and keys' {
     It 'gives an MCP server with no type the type of its URL or command' -Skip:$ElevatedAtDiscovery {
         $run = Invoke-WithClaude (New-Profile) $SecretBackup
         $run.Servers['untyped-http'].Json.type | Should -Be 'http'
+        $run.Servers['percent-stdio'].Json.type | Should -Be 'stdio'
     }
 
     It 'leaves an MCP server Claude Code refuses, or whose name cmd.exe would rewrite, to do by hand' -Skip:$ElevatedAtDiscovery {
