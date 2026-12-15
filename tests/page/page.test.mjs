@@ -165,7 +165,28 @@ after(async () => {
   }
 }, { timeout: 60000 });
 
-// Runs a flow; on a failure, saves what the page showed, then fails with the reason.
+// The server's side of a failure: what GET /api/state answers, and every job's record and events,
+// every copy's marker and the to-do list, from the scratch folders. Never the fixture Backup.
+async function saveServerSide(name) {
+  const out = path.join(artifacts, `${name}-server`);
+  fs.mkdirSync(out, { recursive: true });
+  try { fs.writeFileSync(path.join(out, 'state.json'), await js(`api('/api/state').then(r => r.text())`)); } catch { /* the page may be gone */ }
+  const keep = new Set(['job.json', 'events.jsonl', '.hopover-unpacked.json', 'todo.json', 'restore-user.log', 'admin-steps.log']);
+  const walk = (folder, rel) => {
+    let entries = [];
+    try { entries = fs.readdirSync(folder, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const full = path.join(folder, e.name);
+      const here = rel ? `${rel}__${e.name}` : e.name;
+      if (e.isDirectory()) { if (e.name !== 'data' && e.name !== 'extras') walk(full, here); }
+      else if (keep.has(e.name)) fs.copyFileSync(full, path.join(out, here));
+    }
+  };
+  walk(path.join(dir, 'appdata', 'Hopover'), '');
+}
+
+// Runs a flow; on a failure, saves what the page showed and the server's side, then fails with
+// the reason.
 async function flow(name, body) {
   pageErrors.length = 0;
   try {
@@ -177,6 +198,7 @@ async function flow(name, body) {
       const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
       fs.writeFileSync(path.join(artifacts, `${name}.png`), Buffer.from(shot.data, 'base64'));
       fs.writeFileSync(path.join(artifacts, `${name}.txt`), await text());
+      await saveServerSide(name);
     } catch { /* the reason below matters more */ }
     throw e;
   }
