@@ -2360,7 +2360,7 @@ NM_CONNECTIONS = PurePosixPath("/etc/NetworkManager/system-connections")
 
 def read_wifi_profile(text):
     """What a Windows Wi-Fi profile says: its name and SSID, whether it is hidden, its security
-    and encryption, whether it signs in with 802.1X, and its key in clear text, or ''."""
+    and encryption, and its key in clear text, or ''."""
     root = ElementTree.fromstring(text)
 
     def get(path, strip=True):
@@ -2376,7 +2376,6 @@ def read_wifi_profile(text):
         "hidden": get("SSIDConfig/nonBroadcast") == "true",
         "security": get(sec + "authEncryption/authentication"),
         "encryption": get(sec + "authEncryption/encryption"),
-        "onex": get(sec + "authEncryption/useOneX") == "true",
         # A key's spaces are part of it.
         "key": get(sec + "sharedKey/keyMaterial", strip=False) if protected == "false" else "",
     }
@@ -2384,9 +2383,8 @@ def read_wifi_profile(text):
 
 def wifi_key_mgmt(p):
     """The key management NetworkManager takes for a profile: '' for an open network, None for
-    one it can't be given here (work or school, WEP)."""
-    if p["onex"]:
-        return None
+    one it can't be given here (work or school, whose authentication isn't a personal one, and
+    WEP)."""
     if p["security"] == "open":
         return "" if p["encryption"].lower() == "none" else None
     return WIFI_KEY_MGMT.get(p["security"])

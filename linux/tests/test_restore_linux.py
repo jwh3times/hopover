@@ -430,6 +430,27 @@ class WifiTests(UnpackedCopyCase):
         self.assertNotIn("[wifi-security]", self.connection(written, "Library")[0])
         self.assertIn("\nhidden=true\n", self.connection(written, "Attic")[0])
 
+    def test_adds_nothing_when_the_plan_unticks_the_whole_item(self):
+        plan = {"SkipSteps": [], "Skip": {"extras": ["wifi"]}}
+        root = self.copy_with_networks([("Home", self.profile("Home"))], plan)
+        written, calls, _, status = self.wifi_step(self.ctx(root))
+        self.assertEqual((written, calls), ({}, []))
+        self.assertTrue(status.startswith("skipped"), status)
+
+    def test_never_tries_a_network_the_back_up_left_out(self):
+        root = self.copy_with_networks([("Home", self.profile("Home"))])
+        manifest = root / "extras" / "manifest.json"
+        m = json.loads(manifest.read_text(encoding="utf-8"))
+        wifi = next(i for i in m["Items"] if i["Name"] == "wifi")
+        # Unticked when the Backup was made, so its profile isn't in the archive.
+        wifi["Networks"].append({"Name": "Cafe", "File": "Wi-Fi-Cafe.xml", "LeftOut": True})
+        manifest.write_text(json.dumps(m), encoding="utf-8")
+        written, _, _, status = self.wifi_step(self.ctx(root))
+        self.assertEqual(
+            list(written), ["/etc/NetworkManager/system-connections/Home.nmconnection"]
+        )
+        self.assertEqual(status, "added 1 network(s)")
+
     def test_keeps_a_connection_already_there_and_counts_it(self):
         root = self.copy_with_networks(
             [("Home", self.profile("Home")), ("Cafe", self.profile("Cafe"))]
@@ -439,6 +460,9 @@ class WifiTests(UnpackedCopyCase):
             list(written), ["/etc/NetworkManager/system-connections/Cafe.nmconnection"]
         )
         self.assertEqual(status, "added 1 network(s); 1 already there, kept")
+        # With every one already there, NetworkManager has nothing new to read.
+        _, calls, _, _ = self.wifi_step(self.ctx(root), have=["Home", "Cafe"])
+        self.assertEqual(calls, [])
 
     def test_leaves_work_or_school_and_wep_networks_to_join_by_hand(self):
         root = self.copy_with_networks(

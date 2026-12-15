@@ -162,11 +162,6 @@ class Wifi(unittest.TestCase):
         both = {"SkipSteps": ["wifi"], "LinuxSkipSteps": ["wifi"]}
         self.assertTrue(plan.leaves_out(plan.to_plan(both), "wifi"))
 
-    def test_a_network_the_plan_unticks_is_left_out(self):
-        p = plan.to_plan({"Skip": {"wifi": ["Cafe"]}})
-        self.assertTrue(plan.leaves_out(p, "wifi", "wifi", "Cafe"))
-        self.assertFalse(plan.leaves_out(p, "wifi", "wifi", "Home"))
-
 
 class SetGroup(unittest.TestCase):
     def test_turns_a_group_off_in_both_restores_steps_and_on_again(self):

@@ -72,8 +72,12 @@ param(
     [string]$RestartFile,
     [string]$After,
     [string]$RestartAfter,
-    # For tests: Your files' folders on this PC (name -> path; default Get-UserFolders).
-    [System.Collections.IDictionary]$UserFolders
+    # For tests: Your files' folders on this PC (name -> path; default Get-UserFolders)...
+    [System.Collections.IDictionary]$UserFolders,
+    # ...netsh, or a stand-in for it (tests\fixtures\Stub-Netsh.ps1)...
+    [string]$Netsh = 'netsh',
+    # ...and whether this PC has a Wi-Fi adapter (default Test-WifiAdapter in lib\Common.ps1).
+    [scriptblock]$WifiAdapter = { Test-WifiAdapter }
 )
 
 $ErrorActionPreference = 'Continue'
@@ -300,7 +304,7 @@ $StepList = @(
     if (-not $item) { return "skipped: no Wi-Fi networks in $Extras\manifest.json" }
     $skip = @(@($item.Networks) | Where-Object { $_ -and -not $_.LeftOut } | ForEach-Object { [string]$_.Name } | Where-Object { -not (Test-Planned 'wifi' $_) })
     # A scan's item has no archive yet: a dry run of one only says what it would add.
-    $r = Add-WifiNetworks (Join-Path $Extras $item.File) $item.Networks -Skip $skip -DryRun:$DryRun
+    $r = Add-WifiNetworks (Join-Path $Extras $item.File) $item.Networks -Skip $skip -DryRun:$DryRun -Netsh $Netsh -HasAdapter $WifiAdapter
     if ($r.NoAdapter) {
         Add-Todo 'todo-wifi-no-adapter' @{ names = @($r.Wanted) } "Wi-Fi: this PC has no working Wi-Fi adapter yet. Install its driver, then restore again to add: $($r.Wanted -join ', ')." -Finish -AsUser
         return 'skipped: no Wi-Fi adapter'

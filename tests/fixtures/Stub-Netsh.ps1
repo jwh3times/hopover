@@ -3,7 +3,8 @@
 # $env:HOPOVER_STUB_NETSH names, keys in clear text. It answers:
 #
 #     wlan export profile folder=<dir> [key=clear]   copies each profile there, its key protected
-#                                                    unless key=clear, as netsh does
+#                                                    unless key=clear, as netsh does, and logs
+#                                                    "export" or "export key=clear"
 #     wlan show profile name=<name>                  exit 0 when the PC has that network, else 1
 #     wlan add profile filename=<file> user=<who>    adds the profile, and logs "add <name> <who>"
 #                                                    to $env:HOPOVER_STUB_NETSH_LOG; exit 1 for a
@@ -25,6 +26,7 @@ function Get-ProfileName([string]$Path) {
 
 switch ($words) {
     'wlan export profile' {
+        if ($env:HOPOVER_STUB_NETSH_LOG) { Add-Content -LiteralPath $env:HOPOVER_STUB_NETSH_LOG -Value "export$(if ($named['key']) { " key=$($named['key'])" })" }
         foreach ($f in @(Get-ChildItem -LiteralPath $store -Filter *.xml -File)) {
             $text = [IO.File]::ReadAllText($f.FullName)
             if ($named['key'] -ne 'clear') {

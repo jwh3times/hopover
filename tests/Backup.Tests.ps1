@@ -554,8 +554,9 @@ Describe 'Passwords and keys from this PC' {
             $Exported = & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Export-Settings.ps1') -DataDir $data -SecretsDir (Join-Path $Staging 'secrets') -EnvFile $envFile 2>&1 | Out-String
             $Captured = $Exported
             $Captured += & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination (Join-Path $Staging 'extras') `
-                -Only 'app-ssh,dev-local-files,wifi' -Include 'app-ssh,wifi' -Netsh $netsh 2>&1 | Out-String
-            # As New-Backup.ps1 runs the extras for a Backup made without passwords and keys.
+                -Only 'app-ssh,dev-local-files,wifi' -Include ($SecretOptional -join ',') -Netsh $netsh 2>&1 | Out-String
+            # As New-Backup.ps1 runs the extras for a Backup with passwords and keys (-Include
+            # $SecretOptional), above, and for one made without them, here.
             $WithoutExtras = Join-Path $p 'extras-without'
             $Captured += & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination $WithoutExtras `
                 -Only 'app-ssh,dev-local-files,dev-root-files,wifi' -Include 'app-ssh,wifi' -Netsh $netsh -NoPasswordsAndKeys 2>&1 | Out-String

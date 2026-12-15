@@ -41,7 +41,8 @@ BeforeAll {
     # -Include wifi, as a Back up that includes passwords and keys passes it ($SecretOptional).
     function Invoke-WifiBackup($Pc, $Plan = @{ SkipSteps = @(); Skip = @{} }, [switch]$ListOnly, [switch]$NoPasswordsAndKeys, [string[]]$Include = @('wifi')) {
         $data = Join-Path $Pc.Folder 'data'
-        New-Item -ItemType Directory -Path $data -Force | Out-Null
+        # settings\ too: Restore.ps1 reads this data folder as a Backup's.
+        New-Item -ItemType Directory -Path (Join-Path $data 'settings') -Force | Out-Null
         $config = [ordered]@{ devRoot = (Join-Path $Pc.Folder 'no-dev'); excludedTypeRoots = @(); appData = [ordered]@{ custom = @() } }
         [IO.File]::WriteAllText((Join-Path $data 'config.json'), (ConvertTo-Json -Depth 5 -InputObject $config), $Utf8)
         [IO.File]::WriteAllText((Join-Path $data 'restore-plan.json'), (ConvertTo-Json -Depth 5 -InputObject $Plan), $Utf8)
@@ -100,6 +101,41 @@ Describe 'Wi-Fi networks in a Back up' {
         $r = Invoke-WifiBackup $pc -NoPasswordsAndKeys
         $r.Item.Status | Should -Be 'skipped'
         Test-Path -LiteralPath (Join-Path $r.Folder 'wifi.zip') | Should -BeFalse
+    }
+
+    It 'keeps the networks while the wifi step is on in either restore, whatever else is off' {
+        $pc = New-Pc
+        New-Network $pc.Store 'Home'
+        $r = Invoke-WifiBackup $pc @{ SkipSteps = @('app-data', 'wifi'); LinuxSkipSteps = @(); Skip = @{} }
+        $r.Item.Status | Should -Be 'ok'
+    }
+
+    It 'lists every network in a scan, unticked ones too, so Customize can tick them again' {
+        $pc = New-Pc
+        New-Network $pc.Store 'Home'
+        New-Network $pc.Store 'Cafe'
+        $r = Invoke-WifiBackup $pc @{ SkipSteps = @(); Skip = @{ wifi = @('Cafe') } } -ListOnly
+        @($r.Item.Networks | Sort-Object Name | ForEach-Object { "$($_.Name)|$($_.LeftOut)" }) | Should -Be @('Cafe|False', 'Home|False')
+    }
+
+    It 'asks netsh for the keys only in a Back up, never in a scan' {
+        $pc = New-Pc
+        New-Network $pc.Store 'Home'
+        $null = Invoke-WifiBackup $pc -ListOnly
+        Get-Content -LiteralPath $pc.Log | Should -Be @('export')
+        Remove-Item -LiteralPath $pc.Log
+        $null = Invoke-WifiBackup $pc
+        Get-Content -LiteralPath $pc.Log | Should -Be @('export key=clear')
+    }
+
+    It 'keeps the networks, names and all, when run again for other items' {
+        $phone = 'Sam' + [char]0x2019 + 's Phone'
+        $pc = New-Pc
+        New-Network $pc.Store $phone
+        $r = Invoke-WifiBackup $pc
+        & (Join-Path $root 'Backup-Extras.ps1') -DataDir (Join-Path $pc.Folder 'data') -Destination $r.Folder -Only 'files-*' -UserFolders @{} -SyncedFolders @() *>&1 | Out-Null
+        $again = @((Read-JsonFile (Join-Path $r.Folder 'manifest.json')).Items | Where-Object Name -EQ 'wifi')[0]
+        @($again.Networks | ForEach-Object Name) | Should -Be @($phone)
     }
 
     It 'archives no key when run on its own unless asked to' {
@@ -164,6 +200,18 @@ Describe 'Wi-Fi networks added back by the Windows restore' {
         Get-Added $new | Should -BeNullOrEmpty
     }
 
+    It 'never tries a network the Back up left out' {
+        $old = New-Pc
+        New-Network $old.Store 'Home'
+        New-Network $old.Store 'Cafe'
+        $backup = Invoke-WifiBackup $old @{ SkipSteps = @(); Skip = @{ wifi = @('Cafe') } }
+        $new = New-Pc
+        $result = Add-WifiNetworks (Join-Path $backup.Folder 'wifi.zip') @($backup.Item.Networks) -Netsh $Netsh -HasAdapter { $true } 6>$null
+        $result.Wanted | Should -Be @('Home')
+        $result.Failed | Should -BeNullOrEmpty
+        Get-Added $new | Should -Be @('add Home all')
+    }
+
     It 'leaves out a network the plan unticks' {
         $r = New-Restore
         $result = Add-WifiNetworks $r.Zip $r.Networks -Skip @('Cafe') -Netsh $Netsh -HasAdapter { $true } 6>$null
@@ -200,6 +248,36 @@ Describe 'Wi-Fi networks added back by the Windows restore' {
         $before = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'hopover-wifi-*' -ErrorAction SilentlyContinue | ForEach-Object FullName)
         [void](Add-WifiNetworks $r.Zip $r.Networks -Netsh $Netsh -HasAdapter { $true } 6>$null)
         @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'hopover-wifi-*' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.FullName }) | Should -BeNullOrEmpty
+    }
+
+    It 'runs as its step from either prompt, keeping a network already there and leaving out one the plan unticks, whatever their names' {
+        # Names a 5.1 that read the manifest or the plan in the ANSI code page would garble.
+        $phone = 'Sam' + [char]0x2019 + 's Phone'
+        $cafe = 'Caf' + [char]0x00E9
+        $old = New-Pc
+        foreach ($n in 'Home', $phone, $cafe) { New-Network $old.Store $n }
+        $null = Invoke-WifiBackup $old
+        $new = New-Pc
+        New-Network $new.Store $phone -Key 'new-pc-key'
+        $plan = Join-Path $old.Folder 'plan.json'
+        [IO.File]::WriteAllText($plan, (ConvertTo-Json -Depth 4 -InputObject @{ SkipSteps = @(); Skip = @{ wifi = @($cafe) } }), $Utf8)
+        $out = & (Join-Path $root 'Restore.ps1') -Steps wifi -DataDir (Join-Path $old.Folder 'data') -MigrationRoot $old.Folder -DevRoot (Join-Path $old.Folder 'no-dev') `
+            -Plan $plan -Netsh $Netsh -WifiAdapter { $true } *>&1 | Out-String -Width 4096
+        $out | Should -Match 'wifi\s+added 1 network\(s\); 1 already there, kept'
+        Get-Added $new | Should -Be @('add Home all')
+    }
+
+    It 'leaves the user a to-do item that runs the step again as them, on a PC with no Wi-Fi adapter' {
+        $old = New-Pc
+        New-Network $old.Store 'Home'
+        $null = Invoke-WifiBackup $old
+        $new = New-Pc
+        $todo = Join-Path $old.Folder 'todo.json'
+        $null = & (Join-Path $root 'Restore.ps1') -Steps wifi -DataDir (Join-Path $old.Folder 'data') -MigrationRoot $old.Folder -DevRoot (Join-Path $old.Folder 'no-dev') `
+            -IgnorePlan -Netsh $Netsh -WifiAdapter { $false } -TodoFile $todo *>&1
+        $items = @(Read-JsonList $todo)
+        @($items | ForEach-Object { "$($_.code)|$($_.step)|$($_.elevated)|$($_.finish)|$(@($_.details.names) -join ',')" }) | Should -Be @('todo-wifi-no-adapter|wifi|False|True|Home')
+        Get-Added $new | Should -BeNullOrEmpty
     }
 
     It 'adds them in the first elevated pass, after the drivers and before Chocolatey, and again as the user' {
