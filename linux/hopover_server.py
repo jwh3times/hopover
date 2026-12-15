@@ -653,7 +653,7 @@ class Hopover:
             "lastJob": self.last_job(),
             "scan": self.sync_job(scan) if (scan := self.last_scan_dir()) else None,
             "todo": todo.todo_state(),
-            # Choosing what comes back over a Backup is Windows-only for now (#55): none is open.
+            # Choosing what comes back over a Backup is Windows-only for now (#121): none is open.
             "openBackup": None,
         }
 
@@ -692,7 +692,7 @@ class Hopover:
 
         # Customize: the latest scan's items and its config files, the plan and its groups (plan.py).
         if path in PLAN_ROUTES:
-            # Customize over an opened Backup is Windows-only for now (#55).
+            # Customize over an opened Backup is Windows-only for now (#121).
             if (parse_qs(url.query).get("over") or [""])[0] == "backup":
                 return req.send_error_code(400, "choose-not-supported")
             return self.plan_request(req, method, path, text, body, url.query)
@@ -742,7 +742,7 @@ class Hopover:
                 return self.start_restore(req, body)
             return self.set_todo(req, body)
         if route == "POST /api/restore/open":
-            # Open, to choose what comes back before restoring, is Windows-only for now (#55).
+            # Open, to choose what comes back before restoring, is Windows-only for now (#121).
             return req.send_error_code(400, "choose-not-supported")
         if route == "POST /api/restore/finish":
             return self.finish_restore(req)

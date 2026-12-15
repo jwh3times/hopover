@@ -11,7 +11,7 @@ The one file Hopover makes of a PC: its apps, settings, app data, drivers and th
 _Avoid_: snapshot, export, archive, capsule, migration drive
 
 **Copy**:
-The same Backup saved in one more place. A Back up can save a second copy, which it tests there with the password; the Ready check tests every copy, and needs one that survives the wipe. Not the unpacked copy a restore works from, which is a Backup opened up and is removed when the restore is done.
+The same Backup saved in one more place. A Back up can save a second copy, which it tests there with the password; the Ready check tests every copy, and needs one that survives the wipe. Not the unpacked copy a restore works from, which is a Backup opened up and is removed when the user is done with it.
 _Avoid_: duplicate, mirror
 
 **Back up**:
@@ -52,8 +52,12 @@ _Avoid_: cloud folder, OneDrive folder
 
 ### Choosing what comes back
 
+**Open**:
+Unlocking a Backup with its password on the new PC, so the user can choose what comes back before restoring it. It restores nothing and leaves the Backup file as it is. One Backup is open at a time, until it is restored or the user is done with it.
+_Avoid_: load, mount, import
+
 **Group**:
-A plain-language part of a Backup that the user turns on or off: Apps, Your files, Settings, Games, Developer tools. Only groups the scan found on the PC are shown, and turning one off changes the plan.
+A plain-language part of a Backup that the user turns on or off: Apps, Your files, Settings, Games, Developer tools. Only the groups found are shown, by the scan of the PC before a Back up or in the open Backup before a restore, and turning one off changes the plan.
 _Avoid_: category, section
 
 **Item**:

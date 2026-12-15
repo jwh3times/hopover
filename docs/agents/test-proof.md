@@ -66,6 +66,10 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   (`The icon set.has favicon-16.png at 16 px`) selects no test. The template runs every case
   together, so read which case went red. The cases in `tests/api-cases.json` are such a template,
   the only `It` in its `Describe`, so `FullName="The page API (api-cases.json).*"` runs them.
+  To run some of them alone, set `HOPOVER_API_CASE` to a wildcard on the case names before the
+  command (`HOPOVER_API_CASE='opens a Backup*' pwsh ...`): `tests/Api.Tests.ps1` keeps only the
+  matching cases, since Pester's own filter sees only the template's name, `<Title>`. A wildcard that
+  matches no case runs no test, so check the count.
   Windows PowerShell 5.1 runs the same command with `powershell` in place of `pwsh`.
   Count: `--count "Pester ran ([0-9]+) tests"`, the line the command prints, since Pester's own
   summary puts the passed and failed counts in separate numbers. Worktree: none.
