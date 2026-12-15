@@ -386,6 +386,8 @@ $md += "$NL## Mapped network drives$NL$NL"
 if ($netDrives.Count) { foreach ($d in $netDrives) { $md += "- $($d.Name): -> $(Escape-Md $d.DisplayRoot)$NL" } } else { $md += "_None._$NL" }
 $md += "$NL## Active power plan$NL$NL$(Escape-Md $power)$NL"
 Write-Out 'windows\system.md' $md
+# The same printers as data, for the restore's to-do list and Customize.
+Write-Out 'windows\printers.json' (ConvertTo-Json -Depth 3 -InputObject @(ConvertTo-PrinterList $printers))
 Add-Note 'Windows' 'windows\system.md' "$($wifi.Count) Wi-Fi, $($userFonts.Count) fonts, $($printers.Count) printers, $($netDrives.Count) mapped drives"
 
 Write-Host 'Exporting Windows preferences...' -ForegroundColor Cyan

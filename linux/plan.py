@@ -203,6 +203,8 @@ def extras_step(name):
         return "your-files", None
     if name == "wifi":
         return "wifi", None
+    if name == "browsers":
+        return "browsers", None
     # app-ssh: restore_linux.py's git-config step puts ~/.ssh back; Restore.ps1's app-data.
     return "git-config", "app-data"
 

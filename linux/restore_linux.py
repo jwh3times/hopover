@@ -61,6 +61,8 @@ STEPS = [
     ("wifi", "Wi-Fi networks, with their keys, for every user"),
     ("packages", "Apps: vendor repos, packages, AppImages, Flatpaks"),
     ("your-files", "Your files: Desktop, Documents, Pictures, Music, Videos and Downloads"),
+    ("browsers", "Browser bookmarks and extension lists"),
+    ("printers", "Printers, put on the to-do list to set up again"),
     ("env-user", "Secret user environment variables from the Backup's passwords and keys"),
     ("dev-packages", "npm, .NET, Go, Cargo, uv and PowerShell packages"),
     ("git-config", "Git config, translated from Windows"),
@@ -2487,10 +2489,224 @@ def step_wifi(ctx):
     )
 
 
+# ---------------------------------------------------------------------------
+# Browser bookmarks and extension lists, and printers: Restore.ps1's browsers and printers steps
+# on Linux. A Windows Backup's browsers item holds, for each profile, Chromium's Bookmarks file
+# and the bookmarks.html and extensions.html lib/Browsers.ps1 made; printers.json the printers.
+# ---------------------------------------------------------------------------
+BROWSER_NAMES = {"chrome": "Chrome", "edge": "Edge", "firefox": "Firefox"}
+# Each Chromium browser on Linux: its user data folder (the Flatpak's after it), the commands that
+# start it, its Flatpak id, and the name its process runs under.
+CHROMIUM_LINUX = {
+    "chrome": {
+        "folders": (".config/google-chrome", ".var/app/com.google.Chrome/config/google-chrome"),
+        "commands": ("google-chrome", "google-chrome-stable"),
+        "flatpak": "com.google.Chrome",
+        "process": "chrome",
+    },
+    "edge": {
+        "folders": (".config/microsoft-edge", ".var/app/com.microsoft.Edge/config/microsoft-edge"),
+        "commands": ("microsoft-edge", "microsoft-edge-stable"),
+        "flatpak": "com.microsoft.Edge",
+        "process": "msedge",
+    },
+}
+
+
+def browser_state(ctx):
+    """How Chrome and Edge look here, as lib/Browsers.ps1's Get-BrowserState: whether each is
+    installed (its command, or its Flatpak), whether it's running, and its user data folder."""
+    state = {}
+    for name, c in CHROMIUM_LINUX.items():
+        native = any(shutil.which(cmd) for cmd in c["commands"])
+        flatpak = any(
+            (base / c["flatpak"]).exists()
+            for base in (Path("/var/lib/flatpak/app"), ctx.sys.home / ".local/share/flatpak/app")
+        )
+        folder = c["folders"][0] if native or not flatpak else c["folders"][1]
+        running = ctx.run.query(["pgrep", "-x", c["process"]]).code == 0
+        state[name] = {
+            "installed": native or flatpak,
+            "running": running,
+            "user_data": ctx.sys.home / folder,
+        }
+    return state
+
+
+def bookmarks_empty(path):
+    """Whether a Chromium Bookmarks file holds no bookmark: none yet, or empty folders. One that
+    can't be read counts as holding some, so it's never replaced."""
+    if not path.is_file():
+        return True
+
+    def count(node):
+        kids = [c for c in node.get("children") or [] if isinstance(c, dict)]
+        return (1 if node.get("type") == "url" else 0) + sum(count(c) for c in kids)
+
+    try:
+        roots = json.loads(path.read_text(encoding="utf-8")).get("roots") or {}
+        return sum(count(r) for r in roots.values() if isinstance(r, dict)) == 0
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def step_browsers(ctx):
+    """Browser bookmarks and extension lists: Restore.ps1's browsers step on Linux. The old PC's
+    main Chrome or Edge profile goes into one installed here and closed that has no bookmarks;
+    every profile's bookmarks.html and extensions.html are saved in Documents, keeping any file
+    already there, with to-do items to import them and to turn on each browser's sync."""
+    root, items = extras_items(ctx, ["browsers"])
+    if root is None:
+        return "skipped: the Backup's extras weren't found (pass --backup or --extras <folder>)"
+    item = next(
+        (i for i in items if i["Name"] == "browsers" and ctx.planned("extras", "browsers")), None
+    )
+    if item is None:
+        return "skipped: no browser profiles in the extras archive"
+    profiles = [
+        p
+        for p in item.get("Profiles") or []
+        if p and not p.get("LeftOut") and ctx.planned("browsers", p.get("Key", ""))
+    ]
+    if not profiles:
+        return "skipped: every profile unticked"
+    archive = root / item["File"]
+    if not archive.is_file():
+        return f"skipped: {archive} isn't there"
+    save_to = user_folders(ctx.sys.home)["Documents"] / "Bookmarks from your old PC"
+    state = browser_state(ctx)
+    imported = written = kept = 0
+    browsers = []
+    with zipfile.ZipFile(archive) as z:
+        for p in profiles:
+            browser = BROWSER_NAMES.get(p.get("Browser"))
+            if not browser:
+                continue
+            if browser not in browsers:
+                browsers.append(browser)
+            name = str(p.get("Name") or p.get("Profile") or "")
+            done = False
+            s = state.get(p.get("Browser"))
+            if (
+                p.get("Profile") == "Default"
+                and p.get("Importable")
+                and s
+                and s["installed"]
+                and not s["running"]
+            ):
+                into = Path(s["user_data"]) / "Default"
+                if bookmarks_empty(into / "Bookmarks"):
+                    if ctx.dry:
+                        print(
+                            color(
+                                "36", f"  would: import {browser}'s bookmarks ({name}) into {into}"
+                            )
+                        )
+                    else:
+                        info(f"import {browser}'s bookmarks ({name}) into {into}")
+                        into.mkdir(parents=True, exist_ok=True)
+                        (into / "Bookmarks").write_bytes(z.read(f"{p['Folder']}/Bookmarks"))
+                    done = True
+                    imported += 1
+            # Two profiles a browser shows by the same name get their own folders.
+            same = (
+                sum(
+                    1
+                    for o in profiles
+                    if o.get("Browser") == p.get("Browser") and o.get("Name") == p.get("Name")
+                )
+                > 1
+            )
+            leaf = f"{browser} - {name}" + (f" ({p.get('Profile')})" if same else "")
+            dest = save_to / re.sub(r'[\\/:*?"<>|]', "_", leaf)
+            files = [
+                f
+                for f, n in (
+                    ("bookmarks.html", p.get("Bookmarks")),
+                    ("extensions.html", p.get("Extensions")),
+                )
+                if n
+            ]
+            for f in files:
+                target = dest / f
+                if target.exists():
+                    kept += 1
+                    continue
+                if ctx.dry:
+                    print(color("36", f"  would: save {target}"))
+                else:
+                    info(f"save {target}")
+                    dest.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(z.read(f"{p['Folder']}/{f}"))
+                written += 1
+            if p.get("Bookmarks") and not done:
+                path = dest / "bookmarks.html"
+                ctx.todo(
+                    "todo-browser-bookmarks",
+                    {"browser": browser, "profile": name, "path": str(path)},
+                    f"{browser}: import your bookmarks ({name}) from {path}",
+                )
+            if p.get("Extensions"):
+                path = dest / "extensions.html"
+                ctx.todo(
+                    "todo-browser-extensions",
+                    {
+                        "browser": browser,
+                        "profile": name,
+                        "count": int(p["Extensions"]),
+                        "path": str(path),
+                    },
+                    f"{browser}: install your {p['Extensions']} extension(s) ({name}) again, from the links in {path}",
+                )
+    for b in browsers:
+        ctx.todo(
+            "todo-browser-sync",
+            {"browser": b},
+            f"{b}: sign in and turn on sync, to bring back your passwords, history and open tabs",
+        )
+    verb = ("would import", "would save") if ctx.dry else ("imported", "saved")
+    return (
+        f"{verb[0]} {imported} profile(s)' bookmarks; {verb[1]} {written} file(s) in {save_to}"
+        + (f"; {kept} already there, kept" if kept else "")
+    )
+
+
+def step_printers(ctx):
+    """Printers: Restore.ps1's printers step on Linux. None is installed: each goes on the to-do
+    list, with its driver and port, to set up again in the desktop's Printers settings."""
+    printers = load_json(ctx.settings / "windows" / "printers.json", []) or []
+    if isinstance(printers, dict):
+        printers = [printers]
+    if not printers:
+        return "skipped: no printers in the Backup"
+    n = 0
+    for p in printers:
+        name = str(p.get("name") or "")
+        if not name or not ctx.planned("printers", name):
+            continue
+        shared = str(p.get("shared") or "")
+        how = f"connect to {shared}" if shared else f"{p.get('driver')}, on {p.get('port')}"
+        details = {
+            "name": name,
+            "driver": str(p.get("driver") or ""),
+            "port": str(p.get("port") or ""),
+            "shared": shared,
+        }
+        ctx.todo(
+            "todo-printer",
+            details,
+            f"Printers: set up {name} ({how}) in your desktop's Printers settings",
+        )
+        n += 1
+    return f"{n} printer(s) on the to-do list"
+
+
 STEP_FUNCS = {
     "wifi": step_wifi,
     "packages": step_packages,
     "your-files": step_your_files,
+    "browsers": step_browsers,
+    "printers": step_printers,
     "env-user": step_env_user,
     "dev-packages": step_dev_packages,
     "git-config": step_git_config,

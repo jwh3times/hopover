@@ -862,5 +862,242 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn("planted", out.getvalue())
 
 
+class BrowsersTests(UnpackedCopyCase):
+    """Browser bookmarks and extension lists, and printers: a Windows Backup's browsers item and
+    printers.json, put back as Restore.ps1's browsers and printers steps put them back."""
+
+    CHROME = {
+        "roots": {
+            "bookmark_bar": {
+                "type": "folder",
+                "name": "Bookmarks bar",
+                "children": [{"type": "url", "name": "Docs", "url": "https://example.com/"}],
+            }
+        }
+    }
+
+    def copy_with_browsers(self, plan=None, printers=None, name="browsers"):
+        root = self.make_copy(name, secrets=False)
+        with zipfile.ZipFile(root / "extras" / "browsers.zip", "w") as z:
+            z.writestr("chrome-Default/Bookmarks", json.dumps(self.CHROME))
+            z.writestr(
+                "chrome-Default/bookmarks.html", "<!DOCTYPE NETSCAPE-Bookmark-file-1> chrome"
+            )
+            z.writestr("chrome-Default/extensions.html", "<ul>chrome extensions</ul>")
+            z.writestr(
+                "firefox-default-release/bookmarks.html",
+                "<!DOCTYPE NETSCAPE-Bookmark-file-1> firefox",
+            )
+        profiles = [
+            {
+                "Key": "chrome/Default",
+                "Browser": "chrome",
+                "Profile": "Default",
+                "Name": "Person 1",
+                "Folder": "chrome-Default",
+                "Bookmarks": 1,
+                "Importable": True,
+                "Extensions": 2,
+                "LeftOut": False,
+            },
+            {
+                "Key": "firefox/default-release",
+                "Browser": "firefox",
+                "Profile": "default-release",
+                "Name": "default-release",
+                "Folder": "firefox-default-release",
+                "Bookmarks": 3,
+                "Extensions": 0,
+                "AsOf": "2026-12-14",
+                "LeftOut": False,
+            },
+        ]
+        manifest = root / "extras" / "manifest.json"
+        m = json.loads(manifest.read_text(encoding="utf-8"))
+        m["Items"].append(
+            {
+                "Name": "browsers",
+                "Kind": "browsers",
+                "File": "browsers.zip",
+                "Status": "ok",
+                "Profiles": profiles,
+            }
+        )
+        manifest.write_text(json.dumps(m), encoding="utf-8")
+        if printers is not None:
+            folder = root / "data" / "settings" / "windows"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "printers.json").write_text(json.dumps(printers), encoding="utf-8")
+        if plan is not None:
+            (root / "data" / "restore-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        return root
+
+    def state(self, installed=True, running=False):
+        """Chrome as the restore sees it here, in the scratch home's own folder."""
+        chrome = self.home / ".config" / "google-chrome"
+        return lambda ctx: {
+            "chrome": {"installed": installed, "running": running, "user_data": chrome},
+            "edge": {
+                "installed": False,
+                "running": False,
+                "user_data": self.home / ".config" / "microsoft-edge",
+            },
+        }
+
+    def run_step(self, root, state=None, dry_run=False):
+        ctx = self.ctx(root, dry_run=dry_run)
+        with mock.patch.object(restore_linux, "browser_state", state or self.state()):
+            status = restore_linux.step_browsers(ctx)
+        return ctx, status
+
+    def saved(self):
+        return self.home / "Documents" / "Bookmarks from your old PC"
+
+    def todos(self, ctx):
+        return sorted(
+            f"{i['code']}|{i['details'].get('browser', i['details'].get('name'))}"
+            for i in ctx.items
+        )
+
+    def test_imports_the_main_profile_into_a_chrome_with_none_and_saves_the_rest_as_files(self):
+        ctx, status = self.run_step(self.copy_with_browsers())
+        self.assertEqual(
+            json.loads(
+                (self.home / ".config" / "google-chrome" / "Default" / "Bookmarks").read_text()
+            ),
+            self.CHROME,
+        )
+        self.assertEqual(
+            sorted(
+                str(p.relative_to(self.saved())).replace("\\", "/")
+                for p in self.saved().rglob("*")
+                if p.is_file()
+            ),
+            [
+                "Chrome - Person 1/bookmarks.html",
+                "Chrome - Person 1/extensions.html",
+                "Firefox - default-release/bookmarks.html",
+            ],
+        )
+        self.assertEqual(
+            self.todos(ctx),
+            [
+                "todo-browser-bookmarks|Firefox",
+                "todo-browser-extensions|Chrome",
+                "todo-browser-sync|Chrome",
+                "todo-browser-sync|Firefox",
+            ],
+        )
+        self.assertTrue(
+            status.startswith("imported 1 profile(s)' bookmarks; saved 3 file(s) in "), status
+        )
+
+    def test_never_replaces_bookmarks_a_browser_already_has(self):
+        mine = self.home / ".config" / "google-chrome" / "Default" / "Bookmarks"
+        mine.parent.mkdir(parents=True)
+        have = {
+            "roots": {
+                "bookmark_bar": {
+                    "type": "folder",
+                    "children": [{"type": "url", "name": "Mine", "url": "https://mine.example/"}],
+                }
+            }
+        }
+        mine.write_text(json.dumps(have), encoding="utf-8")
+        ctx, _ = self.run_step(self.copy_with_browsers())
+        self.assertEqual(json.loads(mine.read_text()), have)
+        self.assertIn("todo-browser-bookmarks|Chrome", self.todos(ctx))
+
+    def test_imports_into_a_profile_that_has_no_bookmarks_yet(self):
+        empty = self.home / ".config" / "google-chrome" / "Default" / "Bookmarks"
+        empty.parent.mkdir(parents=True)
+        empty.write_text(
+            json.dumps({"roots": {"bookmark_bar": {"type": "folder", "children": []}}}),
+            encoding="utf-8",
+        )
+        ctx, _ = self.run_step(self.copy_with_browsers())
+        self.assertEqual(json.loads(empty.read_text()), self.CHROME)
+        self.assertNotIn("todo-browser-bookmarks|Chrome", self.todos(ctx))
+
+    def test_leaves_a_running_browser_or_one_not_installed_alone(self):
+        for n, state in enumerate((self.state(running=True), self.state(installed=False))):
+            with self.subTest(state=state):
+                ctx, _ = self.run_step(self.copy_with_browsers(name=f"browsers-{n}"), state=state)
+                self.assertFalse((self.home / ".config" / "google-chrome").exists())
+                self.assertIn("todo-browser-bookmarks|Chrome", self.todos(ctx))
+
+    def test_keeps_a_file_already_in_documents_and_counts_it(self):
+        mine = self.saved() / "Firefox - default-release" / "bookmarks.html"
+        mine.parent.mkdir(parents=True)
+        mine.write_text("mine", encoding="utf-8")
+        _, status = self.run_step(self.copy_with_browsers())
+        self.assertEqual(mine.read_text(), "mine")
+        self.assertTrue(status.endswith("; 1 already there, kept"), status)
+
+    def test_leaves_out_a_profile_the_plan_unticks(self):
+        root = self.copy_with_browsers(plan={"Skip": {"browsers": ["firefox/default-release"]}})
+        ctx, _ = self.run_step(root)
+        self.assertFalse((self.saved() / "Firefox - default-release").exists())
+        self.assertNotIn("todo-browser-sync|Firefox", self.todos(ctx))
+
+    def test_writes_nothing_in_a_dry_run(self):
+        _, status = self.run_step(self.copy_with_browsers(), dry_run=True)
+        self.assertFalse((self.home / ".config" / "google-chrome").exists())
+        self.assertFalse(self.saved().exists())
+        self.assertTrue(
+            status.startswith("would import 1 profile(s)' bookmarks; would save 3 file(s)"), status
+        )
+
+    def test_puts_each_printer_on_the_to_do_list_and_leaves_out_one_the_plan_unticks(self):
+        printers = [
+            {
+                "name": "Office Laser",
+                "driver": "HP Universal Printing PCL 6",
+                "port": "192.168.1.40",
+                "shared": "",
+            },
+            {"name": "Old Inkjet", "driver": "Canon Inkjet", "port": "USB001", "shared": ""},
+        ]
+        root = self.copy_with_browsers(
+            plan={"Skip": {"printers": ["Old Inkjet"]}}, printers=printers
+        )
+        ctx = self.ctx(root)
+        status = restore_linux.step_printers(ctx)
+        self.assertEqual(status, "1 printer(s) on the to-do list")
+        self.assertEqual(
+            [(i["code"], i["details"]["name"], i["details"]["driver"]) for i in ctx.items],
+            [("todo-printer", "Office Laser", "HP Universal Printing PCL 6")],
+        )
+
+    def test_runs_both_after_your_files_in_the_settings_group(self):
+        names = [n for n, _ in restore_linux.STEPS]
+        for step in ("browsers", "printers"):
+            self.assertGreater(names.index(step), names.index("your-files"))
+            self.assertEqual(restore_linux.step_group(step), "settings")
+
+    def test_imports_no_profile_whose_bookmarks_are_only_in_its_account(self):
+        root = self.copy_with_browsers()
+        manifest = root / "extras" / "manifest.json"
+        m = json.loads(manifest.read_text(encoding="utf-8"))
+        for item in m["Items"]:
+            for p in item.get("Profiles") or []:
+                p["Importable"] = False
+        manifest.write_text(json.dumps(m), encoding="utf-8")
+        ctx, status = self.run_step(root)
+        self.assertFalse((self.home / ".config" / "google-chrome").exists())
+        self.assertIn("todo-browser-bookmarks|Chrome", self.todos(ctx))
+        self.assertTrue(status.startswith("imported 0 profile(s)' bookmarks"), status)
+
+    def test_says_so_when_the_archive_is_not_there(self):
+        root = self.copy_with_browsers()
+        (root / "extras" / "browsers.zip").unlink()
+        ctx, status = self.run_step(root)
+        self.assertTrue(
+            status.startswith("skipped: ") and status.endswith("browsers.zip isn't there"), status
+        )
+        self.assertFalse(self.saved().exists())
+        self.assertEqual(ctx.items, [])
+
+
 if __name__ == "__main__":
     unittest.main()
