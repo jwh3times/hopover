@@ -50,12 +50,12 @@
 - `docs/agents/*.md`: settings the shared skills read. Update when this repository's process
   changes, or the `main` ruleset's required checks do (`open-pr.md` lists them).
 - `docs/agents/merging.md`: previewing a branch's release, then from open PR to tagged release.
-  Update when a merge or release lesson is learned that no check enforces, or `release.yml` or the
-  walk and dry run of `scripts/stamp-changelog.mjs` change.
+  Update when a merge or release lesson is learned that no check enforces, or `release.yml`,
+  `.github/build-release-zip.sh` or the walk and dry run of `scripts/stamp-changelog.mjs` change.
 - `docs/agents/dependabot.md`: what reviewing a Dependabot pull request takes here, read by the
   `dependabot` skill. Update when `.github/dependabot.yml`, `pyproject.toml`'s dev group, a
   workflow's toolchain pins or install steps, the pinned PowerShell modules or the pinned 7-Zip
-  (`lib/7zip.json`) change.
+  (`lib/7zip.json`, with its notice `lib/7zr-license.txt`) change.
 - `docs/agents/test-proof.md`: how the `test-prover` skill runs one test on its own here. Update
   when a test runner, a test folder or a test command changes.
 - `.agents/skills/**`: installed skills, listed in `skills-lock.json`. `frozen`: a reinstall

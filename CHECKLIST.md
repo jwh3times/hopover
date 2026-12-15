@@ -44,8 +44,9 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 7. Commit and push the data folder (and the tool, if you changed it).
 8. Wait for the cloud backup to upload the new archives on the migration drive.
 9. Make a Backup (`New-Backup.ps1 -Destination <a drive you keep>`, or **Back up** in `Hopover.cmd`, where you can also turn groups off or **Customize…** the plan), and copy it anywhere else you want a copy.
-10. **Check I'm ready** in `Hopover.cmd` (tick every copy, and switch on each drive the reinstall wipes) must say **Ready to wipe**, which it does once its "confirm yourself" boxes are ticked too. From the command line, `Test-WipeReady.ps1 -Backup <file>[,<copy>]` must print **READY**; then tick off its "confirm yourself" list.
-11. Shut down. **Unplug the drives you're keeping.**
+10. Keep the release zip (`hopover-<version>.zip`, from the latest release) on the drive beside the Backup. It carries the 7-Zip that opens the Backup on Windows, so the new PC needs no network to open it.
+11. **Check I'm ready** in `Hopover.cmd` (tick every copy, and switch on each drive the reinstall wipes) must say **Ready to wipe**, which it does once its "confirm yourself" boxes are ticked too. From the command line, `Test-WipeReady.ps1 -Backup <file>[,<copy>]` must print **READY**; then tick off its "confirm yourself" list.
+12. Shut down. **Unplug the drives you're keeping.**
 
 ## Installing
 
@@ -55,7 +56,7 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 
 ## On a new Windows PC
 
-With a Backup, Hopover's page does steps 2 to 4 in one go, after step 1: get Hopover (the release zip, or `git clone` it), double-click `Hopover.cmd`, click **Restore**, pick the Backup (or **Choose file…**), type its password, and choose Yes when Windows asks for administrator rights. When a step needs Windows to restart, the page says so, and once you sign in again Hopover opens and carries on by itself. Its start page then keeps the to-do list for step 5; tick each item as you go. Carry on from step 6, rerunning on the page: an item's **I've opened it, finish it**, or **Restore** again (from the command line, steps 3 and 4 with `-Backup`, as step 2 says). Click **I'm done** once the restore is finished, which deletes the unpacked copy. The steps below are the same by hand.
+With a Backup, Hopover's page does steps 2 to 4 in one go, after step 1: get Hopover (the release zip you kept beside the Backup, or `git clone` it), double-click `Hopover.cmd`, click **Restore**, pick the Backup (or **Choose file…**), type its password, and choose Yes when Windows asks for administrator rights. When a step needs Windows to restart, the page says so, and once you sign in again Hopover opens and carries on by itself. Its start page then keeps the to-do list for step 5; tick each item as you go. Carry on from step 6, rerunning on the page: an item's **I've opened it, finish it**, or **Restore** again (from the command line, steps 3 and 4 with `-Backup`, as step 2 says). Click **I'm done** once the restore is finished, which deletes the unpacked copy. The steps below are the same by hand.
 
 1. Run Windows Update. Plug the migration drive back in.
 2. Get the tool and your data:

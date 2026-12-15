@@ -36,7 +36,9 @@ The PowerShell entries need Windows for 5.1, and PSScriptAnalyzer 1.25.0 and Pes
 installed in each edition (`tests/Invoke-PowerShellChecks.ps1`). CI runs every entry: the `windows`
 job the two PowerShell ones, the `linux` job the uv, ruff, shellcheck and unittest ones, and the
 `agents` job the repo-root scripts on every run, the script tests included. The `changelog` job runs
-the `Changelog check` on every pull request, Dependabot's included. Nothing is CI-only.
+the `Changelog check` on every pull request, Dependabot's included. The one CI-only check is the
+`linux` job's `Release zip` step, which builds and checks a release zip from the commit with
+`.github/build-release-zip.sh` (it downloads the pinned `7zr.exe`).
 
 The `Main branch rules` ruleset on `main` requires a PR (merge commits only, review threads
 resolved), the `windows`, `linux`, `agents` and `changelog` checks passing on a branch up to date
