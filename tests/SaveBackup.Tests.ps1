@@ -398,6 +398,11 @@ Describe 'A second copy of the Backup' {
         [IO.File]::WriteAllText((Join-Path $kept 'mine.txt'), 'mine')
         (Copy-BackupTo -Files @($made.Files) -Destination $kept -Password $phrase -SevenZip $SevenZip -Damage).Ok | Should -BeFalse
         @(Get-ChildItem -LiteralPath $kept | ForEach-Object Name) | Should -Be @('mine.txt')
+        # An empty one too: it was the user's, not made for the copy.
+        $empty = New-TestFolder
+        (Copy-BackupTo -Files @($made.Files) -Destination $empty -Password $phrase -SevenZip $SevenZip -Damage).Ok | Should -BeFalse
+        $empty | Should -Exist
+        @(Get-ChildItem -LiteralPath $empty -Force) | Should -BeNullOrEmpty
     }
 
     It 'ends with copy-failed, removes the copy, and keeps the Backup, when the copy fails its test' {

@@ -148,7 +148,10 @@ if ($Steps -contains 'extras') {
 }
 $driverBytes = if ($Steps -contains 'drivers') { Get-DriverStoreBytes } else { 0 }
 $estimate = Get-BackupEstimate -Manifest $manifest -Plan (Read-PlanFile $DataDir) -Steps $Steps -DriverBytes $driverBytes
-$short = @(Test-BackupRoom -Bytes $estimate -Places @(@($base, $Destination, $CopyTo) | Where-Object { $_ }))
+# Where the Backup is saved: the save folder, and the copy's when there is one. The room check and
+# the pieces both read this one list.
+$savePlaces = @(@($Destination, $CopyTo) | Where-Object { $_ })
+$short = @(Test-BackupRoom -Bytes $estimate -Places (@($base) + $savePlaces))
 if ($short.Count) {
     $gb = { param($b) '{0:N1} GB' -f ($b / 1GB) }
     Write-Host "There isn't room for this Backup (about $(& $gb $estimate) before compression). Nothing was backed up." -ForegroundColor Red
@@ -179,7 +182,7 @@ if ($NoEncryption) {
 $sevenZip = Get-SevenZip
 
 # On FAT32 no file can pass 4 GB: the Backup goes in pieces, when either place is FAT32.
-$fileSystems = @(Get-FileSystem $drive) + @(if ($CopyTo) { Get-FileSystem $copyDrive })
+$fileSystems = @($savePlaces | ForEach-Object { Get-FileSystem ([IO.Path]::GetPathRoot($_)) })
 $splitBytes = Get-AutoSplitBytes -FileSystem $fileSystems -SplitMB $SplitMB
 if ($splitBytes -and -not $SplitMB) { Write-Host "A place it's saved is FAT32, so the Backup is saved in pieces of $($splitBytes / 1MB) MB (.001, .002, ...)." -ForegroundColor Cyan }
 New-Item -ItemType Directory -Path $Destination -Force | Out-Null
