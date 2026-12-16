@@ -199,7 +199,9 @@ function Get-SavePlaces($Probe, $Options) {
         $drive = if ($folder -match '^([A-Za-z]):') { $byLetter[$Matches[1].ToUpper()] } else { $null }
         # Path text, not Join-Path or Split-Path: Windows PowerShell 5.1's refuse a drive that isn't there.
         $trimmed = $folder.TrimEnd('\')
-        & $place "$trimmed\Hopover Backups" 'synced' ([string]$s.service) ([IO.Path]::GetFileName($trimmed)) $drive $false
+        # Google Drive's drive refuses a folder at its top level, beside My Drive and Shared drives.
+        if ($s.service -eq 'google-drive' -and $trimmed -match '^[A-Za-z]:$') { $trimmed += "\$GoogleMyDrive" }
+        & $place "$trimmed\$SyncedBackupFolder" 'synced' ([string]$s.service) ([IO.Path]::GetFileName($trimmed)) $drive $false
     }
     foreach ($d in @($shown | Where-Object { -not $_.removable })) {
         $l = ([string]$d.letter).ToUpper()

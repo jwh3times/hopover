@@ -759,6 +759,41 @@ Describe 'Get-BackupSearchPlaces' {
     }
 }
 
+Describe 'Get-BackupSearchPlaces in the synced folders Back up suggests' {
+    BeforeAll {
+        # Drives as [IO.DriveInfo] gives them (only the members the search reads), and a Dropbox
+        # account in Dropbox's own info.json, under a LOCALAPPDATA of the test's own.
+        function New-SearchDrive([string]$Root, [string]$Label, [string]$Type = 'Fixed') {
+            [pscustomobject]@{ RootDirectory = [pscustomobject]@{ FullName = $Root }; VolumeLabel = $Label; DriveType = $Type; IsReady = $true }
+        }
+        $savedLocal = $env:LOCALAPPDATA; $savedRoaming = $env:APPDATA
+        $env:LOCALAPPDATA = Join-Path $TestDrive 'local'; $env:APPDATA = Join-Path $TestDrive 'roaming'
+        $dropbox = Join-Path $TestDrive 'Dropbox (Personal)'
+        New-Item -ItemType Directory -Path (Join-Path $env:LOCALAPPDATA 'Dropbox'), $dropbox -Force | Out-Null
+        $info = [ordered]@{ personal = [ordered]@{ path = $dropbox; host = 1 } } | ConvertTo-Json -Depth 3
+        [IO.File]::WriteAllText((Join-Path $env:LOCALAPPDATA 'Dropbox\info.json'), $info)
+        $drives = @((New-SearchDrive 'C:\' 'Windows'), (New-SearchDrive 'Q:\' 'Google Drive'), (New-SearchDrive 'G:\' 'STICK' 'Removable'))
+        try { $places = @(Get-BackupSearchPlaces -Drives $drives) } finally { $env:LOCALAPPDATA = $savedLocal; $env:APPDATA = $savedRoaming }
+        function Get-Depth([string]$Path) { @($places | Where-Object { $_.Path.TrimEnd('\') -eq $Path.TrimEnd('\') } | ForEach-Object Depth) }
+    }
+
+    It 'looks in My Drive''s Hopover Backups folder on a Google Drive drive, one folder deep' {
+        Get-Depth 'Q:\My Drive\Hopover Backups' | Should -Be @(1)
+    }
+
+    It 'looks in each Dropbox account''s Hopover Backups folder, one folder deep' {
+        Get-Depth (Join-Path $dropbox 'Hopover Backups') | Should -Be @(1)
+    }
+
+    It 'still looks at the root and the Hopover folder of every drive it is given, and nowhere else on them' {
+        foreach ($root in 'C:\', 'Q:\', 'G:\') {
+            Get-Depth $root | Should -Be @(0)
+            Get-Depth ($root + 'Hopover') | Should -Be @(1)
+        }
+        @($places | Where-Object { $_.Path -like 'C:\My Drive*' -or $_.Path -like 'G:\My Drive*' }).Count | Should -Be 0 -Because 'only a Google Drive drive has My Drive'
+    }
+}
+
 Describe 'A Backup made here, opened by the Linux Backup module' {
     BeforeAll {
         $phrase = "p$([char]0x00E4)ssw$([char]0x00F6)rd-$([char]0x65E5)$([char]0x672C)"

@@ -245,6 +245,11 @@ function Get-StepGroup([string]$Step) {
     return $null
 }
 
+# The folder Back up suggests in a synced folder, which Restore searches too; and the folder of
+# Google Drive's drive it goes in, since Google Drive refuses a folder at the drive's top level.
+$SyncedBackupFolder = 'Hopover Backups'
+$GoogleMyDrive = 'My Drive'
+
 # Your files (GLOSSARY.md): the user's own folders, in the order the page shows them, each with
 # where this account keeps it. Windows tracks them as Known Folders, which follow a move to another
 # drive or into OneDrive; .NET names five of them, and Downloads is read from the registry.
