@@ -344,6 +344,11 @@ if (Test-Path -LiteralPath $DevRoot) {
 # ---------------------------------------------------------------------------
 # 4. Docker named volumes
 # ---------------------------------------------------------------------------
+function Get-NamedVolumes {
+    # Anonymous volumes have 64-hex names and belong to throwaway containers.
+    & $Docker volume ls --format '{{.Name}}' 2>$null | Where-Object { $_ -and $_ -notmatch '^[0-9a-f]{64}$' }
+}
+
 function Get-DockerVolumeSizes {
     # Ask for just names and sizes. Docker formats sizes in rounded decimal units.
     $sizes = [Collections.Generic.Dictionary[string,long]]::new([StringComparer]::Ordinal)
@@ -389,7 +394,7 @@ if ((Test-Wanted 'docker-volumes') -and -not (Test-LeftOut 'docker-volumes' 'doc
     if (-not $dockerUp) {
         Save-Entry 'docker-volumes' 'docker' $null '' $false 0 'NOT RUN' 'Docker is not running: start Docker Desktop, then rerun with -Only docker-volumes'
     } elseif ($ListOnly) {
-        $vols = @(& $Docker volume ls --format '{{.Name}}' 2>$null | Where-Object { $_ -and $_ -notmatch '^[0-9a-f]{64}$' })
+        $vols = @(Get-NamedVolumes)
         $sizes = if ($vols.Count) { Get-DockerVolumeSizes }
         $bytes = [long]0
         $volumeBytes = @(foreach ($v in $vols) {
@@ -401,9 +406,7 @@ if ((Test-Wanted 'docker-volumes') -and -not (Test-LeftOut 'docker-volumes' 'doc
     } else {
         $volDir = Join-Path $Destination 'docker-volumes'
         New-Item -ItemType Directory -Path $volDir -Force | Out-Null
-        # Anonymous volumes have 64-hex names and belong to throwaway containers.
-        $vols = @(docker volume ls --format '{{.Name}}' 2>$null | Where-Object { $_ -and $_ -notmatch '^[0-9a-f]{64}$' } |
-            Where-Object { -not (Test-PlanLeavesOut $Plan 'docker-volumes' 'docker-volumes' $_) })
+        $vols = @(Get-NamedVolumes | Where-Object { -not (Test-PlanLeavesOut $Plan 'docker-volumes' 'docker-volumes' $_) })
         $done = 0; $fail = @()
         foreach ($v in $vols) {
             docker run --rm -v "${v}:/data:ro" -v "${volDir}:/backup" alpine tar czf "/backup/$v.tgz" -C /data . 2>$null | Out-Null

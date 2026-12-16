@@ -1,11 +1,13 @@
 # The read-only Docker commands used during a Windows scan.
-# Like Stub-Netsh, take literal CLI arguments. CmdletBinding would consume Docker's -v.
+[CmdletBinding(PositionalBinding = $false)]
+param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
 
-switch ($args[0]) {
+switch ($Arguments[0]) {
     'info' { '29.10.1' }
     'volume' { 'empty'; 'cache'; ('a' * 64); 'data'; 'missing' }
     'system' {
-        if ($args[1] -ne 'df' -or $args -notcontains '-v') { exit 1 }
+        # PowerShell binds Docker's -v to the common Verbose switch.
+        if ($Arguments[1] -ne 'df' -or -not $PSBoundParameters['Verbose']) { exit 1 }
         'data 12.34GB'
         if ($env:HOPOVER_STUB_DOCKER_SLOW) { Start-Sleep -Seconds 7 }
         'empty 0B'

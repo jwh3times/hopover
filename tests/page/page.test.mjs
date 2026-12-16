@@ -234,6 +234,25 @@ test('Back up warns only for selected Docker volumes of unknown size', { skip, t
   await until('the warning to return', warning);
 }));
 
+test('Back up waits for the catalog and warns if it cannot show the estimate', { skip, timeout: 240000 }, () => flow('catalog-error', async () => {
+  await home();
+  // Hold only the catalog request, then simulate a connection failure.
+  await js(`(() => {
+    const fetchPage = window.fetch;
+    window.fetch = (url, options) => url === '/api/data'
+      ? new Promise((resolve, reject) => { window.failCatalog = () => reject(new Error('Catalog unavailable')); })
+      : fetchPage(url, options);
+  })()`);
+  await click('Back up');
+  await until('the catalog request', '!!window.failCatalog');
+  const disabled = `[...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Back up' && b.offsetParent !== null).disabled`;
+  assert.equal(await js(disabled), true);
+  await js('window.failCatalog()');
+  await until('the catalog error', shows('Catalog unavailable'));
+  assert.ok(await js(shows('The space estimate may leave out Docker volumes')));
+  assert.equal(await js(disabled), false);
+}));
+
 test('Customize from Back up goes back to Back up and saves as it goes', { skip, timeout: 240000 }, () => flow('customize', async () => {
   await home();
   await click('Back up');
