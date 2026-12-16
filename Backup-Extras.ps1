@@ -184,17 +184,13 @@ function Backup-FileList([string]$Name, [string]$Kind, [string]$Root, [string[]]
         Save-Entry $Name $Kind "$Name.zip" $RestoreTo $false $RelPaths.Count 'listed' $Note $bytes
         return
     }
-    $list = Join-Path $Work "$Name.txt"
-    [IO.File]::WriteAllText($list, (($RelPaths | ForEach-Object { $_.Replace('\', '/') }) -join "`n") + "`n", $Utf8)
     $file = "$Name.zip"
-    $zip  = Join-Path $Destination $file
-    # "D:" alone means the current folder on D:, so drive roots need the backslash.
-    $tarRoot = if ($Root -match ':$') { "$Root\" } else { $Root }
-    $ok   = Invoke-Tar $zip @('-a', '-c', '-f', $zip, '-C', $tarRoot, '-T', $list)
-    $listed = if ($ok) { @(& $Tar -tf $zip 2>$null | Where-Object { $_ -notmatch '/$' }).Count } else { 0 }
-    $status = if (-not $ok) { 'FAILED' } elseif ($listed -lt $RelPaths.Count) { 'PARTIAL' } else { 'ok' }
-    if ($status -eq 'PARTIAL') { $Note = "$listed of $($RelPaths.Count) files archived; $Note" }
-    if ($script:TarErrors.Count) { $Note = "$Note $($script:TarErrors.Count) tar warning(s): $($script:TarErrors[0])".Trim() }
+    $status = 'FAILED'
+    try {
+        $made = Write-FolderZip (Join-Path $Destination $file) ($Root + '\') $RelPaths
+        $status = if (-not $made.Written) { 'FAILED' } elseif ($made.Failed.Count) { 'PARTIAL' } else { 'ok' }
+        if ($made.Failed.Count) { $Note = "$($made.Written) of $($RelPaths.Count) files archived; $Note couldn't read $($made.Failed[0])" }
+    } catch { $Note = "$Note $($_.Exception.Message)" }
     Save-Entry $Name $Kind $file $RestoreTo $false $RelPaths.Count $status $Note
 }
 
@@ -297,9 +293,7 @@ if (Test-Path -LiteralPath $DevRoot) {
     $reposJson = Join-Path $DataDir 'settings\dev\repos.json'
     if (-not (Test-Path -LiteralPath $reposJson)) { Write-Host "  $reposJson missing; run Export-Settings.ps1 first." -ForegroundColor Yellow }
     else {
-        # PS 5.1 returns a top-level JSON array as one object; unroll it.
-        $parsed = Get-Content -LiteralPath $reposJson -Raw | ConvertFrom-Json
-        $repos  = @($parsed | ForEach-Object { $_ })
+        $repos = @(Read-JsonList $reposJson)
         $local = @(foreach ($r in $repos) {
             foreach ($f in @($r.LocalFiles)) {
                 $rel = (Join-Path $r.Path $f.TrimEnd('/'))

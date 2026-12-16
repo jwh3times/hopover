@@ -742,6 +742,22 @@ Write-Host "Checking repos under $DevRoot..." -ForegroundColor Cyan
 # Gitignored files worth carrying over by hand (names only are reported).
 $LocalFilePattern = '(?i)(^|/)(\.env[^/]*|\.dev\.vars[^/]*|[^/]*\.local\.[^/]+|local\.settings\.json|appsettings\.Development\.json|secrets?\.[^/]+|credentials[^/]*|[^/]+\.(pem|key|pfx|p12|jks|keystore))$'
 
+# Git quotes non-ASCII paths by default. Read its NUL-separated names directly as UTF-8,
+# independent of the console code page.
+function Get-LocalFiles([string]$Repo) {
+    $start = New-Object Diagnostics.ProcessStartInfo('git.exe', 'ls-files -z --others --ignored --exclude-standard --directory')
+    $start.WorkingDirectory = $Repo
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.StandardOutputEncoding = $Utf8
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $names = $process.StandardOutput.ReadToEnd()
+        $process.WaitForExit()
+        if ($process.ExitCode -eq 0) { $names.Split([char]0) | Where-Object { $_ -match $LocalFilePattern } }
+    } finally { $process.Dispose() }
+}
+
 # Files under $Dir that are not inside any repo (and not build output).
 function Get-LooseFiles([string]$Dir) {
     Get-ChildItem -LiteralPath $Dir -Force -ErrorAction SilentlyContinue | ForEach-Object {
@@ -780,7 +796,7 @@ if ((Test-Path -LiteralPath $DevRoot) -and (Test-Tool git)) {
             $rel      = $r.Substring($devRootFull.Length + 1)
             # In the repo holding this script, ignore changes to the export itself.
             $state    = Get-RepoState $r $OutDir
-            $local    = @(git -C $r ls-files --others --ignored --exclude-standard --directory 2>$null | Where-Object { $_ -match $LocalFilePattern })
+            $local    = @(Get-LocalFiles $r)
             $useOnly  = $UseOnlyRepos -contains $rel
             $reasons  = @()
             if (-not $useOnly) {
