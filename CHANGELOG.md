@@ -14,6 +14,15 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.26.4] - 2026-12-16
+
+### Fixed
+
+- Windows Backups now keep files with names such as `Café.txt` and `日本.txt` in dev folders,
+  directly in the dev root and among a repo's local files. They restore with their original names
+  on Windows and Linux. Local files such as `.env` still require an encrypted Backup that includes
+  passwords and keys.
+
 ## [0.26.3] - 2026-12-16
 
 ### Changed
