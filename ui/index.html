@@ -709,6 +709,7 @@ const MSG = {
   'stop-title': d => `Stop the ${t('kind-' + d.kind)}?`,
   'stop-text': d => d.kind === 'restore' ? 'What Hopover has restored so far stays. You can restore again afterwards, and it carries on.'
     : `${d.kind === 'backup' ? 'The Backup won\'t be made, and what' : 'What'} Hopover has done so far is removed. You can start again afterwards.`,
+  'docker-size-unknown': d => `The space estimate leaves out ${d.count} Docker volume${d.count === 1 ? '' : 's'} of unknown size. The Backup may need more space.`,
   'password-warning': () => 'Hopover can\'t recover a forgotten password, and nobody else can either. Keep it in your password manager.',
   // the scan, the groups and Customize
   'kind-scan': () => 'Look through this PC',
@@ -1007,8 +1008,14 @@ function groupsSection(go, open) {
         g.size ? el('span', { class: 'size' }, size(g.size)) : null,
         bigIn(g.id) ? el('span', { class: 'pill big', title: 'It holds an item over 50 GB' }, t('big-item')) : null);
     });
+    // A volume stays in the Backup while either restore still wants it.
+    const docker = 'docker-volumes';
+    const volumes = !open && !onLinux() && !isSkipped('extras', docker) &&
+      !(skipSteps.has(docker) && otherSkipSteps.includes(docker)) && D.steps.find(s => s.name === docker);
+    const unknown = volumes && allItems(volumes).filter(({ i }) => i.size == null && !isSkipped(docker, i.key)).length;
     say(el('div', { class: 'hint' }, open ? t('groups-intro-backup') : found.length ? t('groups-intro') : t('groups-none')),
       el('div', { class: 'group-rows' }, rows),
+      unknown ? el('div', { class: 'warn' }, t('docker-size-unknown', { count: unknown })) : null,
       el('div', { class: 'row', style: 'margin-top: 8px' },
         el('button', { class: 'btn small', onclick: () => openCustomize(draw) }, 'Customize…'), again()));
   };

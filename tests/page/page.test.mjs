@@ -222,6 +222,18 @@ test('Back up lists the suggested places in order, and a copy gets a field of it
   assert.equal(await js(`document.querySelector('input[aria-label="Where to save it"]').value`), server.places[0], 'a place fills in Where to save it');
 }));
 
+test('Back up warns only for selected Docker volumes of unknown size', { skip, timeout: 240000 }, () => flow('docker-room', async () => {
+  await home();
+  await click('Back up');
+  await until('the Docker group', shows('Developer tools'));
+  const warning = shows('The space estimate leaves out 1 Docker volume');
+  assert.ok(await js(warning), 'the empty volume and measured volume both have sizes');
+  await pick('Developer tools');
+  await until('the warning to disappear', `!${warning}`);
+  await pick('Developer tools');
+  await until('the warning to return', warning);
+}));
+
 test('Customize from Back up goes back to Back up and saves as it goes', { skip, timeout: 240000 }, () => flow('customize', async () => {
   await home();
   await click('Back up');

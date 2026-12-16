@@ -59,7 +59,55 @@ BeforeAll {
     }
 }
 
+Describe 'Docker volume scan' {
+    BeforeAll {
+        function Invoke-VolumeScan {
+            $dir = New-TestFolder
+            $out = Join-Path $dir 'extras'
+            $stub = Join-Path $PSScriptRoot 'fixtures\Stub-Docker.ps1'
+            & (Join-Path $root 'Backup-Extras.ps1') -DataDir $dir -DevRoot (Join-Path $dir 'no-dev') -Destination $out -Only docker-volumes -ListOnly -Docker $stub *>&1 | Out-Null
+            (Read-JsonFile (Join-Path $out 'manifest.json')).Items[0]
+        }
+    }
+    It 'matches decimal sizes to named volumes and keeps an unknown distinct from zero' {
+        $item = Invoke-VolumeScan
+        $item.Volumes | Should -Be @('empty', 'cache', 'data', 'missing')
+        $item.VolumeBytes | Should -Be @(0, 200700, 12340000000, $null)
+        $item.Bytes | Should -Be 12340200700
+        $kept = Get-BackupEstimate @{ Items = @($item) } @{ Skip = @{ 'docker-volumes' = @('missing', 'cache') } } 'extras' 3>&1
+        @($kept) | Should -Be @(12340000000)
+    }
+    It 'discards incomplete output when Docker takes too long and still lists the names' {
+        $saved = $env:HOPOVER_STUB_DOCKER_SLOW
+        try {
+            $env:HOPOVER_STUB_DOCKER_SLOW = '1'
+            $item = Invoke-VolumeScan
+        } finally { $env:HOPOVER_STUB_DOCKER_SLOW = $saved }
+        $item.Volumes | Should -Contain 'data'
+        $item.VolumeBytes | Should -Be @($null, $null, $null, $null)
+        $item.Bytes | Should -Be 0
+    }
+}
+
 Describe 'Get-BackupEstimate' {
+    It 'warns for names in older Docker scans only when the Backup keeps them' {
+        $manifest = @{ Items = @(@{ Name = 'docker-volumes'; Status = 'listed'; Bytes = 0; Volumes = @('one', 'two') }) }
+        $result = @(Get-BackupEstimate $manifest @{ SkipSteps = @('docker-volumes') } 'extras' 3>&1)
+        $result[0].Message | Should -Match 'space estimate leaves out 2 Docker volumes'
+        $result[1] | Should -Be 0
+        $off = @{ SkipSteps = @('docker-volumes'); LinuxSkipSteps = @('docker-volumes') }
+        @(Get-BackupEstimate $manifest $off 'extras' 3>&1) | Should -Be @(0)
+    }
+
+    It 'counts only selected Docker volumes once, including an empty volume' {
+        $manifest = @{ Items = @(@{ Name = 'docker-volumes'; Status = 'listed'; Bytes = 700
+            Volumes = @('small', 'big', 'empty'); VolumeBytes = @(200, 500, 0) }) }
+        Get-BackupEstimate $manifest @{} 'extras' | Should -Be 700
+        Get-BackupEstimate $manifest @{ Skip = @{ 'docker-volumes' = @('small') } } 'extras' | Should -Be 500
+        Get-BackupEstimate $manifest @{ Skip = @{ 'docker-volumes' = @('big') } } 'extras' | Should -Be 200
+        Get-BackupEstimate $manifest @{ Skip = @{ 'docker-volumes' = @('small', 'big') } } 'extras' | Should -Be 0
+    }
+
     It 'counts what the plan keeps of a scan, leaving out a synced folder no one ticked' {
         # dev-a, and Documents without its synced Shared folder; Pictures is synced as a whole.
         Get-BackupEstimate -Manifest (New-ScanManifest) -Plan (New-TestPlan) -Steps 'extras' | Should -Be 900
@@ -194,6 +242,20 @@ Describe 'Get-SavePlaces' {
 }
 
 Describe 'The room check in New-Backup.ps1' {
+    It 'warns about the unmeasured volume and stops before staging the measured Docker volume' {
+        $run = New-Run
+        $scan = Join-Path $run.Dir 'scan'
+        New-Item -ItemType Directory -Path (Join-Path $scan 'extras') | Out-Null
+        $item = @{ Name = 'docker-volumes'; Status = 'listed'; Bytes = [long]1e16
+            Volumes = @('large', 'unknown'); VolumeBytes = @([long]1e16, $null) }
+        [IO.File]::WriteAllText((Join-Path $scan 'extras\manifest.json'), (ConvertTo-Json @{ Items = @($item) } -Depth 4), $Utf8)
+        $r = Invoke-NewBackup $run 'Large volumes' @('-ScanDir', """$scan""") 'extras'
+        $r.Out | Should -Match 'space estimate leaves out 1 Docker volume'
+        $r.Out | Should -Match 'needs .* free'
+        $r.ExitCode | Should -Be 1
+        Get-ChildItem -LiteralPath $run.Temp -Force | Should -BeNullOrEmpty
+    }
+
     It 'stops before anything is staged when the Backup won''t fit, naming the drive, the space needed and free' {
         $run = New-Run
         $scan = Join-Path $run.Dir 'scan'

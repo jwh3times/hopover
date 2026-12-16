@@ -383,14 +383,14 @@ $PlanBuilders = @{
         New-StepInfo -Groups @((New-Group 'printers' 'Printers' $items)) -Note 'Never installed: each one goes on the to-do list to set up again.'
     }
     'docker-volumes' = {
-        # A Back up's archives, or the volumes a scan found (named in the manifest, sizes unknown).
+        # A Back up's archives, or the named volumes and available sizes from a scan.
         $dir = Join-Path $Extras 'docker-volumes'
         $items = @(foreach ($t in @(Get-ChildItem -LiteralPath $dir -Filter *.tgz -File -ErrorAction SilentlyContinue)) {
             New-PlanItem -Key $t.BaseName -Label $t.BaseName -Detail ('{0:N1} MB' -f ($t.Length / 1MB)) -Size $t.Length
         })
         if (-not $items.Count) {
             $entry = @((Get-ExtrasManifest).Items | Where-Object { $_.Name -eq 'docker-volumes' -and $_.Status -eq 'listed' })
-            $items = @(foreach ($v in @($entry | ForEach-Object { @($_.Volumes) } | Where-Object { $_ })) { New-PlanItem -Key $v -Label $v })
+            $items = @(foreach ($scan in $entry) { Get-ScannedVolumes $scan })
         }
         $note = if ($items.Count) { 'Needs Docker Desktop running on the new PC.' } else { (Get-ExtrasNote) + ' No volume archives found.' }
         New-StepInfo -Groups @((New-Group 'docker-volumes' 'Volumes' $items)) -Views @((New-View 'WSL and Docker' 'settings\dev\wsl-docker.md')) -Note $note.Trim()
@@ -604,6 +604,16 @@ function Get-ExtrasStep([string]$Name) {
     return [pscustomobject]@{ Windows = 'app-data'; Linux = $null }
 }
 
+# Keep the scan's original list of names. Sizes follow it in order, with null for an unknown
+# size. Older scans have no sizes at all.
+function Get-ScannedVolumes($Entry) {
+    for ($index = 0; $index -lt $Entry.Volumes.Count; $index++) {
+        $name = $Entry.Volumes[$index]
+        $bytes = if ($index -lt $Entry.VolumeBytes.Count) { $Entry.VolumeBytes[$index] }
+        New-PlanItem -Key $name -Label $name -Size $bytes
+    }
+}
+
 # What a Back up would carry, in bytes before compression, from a scan's extras manifest and the
 # plan: each extras item the plan keeps (a synced folder only once ticked, less the folders inside
 # one that the plan unticks, or that are synced and not ticked), with the drivers when their step
@@ -618,6 +628,18 @@ function Get-BackupEstimate($Manifest, $Plan, [string[]]$Steps, [long]$DriverByt
         $step = Get-ExtrasStep $name
         if (Test-PlanLeavesOut $Plan $step.Windows 'extras' $name -LinuxStep $step.Linux) { continue }
         if ($i.Synced -and -not (Test-PlanIncludes $Plan 'extras' $name)) { continue }
+        if ($name -eq 'docker-volumes' -and $i.Status -eq 'listed') {
+            $unknown = 0
+            foreach ($volume in Get-ScannedVolumes $i) {
+                if (Test-PlanSkips $Plan $name $volume.key) { continue }
+                if ($null -eq $volume.size) { $unknown++ } else { $total += [long]$volume.size }
+            }
+            if ($unknown) {
+                $noun = if ($unknown -eq 1) { 'volume' } else { 'volumes' }
+                Write-Warning "The space estimate leaves out $unknown Docker $noun of unknown size. The Backup may need more space."
+            }
+            continue
+        }
         $bytes = if ($null -ne $i.Bytes) { [long]$i.Bytes } else { [long]([double]$i.SizeMB * 1MB) }
         foreach ($sub in @(@($i.Subfolders) | Where-Object { $_ -and -not $_.LeftOut })) {
             $key = [string]$sub.Key
