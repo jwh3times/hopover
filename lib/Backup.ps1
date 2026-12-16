@@ -565,16 +565,22 @@ function Find-Backup {
 
 # Where Restore looks for Backups without the user browsing, each with how deep: the root (0) and
 # the Hopover folder (1) of every fixed and removable drive, the Desktop, Documents and Downloads
-# folders and the OneDrive folder (2), and the folder Hopover was started from (1) with the one
-# above it (0), where a Backup sits beside the copy of Hopover written next to it. Network drives
-# are left out: a disconnected one can hold the search up for a long time; Choose file reaches them.
-function Get-BackupSearchPlaces([string]$StartedFrom) {
+# folders and the OneDrive folder (2), the Hopover Backups folder Back up suggests in My Drive on
+# a Google Drive drive and in each Dropbox account (1), and the folder Hopover was started from (1)
+# with the one above it (0), where a Backup sits beside the copy of Hopover written next to it.
+# Network drives are left out: a disconnected one can hold the search up for a long time; Choose
+# file reaches them. -Drives stands in for [IO.DriveInfo]::GetDrives() in tests.
+function Get-BackupSearchPlaces([string]$StartedFrom, [object[]]$Drives = [IO.DriveInfo]::GetDrives()) {
     $places = New-Object System.Collections.Generic.List[object]
     $add = { param($Path, $Depth) if ($Path) { $places.Add([pscustomobject]@{ Path = [string]$Path; Depth = $Depth }) } }
-    foreach ($d in @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -in 'Fixed', 'Removable' -and $_.IsReady })) {
-        & $add $d.RootDirectory.FullName 0
-        & $add (Join-Path $d.RootDirectory.FullName 'Hopover') 1
+    foreach ($d in @($Drives | Where-Object { [string]$_.DriveType -in 'Fixed', 'Removable' -and $_.IsReady })) {
+        $root = [string]$d.RootDirectory.FullName
+        & $add $root 0
+        # Path text, not Join-Path: Windows PowerShell 5.1's refuses a drive that isn't there.
+        & $add ($root.TrimEnd('\') + '\Hopover') 1
+        if ([string]$d.VolumeLabel -eq $GoogleDriveLabel) { & $add (Get-SyncedBackupFolder 'google-drive' $root) 1 }
     }
+    foreach ($p in @(Get-DropboxFolders)) { & $add (Get-SyncedBackupFolder 'dropbox' $p) 1 }
     # DoNotVerify: PowerShell 7's .NET returns nothing for these folders when they don't exist,
     # where 5.1's returns their path; Find-Backup skips a missing folder either way.
     & $add ([Environment]::GetFolderPath('Desktop', 'DoNotVerify')) 2

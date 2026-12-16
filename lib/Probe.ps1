@@ -54,14 +54,9 @@ function Get-ProbeSyncedFolders([object[]]$Volumes) {
         $p = (Get-ItemProperty -LiteralPath $a.PSPath -Name UserFolder -ErrorAction SilentlyContinue).UserFolder
         if ($p) { $found += [pscustomobject]@{ service = 'onedrive'; path = $p } }
     }
-    foreach ($base in @($env:LOCALAPPDATA, $env:APPDATA) | Where-Object { $_ }) {
-        $info = Read-JsonFile (Join-Path $base 'Dropbox\info.json')
-        foreach ($account in @($info.PSObject.Properties | Where-Object { $_.Value.path })) {
-            $found += [pscustomobject]@{ service = 'dropbox'; path = [string]$account.Value.path }
-        }
-    }
+    foreach ($p in @(Get-DropboxFolders)) { $found += [pscustomobject]@{ service = 'dropbox'; path = $p } }
     foreach ($v in @($Volumes)) {
-        if ($v.FileSystemLabel -eq 'Google Drive') { $found += [pscustomobject]@{ service = 'google-drive'; path = "$($v.DriveLetter):\" } }
+        if ($v.FileSystemLabel -eq $GoogleDriveLabel) { $found += [pscustomobject]@{ service = 'google-drive'; path = "$($v.DriveLetter):\" } }
     }
     $seen = @{}
     return @($found | Where-Object { Test-Path -LiteralPath $_.path } |
@@ -164,7 +159,8 @@ function Get-QuickSaveProbe {
 
 # The places the page suggests saving a Backup, from the system probe's drives and synced folders
 # (lib\Probe.ps1's shape) and the Options' wipedDrives: removable drives first, then each synced
-# folder's "Hopover Backups" folder, then the other internal drives, each as
+# folder's "Hopover Backups" folder (Get-SyncedBackupFolder: in My Drive on Google Drive's drive),
+# then the other internal drives, each as
 # { path; kind (removable, synced, drive); service; label; freeBytes; fileSystem; wiped }.
 # The Windows drive, a drive with no file system (an empty card reader), a disc (CDFS, UDF) and a
 # synced folder's own drive aren't listed; a synced folder is never wiped, since its copy is kept online.
@@ -197,9 +193,9 @@ function Get-SavePlaces($Probe, $Options) {
     foreach ($s in $synced) {
         $folder = [string]$s.path
         $drive = if ($folder -match '^([A-Za-z]):') { $byLetter[$Matches[1].ToUpper()] } else { $null }
-        # Path text, not Join-Path or Split-Path: Windows PowerShell 5.1's refuse a drive that isn't there.
-        $trimmed = $folder.TrimEnd('\')
-        & $place "$trimmed\Hopover Backups" 'synced' ([string]$s.service) ([IO.Path]::GetFileName($trimmed)) $drive $false
+        $where = Get-SyncedBackupFolder ([string]$s.service) $folder
+        # Labelled by the folder it goes in; GetDirectoryName is path text, needing no drive there.
+        & $place $where 'synced' ([string]$s.service) ([IO.Path]::GetFileName([IO.Path]::GetDirectoryName($where))) $drive $false
     }
     foreach ($d in @($shown | Where-Object { -not $_.removable })) {
         $l = ([string]$d.letter).ToUpper()
