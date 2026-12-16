@@ -26,8 +26,9 @@
   PowerShell 7.
 - Repo root: `node --test tests/page/`, only when a `*.ps1` file, `ui/` or `tests/page/` changed
   (the page in headless Microsoft Edge against a scratch `Hopover.ps1` started in Windows
-  PowerShell 5.1; it skips without Edge, and on a failure leaves a screenshot and the page's text
-  in `HOPOVER_PAGE_ARTIFACTS`, default `%TEMP%\hopover-page`).
+  PowerShell 5.1; it skips without Edge, and on a failure leaves a screenshot, the page's text and
+  the server's side, `<name>-server` with `state.json`, the jobs' records and events, the copy
+  markers, `todo.json` and the logs, in `HOPOVER_PAGE_ARTIFACTS`, default `%TEMP%\hopover-page`).
 - Repo root: `node scripts/sync-agents.mjs --check`, fixed by `node scripts/sync-agents.mjs`,
   committing both sides.
 - Repo root: `node scripts/check-skills.mjs`, fixed by re-running the install commands in the
@@ -39,7 +40,7 @@
 The PowerShell entries need Windows for 5.1, and PSScriptAnalyzer 1.25.0 and Pester 6.2.0
 installed in each edition (`tests/Invoke-PowerShellChecks.ps1`). CI runs every entry: the `windows`
 job the two PowerShell ones and then the page test (on the Node in `.nvmrc`, uploading its
-screenshots as the `hopover-page` artifact on a failure), the `linux` job the uv, ruff, shellcheck and unittest ones, and the
+screenshots, page text and server side as the `hopover-page` artifact on a failure), the `linux` job the uv, ruff, shellcheck and unittest ones, and the
 `agents` job the repo-root scripts on every run, the script tests included. The `changelog` job runs
 the `Changelog check` on every pull request, Dependabot's included. The one CI-only check is the
 `linux` job's `Release zip` step, which builds and checks a release zip from the commit with

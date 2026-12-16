@@ -1,15 +1,109 @@
 # Reinstall checklist
 
-The order to do things in when you're about to wipe a Windows PC and set it up again, as Windows or as Linux (or both, dual-booting). It assumes every drive you format is gone for good (the Windows drive, and any you list in `wipedDrives`), and that a cloud backup holds a second copy of your files. Keep anything specific to your own PC in `NOTES.md` in your data folder.
+The order to do things in when you're about to wipe a Windows PC and set it up again, as Windows or as Linux (or both, dual-booting): **Back up**, **Check I'm ready** until it passes, wipe and install, then **Restore** and work through the to-do list. It assumes every drive you format is gone for good (the Windows drive, and any you mark "This drive will be wiped" in **Check I'm ready**), and that a cloud backup service holds a second copy of your files. Keep anything specific to your own PC in `NOTES.md` in your data folder.
 
-## Scripts
+Everything here happens on Hopover's page: on Windows, double-click **`Hopover.cmd`** (from the release zip, or the `Hopover` folder beside your Backup); on Linux, paste `bash "<Hopover folder>/hopover.sh"` into a terminal as your normal user. See [README.md](README.md#get-hopover). The same steps from the command line are at the end, under [From the command line](#from-the-command-line).
+
+## Days before
+
+Only you can do these: no check can see them.
+
+- [ ] **Let your cloud backup service finish.** Exclude folders that simply redownload (game libraries) so it finishes sooner.
+- [ ] **Check its version history** is long enough that files deleted by the wipe aren't purged before you've restored them (Backblaze defaults to 30 days; 1 year is safer). Know its account password and 2FA.
+- [ ] **Make an installer USB** (Windows Media Creation Tool, or your Linux distro's ISO), on a stick that doesn't hold the Backup.
+- [ ] **Check you can reach your password manager** from another device, and keep its recovery kit somewhere other than this PC. Everything else depends on it.
+- [ ] **Copy 2FA recovery codes** somewhere other than this PC.
+- [ ] **Save your BitLocker recovery key** (at https://account.microsoft.com/devices/recoverykey, if BitLocker is on), and check your Microsoft account's password and 2FA work, for Windows activation and OneDrive.
+- [ ] **Save your licences** for anything not tied to an account sign-in.
+- [ ] **Decide about RAID or dynamic volumes.** **Check I'm ready** lists them; to keep one, leave its disks alone in setup and import it afterwards.
+- [ ] **Push or discard unpushed work** in your repos. **Check I'm ready** lists every repo with work that isn't pushed (so does `settings\dev\repos.md`, under "Repos needing attention").
+- [ ] **Optional:** add `app-thunderbird-*` (or other optional items) to the `appData.include` Option (or run `Backup-Extras.ps1 -Include app-thunderbird-*`) for a fast local restore of big profiles.
+
+## 1. Back up
+
+1. Start Docker Desktop, if you use it: a Back up needs it running to keep your Docker volumes.
+2. In Hopover, click **Back up**. Turn off any group you don't want back, or **Customize…** item by item. The Backup leaves out what you turn off, so the new PC can't have it back.
+   There's no need to export your bookmarks by hand: check that **Customize…** lists each Chrome, Edge and Firefox profile under Settings, with its bookmark and extension counts. A Firefox profile's bookmarks come from Firefox's newest daily bookmark backup, whose date it shows there: bookmarks added after that date are missed. A folder OneDrive or Dropbox syncs starts unticked, since it comes back when you sign in: tick it if you want it in the Backup.
+3. Give the Backup a name and a password. **Write the password down** somewhere other than this PC, such as your password manager: a forgotten one can't be recovered. Keep **Include passwords and keys** ticked, so the restore puts them back.
+4. **Save it on a USB drive,** and **Also save a copy to** the `My Drive\Hopover Backups` folder Back up suggests in Google Drive (or the `Hopover Backups` folder in OneDrive). The USB copy restores at once on the new PC, and the cloud copy covers a lost drive. Back up tests the copy with the password before it says it's done.
+5. Choose Yes when Windows asks for administrator rights (for the drivers), and leave Hopover's window open until it says the Backup is made.
+6. Check the `Hopover` folder and `START HERE.txt` are beside the Backup, and beside its copy: Back up leaves them there, the folder with the 7-Zip that opens the Backup on Windows, so the new PC needs no network to open it. Copy them with each copy you make yourself. Where there's no `Hopover` folder (Back up said it couldn't leave one), keep the release zip (`hopover-<version>.zip`, from the latest release) on the drive beside the Backup instead.
+7. Wait until Google Drive (or OneDrive) shows the copy has finished uploading.
+
+## 2. Check I'm ready until it passes
+
+1. Click **Check I'm ready**. Tick every copy of the Backup, type its password again and click **Check**.
+2. Turn on "This drive will be wiped" for every drive the reinstall formats. Windows' own drive always is.
+3. Fix each rule that fails, as it says, then click **Check** again. It fails until a copy survives the wipe and opens with its password, the Backup is less than a day old, Your files are kept somewhere, and every repo is pushed.
+4. Tick each "confirm yourself" item once you've made sure of it (your password manager, recovery codes, licences, the BitLocker key, and that the copy in Google Drive or OneDrive has finished uploading). Hopover remembers your ticks.
+5. Don't wipe until it says **Ready to wipe**.
+6. Shut down. **Unplug the drives you're keeping,** the USB drive with the Backup too, so setup can't erase them.
+
+## 3. Wipe and install
+
+- **Identical disks look the same in setup.** Tell them apart by size, model and partitions: `settings\windows\drives.md` lists them (in the Backup's `data\` folder, which any 7-Zip opens with its password, so note them down before you wipe). Unplugging disks you're keeping takes the guesswork out.
+- **Dual boot:** install Windows first, then Linux into free space, so the Linux bootloader manages both. Leave a shared data partition (or the drive with your Backup) readable from both.
+- **Windows:** sign in with the same Microsoft account. Windows names the profile folder after the account; the exported PATH and some app paths assume the old one, so check `$env:USERPROFILE` before restoring. After the install, recreate other partitions with the same labels; Restore puts the drive letters back by label.
+
+## 4. Restore and work through the to-do list
+
+### On a new Windows PC
+
+1. Run Windows Update. Plug the USB drive with your Backup back in.
+2. Open the `Hopover` folder beside the Backup (or the release zip, unzipped) and double-click **`Hopover.cmd`**.
+3. Click **Restore**, pick the Backup (or **Choose file…**), type its password and click **Open**.
+4. Turn off any group you don't want back, or **Customize…** item by item; **Preview restore** shows what it would change.
+5. Click **Restore**, and choose Yes when Windows asks for administrator rights. Hopover restores it in one go: drivers, Wi-Fi networks, drive letters, Windows settings, apps, Your files, browser bookmarks, your settings, repos and the rest. When a step needs Windows to restart (a driver, a Windows feature or an installer), the page says so: click **Restart now…**, and once you sign in again Hopover opens and carries on by itself.
+6. Work through the to-do list on Hopover's start page, ticking each item as you go: sign-ins, skills, the apps winget can't install, Wi-Fi networks Windows didn't take, bookmarks to import and extensions to install again (from `Documents\Bookmarks from your old PC`), each browser's sync to turn on, printers to set up again, and, from a Backup without passwords and keys, those to set from your password manager and `npm login`. With no working Wi-Fi adapter yet, install its driver: the Wi-Fi item then has **Wi-Fi works now, finish it**, which adds your networks.
+7. Launch apps whose data needs their folder to exist (Windows Terminal, Stream Deck, SimHub, games, Docker Desktop). Each one's to-do item then has **I've opened it, finish it**, which runs just that step again.
+8. Sign in to your dev services (`az login`, `gh auth login`, cloud CLIs, Claude Code, Codex, Docker Hub).
+9. Compare startup apps against `data\settings\windows\startup-apps.md` in the Backup's unpacked copy (the to-do list shows where it is).
+10. Click **I'm done** once the restore is finished, which deletes the unpacked copy: it holds your files unencrypted.
+
+### On Linux
+
+1. Install updates. On Arch or CachyOS, install `paru` or `yay` first if you want AUR packages (CachyOS ships paru). On Arch, enable `[multilib]` in `/etc/pacman.conf` if you'll use Steam.
+2. Mount the drive with your Backup, and paste `bash "<Hopover folder>/hopover.sh"` into a terminal as your normal user (the `Hopover` folder beside the Backup, or the release zip, unzipped). Type your sudo password once when it asks.
+3. On the page, click **Restore**, pick the Backup (or **Choose file…**), type its password, and leave the terminal open until it's done.
+4. Work through the to-do list on Hopover's start page, ticking each item as you go: what has no Linux version (with alternatives), sign-ins, Wi-Fi networks to join by hand, bookmarks to import, extensions to install again, printers to set up again, and config files set aside as `*.windows.*` to merge.
+5. Click **I'm done** once the restore is finished, which deletes the unpacked copy, then log out and back in so PATH, secret environment variables and group changes (docker) apply.
+6. Games: launch Steam once and enable Proton; install Battle.net, the EA app and others through Lutris, and Epic/GOG games through Heroic. Copy game settings and addons from the Backup's extras into the Wine prefix if you want them.
+
+## Cloud backup on the new install
+
+- [ ] **Restore first.** Restore what you need before reinstalling the cloud backup service's client, by download or by ordering a restore drive for multi-TB amounts. Anything already on a drive you didn't wipe can come from there instead.
+- [ ] **Inherit, don't start over.** Most clients (Backblaze: **Inherit Backup State**) can take over the old backup instead of re-uploading everything.
+- [ ] **Re-add your exclusions.**
+- [ ] **Keep external drives connected regularly.** Backups of drives left disconnected past the retention period can be dropped.
+
+## Not covered by the scripts
+
+- **Mail stores** (Thunderbird, Outlook PST): from the cloud backup service, or add `app-thunderbird-*` to the `appData.include` Option before you back up.
+- **Video and photo editor projects:** export project archives from the app before the wipe.
+- **Cloud-synced apps** (Adobe, game launchers, peripherals software): sign in again.
+- **Synced folders** (OneDrive, Dropbox, Google Drive): check they're fully uploaded. A Backup leaves OneDrive and Dropbox folders out unless you tick them in **Customize…**, since they come back when you sign in.
+- **Python packages:** reinstall per project.
+
+## From the command line
+
+The same order, with the scripts (see the [README](README.md#for-developers) for each one's options):
+
+- **Get the tool:** the release zip, or a clone. On Windows: `winget install Git.Git GitHub.cli`, `gh auth login`, then `git clone https://github.com/jwh3times/hopover.git C:\dev\hopover`. On Linux: `sudo apt install git` (or `sudo dnf install git` / `sudo pacman -S git`), then `git clone https://github.com/jwh3times/hopover.git ~/hopover`.
+- **Back up:** `New-Backup.ps1 -Destination <USB drive> -CopyTo "<Google Drive>:\My Drive\Hopover Backups"`. It runs the four capture scripts, saves the copy and tests it with the password.
+- **Check I'm ready:** `Test-WipeReady.ps1 -Backup <file>,<copy>` must print **READY**; then tick off its "confirm yourself" list. Without the page, list the drives the reinstall wipes in the `wipedDrives` Option.
+- **Restore on Windows:** run `.\Restore.ps1 -Backup "<path>\<name>.hopover.7z"` twice, from the tool folder. Each run asks for the Backup's password, and they share one unpacked copy, which you delete once the restore is finished (the run says where it is, and **I'm done** on Hopover's page deletes it for you). Optional first: `.\Show-RestorePlan.ps1` to check or change the plan; **Preview restore** shows what will happen.
+  1. **Elevated** PowerShell: drivers, Wi-Fi networks, drive letters, machine preferences and Windows features, Chocolatey, machine env vars, hosts and app data (`app-data` runs at both prompts). When a step needs Windows to restart (a driver, a Windows feature or an installer), the run stops after it and says so: restart, then run it again.
+  2. **Normal** PowerShell: Wi-Fi networks (any the elevated run didn't add), winget apps, Your files, browser bookmarks and extension lists, printers (to the to-do list), preferences, env vars and PATH, git config, cloning repos, dev extras, dev packages, VS Code, Terminal, Claude Code, Codex, app data and Docker volumes. An installer that needs a restart stops it the same way.
+  3. Work through the to-do list it prints, under "Still to do by hand". To finish an item that waits on an app opened once, run both again: every step is safe to run again, and what's already there is left alone.
+- **Restore on Linux:** `linux/restore-linux.sh --backup "<path>/<name>.hopover.7z" --dry-run`, read the plan, then the same without `--dry-run` (as your user; it asks for sudo). Work through the report's "Still to do by hand" and "No Linux version" lists, and delete the unpacked copy it names once the restore is finished.
+- **Without a Backup:** set up a data folder (`config.json` needs at least `migrationRoot`, on a drive you'll keep; see the README's [The data folder](README.md#the-data-folder)), run the capture scripts one by one as the README's [From the command line](README.md#from-the-command-line) shows, commit and push the data folder (and the tool, if you changed it), let the cloud backup service upload the new archives on the drive with `<migrationRoot>`, and on the new PC clone it back to `data\` (`~/hopover/data` on Linux) before you restore without `-Backup`.
 
 | Script | Run | What it does |
 | --- | --- | --- |
 | `Hopover.cmd` | both | Double-click it: Hopover's page in your browser. **Back up** there shows the groups it found on this PC to turn off, and **Customize…** every item, then runs `New-Backup.ps1` in the background. **Restore** there opens a Backup it finds on this PC (or one you choose), shows the groups it holds to turn off, and **Customize…** every item, then restores it with `Restore-Backup.ps1` and keeps the to-do list it leaves. **Check I'm ready** there runs `Test-WipeReady.ps1` on the Backup you tick, with a switch for each drive the reinstall wipes and the "confirm yourself" items as tick boxes it remembers. |
-| `New-Backup.ps1` | old PC | Runs the four capture scripts below and packs everything into one encrypted file, `<name>.hopover.7z`, leaving out what the plan turns off. It checks there's room first, leaves a `Hopover` folder and `START HERE.txt` beside the Backup, and with `-CopyTo` saves a second copy, tested with the password. On the new Windows PC, **Restore** on Hopover's page (`Hopover.cmd`) or `Restore.ps1 -Backup <file>` restores from it; the steps below still work without one. |
+| `New-Backup.ps1` | old PC | Runs the four capture scripts below and packs everything into one encrypted file, `<name>.hopover.7z`, leaving out what the plan turns off. It checks there's room first, leaves a `Hopover` folder and `START HERE.txt` beside the Backup, and with `-CopyTo` saves a second copy, tested with the password. On the new Windows PC, **Restore** on Hopover's page (`Hopover.cmd`) or `Restore.ps1 -Backup <file>` restores from it; the scripts still work without one. |
 | `Catalog-InstalledApps.ps1` | old PC | Lists installed, Store and portable apps and runs `winget export`. |
-| `Export-Settings.ps1` | old PC | Writes `settings\`: PATH, env vars (secrets withheld), Windows preferences, printers, drive layout, hardware, dev config and package lists, VS Code, Terminal, Claude Code, Codex, startup apps, and `settings\dev\repos.md` (work not in git). |
+| `Export-Settings.ps1` | old PC | Writes `settings\`: PATH, env vars (passwords and keys withheld), Windows preferences, printers, drive layout, hardware, dev config and package lists, VS Code, Terminal, Claude Code, Codex, startup apps, and `settings\dev\repos.md` (work not in git). |
 | `Set-WindowsPreferences.ps1` | both | Captures and applies Explorer, taskbar, theme, input, Game Bar, power plan, time zone, long paths, Developer Mode and optional features. |
 | `Backup-Extras.ps1` | old PC | Archives Your files (Desktop, Documents, Pictures, Music, Videos, Downloads), app data, each Chrome, Edge and Firefox profile's bookmarks and extension list, files cloud backups skip, dev extras and Docker volumes to `<migrationRoot>\extras`, and the Wi-Fi networks with their keys when asked (a Back up that includes passwords and keys asks), leaving out what the plan turns off. |
 | `Save-Drivers.ps1` | old PC, elevated | Exports every third-party driver to `<migrationRoot>\drivers`, including network drivers. |
@@ -19,91 +113,4 @@ The order to do things in when you're about to wipe a Windows PC and set it up a
 | `Restore.ps1` | new Windows | Does the scriptable setup. Run it once elevated and once normally; every step is safe to rerun. |
 | `Restore-Backup.ps1` | new Windows | Restores a Backup in one go, with one administrator prompt: runs `Restore.ps1` elevated, then normally, then elevated again for app data under Program Files. Hopover's **Restore** runs it for you. |
 | `hopover.sh` | Linux | Paste `bash "<Hopover folder>/hopover.sh"` into a terminal: Hopover's page in your browser, with **Back up** and **Restore** on Linux. It asks for your sudo password once, restores a Backup it finds (or one you choose) with `restore_linux.py`, and keeps the to-do list it leaves. **Back up** there shows the groups it found on this Linux PC to turn off, and **Customize…** every item, then makes a Backup with `linux/backup_job.py`, leaving out the dev folders, SSH keys and Docker volumes the plan turns off. |
-| `linux/restore-linux.sh` | Linux | Adds your Wi-Fi networks, installs Linux equivalents of your apps and restores dev config, repos and extras. |
-
-## Days before
-
-- [ ] **Set up the data folder and config.** `config.json` needs at least `migrationRoot` (on a drive you'll keep), and `wipedDrives` if you'll wipe drives besides the Windows one (or switch them on in **Check I'm ready** in `Hopover.cmd`, which saves them to your Options). See the README.
-- [ ] **Let your cloud backup finish.** Exclude folders that simply redownload (game libraries) so it finishes sooner.
-- [ ] **Check the backup's version history** is long enough that files deleted by the wipe aren't purged before you've restored them (Backblaze defaults to 30 days; 1 year is safer).
-- [ ] **Make an installer USB** (Windows Media Creation Tool, or your Linux distro's ISO), on a stick that doesn't hold the Backup.
-- [ ] **Check you can reach your password manager** from another device, and keep its recovery kit somewhere other than this PC. Everything else depends on it.
-- [ ] **Copy 2FA recovery codes** somewhere other than this PC (`Test-WipeReady.ps1` has you confirm it).
-- [ ] **Decide about RAID or dynamic volumes.** `Test-WipeReady.ps1` lists them; to keep one, leave its disks alone in setup and import it afterwards.
-- [ ] **Clear `settings\dev\repos.md`:** push or discard anything listed under "Repos needing attention".
-- [ ] **Optional:** `Backup-Extras.ps1 -Include app-thunderbird-*` (or other optional items) for a fast local restore of big profiles.
-
-## The day of the wipe
-
-1. Start Docker Desktop, if you use it.
-2. `Catalog-InstalledApps.ps1`
-3. `Export-Settings.ps1`
-4. `Backup-Extras.ps1`. It must end without "Needs attention".
-5. From an elevated prompt, `Save-Drivers.ps1`.
-6. Optional: `Show-RestorePlan.ps1` to untick apps, repos, settings or anything else you don't want back. Save the plan. The Backup leaves out the folders of Your files, app data, dev folders, Docker volumes, Wi-Fi networks, browser profiles and drivers it turns off, so the new PC can't have them back.
-7. Commit and push the data folder (and the tool, if you changed it).
-8. Wait for the cloud backup to upload the new archives on the migration drive.
-9. Make a Backup (`New-Backup.ps1 -Destination <a drive you keep>`, or **Back up** in `Hopover.cmd`, where you can also turn groups off or **Customize…** the plan), and put a copy anywhere else you want one: **Also save a copy to** in Back up (or `New-Backup.ps1 -CopyTo <folder>`) saves a second one and tests it with the password, or copy the Backup there yourself.
-   There's no need to export your bookmarks by hand: check that **Customize…** lists each Chrome, Edge and Firefox profile under Settings, with its bookmark and extension counts. A Firefox profile's bookmarks come from Firefox's newest daily bookmark backup, whose date it shows there: bookmarks added after that date are missed.
-10. Check the `Hopover` folder and `START HERE.txt` are beside the Backup: Back up leaves them there, the folder with the 7-Zip that opens the Backup on Windows, so the new PC needs no network to open it. Back up leaves them beside the copy it saves too; copy them with each copy you make yourself. Where there's no `Hopover` folder (Back up said it couldn't leave one), keep the release zip (`hopover-<version>.zip`, from the latest release) on the drive beside the Backup instead.
-11. **Check I'm ready** in `Hopover.cmd` (tick every copy, and switch on each drive the reinstall wipes) must say **Ready to wipe**, which it does once its "confirm yourself" boxes are ticked too. From the command line, `Test-WipeReady.ps1 -Backup <file>[,<copy>]` must print **READY**; then tick off its "confirm yourself" list.
-12. Shut down. **Unplug the drives you're keeping.**
-
-## Installing
-
-- **Identical disks look the same in setup.** Tell them apart by size, model and partitions (`settings\windows\drives.md` lists them). Unplugging disks you're keeping takes the guesswork out.
-- **Dual boot:** install Windows first, then Linux into free space, so the Linux bootloader manages both. Leave a shared data partition (or the migration drive) readable from both.
-- **Windows:** sign in with the same Microsoft account. Windows names the profile folder after the account; the exported PATH and some app paths assume the old one, so check `$env:USERPROFILE` before restoring. After the install, recreate other partitions with the same labels; `Restore.ps1` puts the drive letters back by label.
-
-## On a new Windows PC
-
-With a Backup, Hopover's page does steps 2 to 4 in one go, after step 1: get Hopover (the `Hopover` folder beside the Backup, the release zip, or `git clone` it), double-click `Hopover.cmd`, click **Restore**, pick the Backup (or **Choose file…**), type its password and click **Open**, turn off any group you don't want back (or **Customize…** item by item; **Preview restore** shows what it would change), click **Restore**, and choose Yes when Windows asks for administrator rights. When a step needs Windows to restart, the page says so, and once you sign in again Hopover opens and carries on by itself. Its start page then keeps the to-do list for step 5; tick each item as you go. Carry on from step 6, rerunning on the page: an item's **I've opened it, finish it**, or **Restore** again (from the command line, steps 3 and 4 with `-Backup`, as step 2 says). Click **I'm done** once the restore is finished, which deletes the unpacked copy. The steps below are the same by hand.
-
-1. Run Windows Update. Plug the migration drive back in.
-2. Get the tool and your data:
-   ```powershell
-   winget install Git.Git GitHub.cli
-   gh auth login
-   git clone https://github.com/jwh3times/hopover.git C:\dev\hopover
-   gh repo clone <you>/hopover-private C:\dev\hopover\data
-   ```
-   Optional: `.\Show-RestorePlan.ps1` to check or change the plan. **Preview restore** shows what will happen.
-   With a Backup, give every `.\Restore.ps1` below `-Backup "<path>\<name>.hopover.7z"`: each run asks for its password (if it has one), and they all share one unpacked copy, which you delete once the restore is finished (the run tells you where it is, and **I'm done** on Hopover's page deletes it for you).
-3. **Elevated** PowerShell in the tool folder: `.\Restore.ps1`. This runs drivers, Wi-Fi networks, drive letters, machine preferences and Windows features, Chocolatey, machine env vars and hosts. When a step needs Windows to restart (a driver, a Windows feature or an installer), the run stops after it and says so: restart, then run it again.
-4. **Normal** PowerShell: `.\Restore.ps1`. This runs Wi-Fi networks (any the elevated run didn't add), winget apps, Your files, browser bookmarks and extension lists, printers (to the to-do list), preferences, env vars and PATH, git config, cloning repos, dev extras, dev packages, VS Code, Terminal, Claude Code, Codex, app data and Docker volumes. An installer that needs a restart stops it the same way.
-5. Work through the "Still to do by hand" list it prints: sign-ins, skills, the apps winget can't install, Wi-Fi networks Windows didn't take, bookmarks to import and extensions to install again (from `Documents\Bookmarks from your old PC`), each browser's sync to turn on, printers to set up again, and, from a Backup without passwords and keys, secrets from your password manager and `npm login`. With no working Wi-Fi adapter yet, install its driver: on Hopover's page, the Wi-Fi item then has **Wi-Fi works now, finish it**, which adds your networks.
-6. Launch apps whose data needs their folder to exist (Windows Terminal, Stream Deck, SimHub, games, Docker Desktop). On Hopover's page, each one's to-do item then has **I've opened it, finish it**, which runs just that step again. From the command line, run steps 3 and 4 again instead: every step is safe to run again, and what's already there is left alone.
-7. Sign in to your dev services (`az login`, `gh auth login`, cloud CLIs, Claude Code, Codex, Docker Hub).
-8. Compare startup apps against `settings\windows\startup-apps.md`.
-
-## On Linux
-
-With a Backup, Hopover's page does steps 3 and 4 in one go, after steps 1 and 2: get Hopover (the `Hopover` folder beside the Backup, the release zip, or `git clone` it), mount the drive with your Backup, and paste `bash "<Hopover folder>/hopover.sh"` into a terminal as your normal user. Type your sudo password once when it asks, then on the page click **Restore**, pick the Backup (or **Choose file…**), type its password, and leave the terminal open until it's done. Its start page then keeps the to-do list for step 5; tick each item as you go. Click **I'm done** once the restore is finished, which deletes the unpacked copy, and log out and back in so PATH, secret environment variables and group changes (docker) apply. The steps below are the same by hand.
-
-1. Install updates, then get the tool and your data:
-   ```bash
-   sudo apt install git     # or: sudo dnf install git / sudo pacman -S git
-   git clone https://github.com/jwh3times/hopover.git ~/hopover
-   git clone <you>/hopover-private ~/hopover/data   # only without a Backup
-   cd ~/hopover
-   ```
-2. On Arch or CachyOS, install `paru` or `yay` first if you want AUR packages (CachyOS ships paru). On Arch, enable `[multilib]` in `/etc/pacman.conf` if you'll use Steam.
-3. Mount the drive with your Backup, then `linux/restore-linux.sh --backup "<path>/<name>.hopover.7z" --dry-run` and read the plan. It asks for the Backup's password (if it has one). Without a Backup, clone your companion repo to `~/hopover/data`, mount the migration drive, and leave out `--backup`.
-4. The same without `--dry-run` (as your user; it asks for sudo). Once the restore is finished, delete the unpacked copy it names: it holds your files unencrypted. Log out and back in afterwards so PATH, secret environment variables and group changes (docker) apply.
-5. Work through the report's "Still to do by hand" and "No Linux version" lists. Merge any `*.windows.*` config files it set aside.
-6. Games: launch Steam once and enable Proton; install Battle.net, the EA app and others through Lutris, and Epic/GOG games through Heroic. Copy game settings and addons from the extras archive into the Wine prefix if you want them.
-
-## Cloud backup on the new install
-
-- [ ] **Restore first.** Restore what you need before reinstalling the backup client, by download or by ordering a restore drive for multi-TB amounts. Anything already on a drive you didn't wipe can come from there instead.
-- [ ] **Inherit, don't start over.** Most clients (Backblaze: **Inherit Backup State**) can take over the old backup instead of re-uploading everything.
-- [ ] **Re-add your exclusions.**
-- [ ] **Keep external drives connected regularly.** Backups of drives left disconnected past the retention period can be dropped.
-
-## Not covered by the scripts
-
-- **Mail stores** (Thunderbird, Outlook PST): from the backup, or `Backup-Extras.ps1 -Include app-thunderbird-*`.
-- **Video and photo editor projects:** export project archives from the app before the wipe.
-- **Cloud-synced apps** (Adobe, game launchers, peripherals software): sign in again.
-- **Synced folders** (OneDrive, Dropbox, Google Drive): check they're fully uploaded. A Backup leaves OneDrive and Dropbox folders out unless you tick them in **Customize…**, since they come back when you sign in.
-- **Python packages:** reinstall per project.
+| `linux/restore-linux.sh` | Linux | Adds your Wi-Fi networks, installs Linux equivalents of your apps, puts back Your files and browser bookmarks, puts your printers on the to-do list, and restores dev config, repos and extras. |

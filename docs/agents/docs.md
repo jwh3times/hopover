@@ -2,21 +2,25 @@
 
 ## Doc map
 
-- `README.md`: what Hopover is, what each script does, how to capture a PC and restore it on
-  Windows or Linux, and the configuration; for people running the tool. Update when a script, a
-  parameter, an option or where options are read from (`config.example.json`,
-  `Get-ConfigDefaults`, `Get-Options`, `Set-OptionsValue` and `Get-OptionsPath` in
-  `lib/Common.ps1`, `options_path` in `linux/restore_linux.py`), a restore step (`STEPS` in `linux/restore_linux.py`), the catalog format,
-  the groups (`catalog/groups.json`), what the plan lists or leaves out of a Back up
-  (`lib/Plan.ps1`, `linux/plan.py`), the scan (`Measure-Backup.ps1`,
-  `Backup-Extras.ps1 -ListOnly`, `linux/scan.py`), or what the
-  page does (`ui/index.html`, the page API in `tests/api-cases.json`, the jobs in `lib/Jobs.ps1`,
-  a Restore in `Restore-Backup.ps1`, the to-do list in `lib/Todo.ps1`, Check I'm ready's view in
-  `lib/Ready.ps1` and its job in `Test-WipeReady.ps1`, the Windows dialogs in `lib/Picker.ps1`,
-  and on Linux `hopover.sh`,
-  `linux/bootstrap.sh`, `linux/backup.py`, `linux/hopover_server.py`, `linux/backup_job.py`,
-  `linux/restore_job.py`, `linux/jobs.py` and `linux/todo.py`) changes, or what `linux/apps.py` finds or
-  `linux/export_settings.py` and `linux/extras.py` capture (their file-table entries).
+- `README.md`: what Hopover is, how to get it, the three buttons on its page, then, for
+  developers, what each script does, how to capture a PC and restore it on Windows or Linux, and
+  the configuration; for people running the tool. Update when a script, a parameter, a `lib\`
+  module (added or removed: "What's in the repo" lists each), an option or where options are read
+  from (`config.example.json`, `Get-ConfigDefaults`, `Get-Options`, `Set-OptionsValue` and
+  `Get-OptionsPath` in `lib/Common.ps1`, `options_path` in `linux/restore_linux.py`), a restore
+  step (`STEPS` in `linux/restore_linux.py`), the catalog format, the groups
+  (`catalog/groups.json`), what the plan lists or leaves out of a Back up (`lib/Plan.ps1`,
+  `linux/plan.py`), the scan (`Measure-Backup.ps1`, `Backup-Extras.ps1 -ListOnly`,
+  `linux/scan.py`), what a Back up captures of the browsers (`lib/Browsers.ps1`), what the release
+  zip holds (`.github/build-release-zip.sh`: getting Hopover, and the `Hopover` folder beside a
+  Backup), or what the page does (`ui/index.html`, the page API in `tests/api-cases.json`, the
+  jobs in `lib/Jobs.ps1`, Back up's suggested places to save in `Get-SavePlaces` in
+  `lib/Probe.ps1`, a Restore in `Restore-Backup.ps1`, the to-do list in `lib/Todo.ps1`, Check I'm
+  ready's view in `lib/Ready.ps1` and its job in `Test-WipeReady.ps1`, the Windows dialogs in
+  `lib/Picker.ps1`, and on Linux `hopover.sh`, `linux/bootstrap.sh`, `linux/backup.py`,
+  `linux/hopover_server.py`, `linux/backup_job.py`, `linux/restore_job.py`, `linux/jobs.py` and
+  `linux/todo.py`) changes, or what `linux/apps.py` finds or `linux/export_settings.py` and
+  `linux/extras.py` capture (their file-table entries).
 - `CHECKLIST.md`: the step-by-step order for moving a PC, from capture to wipe to restore. Update
   when a script is added or removed, when what a Back up leaves out changes (`lib/Plan.ps1`,
   `linux/plan.py`), or
@@ -71,7 +75,8 @@
   `Get-Options` in `lib/Common.ps1` (where options are read from, and in what order).
 - Hopover's page in `README.md` (Back up, its groups and Customize, Check I'm ready, Restore and
   its to-do list, background jobs, the token): `tests/api-cases.json`, `Hopover.ps1`,
-  `lib/Jobs.ps1`, `lib/Plan.ps1`, `lib/Ready.ps1`, `Restore-Backup.ps1`, `lib/Todo.ps1`,
+  `lib/Jobs.ps1`, `lib/Plan.ps1`, `lib/Ready.ps1`, `lib/Probe.ps1` (Back up's suggested places
+  to save), `Restore-Backup.ps1`, `lib/Todo.ps1`,
   `lib/Picker.ps1` (its dialogs) and `MSG` in `ui/index.html`; on Linux,
   `linux/hopover_server.py` (its search places, file and folder dialogs and folder browser),
   `linux/scan.py`, `linux/plan.py`, `linux/backup_job.py`, `linux/restore_job.py` and
