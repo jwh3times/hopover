@@ -222,6 +222,37 @@ test('Back up lists the suggested places in order, and a copy gets a field of it
   assert.equal(await js(`document.querySelector('input[aria-label="Where to save it"]').value`), server.places[0], 'a place fills in Where to save it');
 }));
 
+test('Back up warns only for selected Docker volumes of unknown size', { skip, timeout: 240000 }, () => flow('docker-room', async () => {
+  await home();
+  await click('Back up');
+  await until('the Docker group', shows('Developer tools'));
+  const warning = shows('The space estimate leaves out 1 Docker volume');
+  assert.ok(await js(warning), 'the empty volume and measured volume both have sizes');
+  await pick('Developer tools');
+  await until('the warning to disappear', `!${warning}`);
+  await pick('Developer tools');
+  await until('the warning to return', warning);
+}));
+
+test('Back up waits for the catalog and warns if it cannot show the estimate', { skip, timeout: 240000 }, () => flow('catalog-error', async () => {
+  await home();
+  // Hold only the catalog request, then simulate a connection failure.
+  await js(`(() => {
+    const fetchPage = window.fetch;
+    window.fetch = (url, options) => url === '/api/data'
+      ? new Promise((resolve, reject) => { window.failCatalog = () => reject(new Error('Catalog unavailable')); })
+      : fetchPage(url, options);
+  })()`);
+  await click('Back up');
+  await until('the catalog request', '!!window.failCatalog');
+  const disabled = `[...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Back up' && b.offsetParent !== null).disabled`;
+  assert.equal(await js(disabled), true);
+  await js('window.failCatalog()');
+  await until('the catalog error', shows('Catalog unavailable'));
+  assert.ok(await js(shows('The space estimate may leave out Docker volumes')));
+  assert.equal(await js(disabled), false);
+}));
+
 test('Customize from Back up goes back to Back up and saves as it goes', { skip, timeout: 240000 }, () => flow('customize', async () => {
   await home();
   await click('Back up');

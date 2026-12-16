@@ -1,7 +1,6 @@
 # A stand-in for Measure-Backup.ps1, the scan, in the page API tests: the same parameters, and
 # events written the way it writes them. It "finds" a PC with one app (Mozilla.Firefox), Windows
-# Terminal's settings, Notepad++'s app data (2 MB) and Steam's (60 GB, a game), and no repos or
-# dev tools: so the groups found are Apps, Settings and Games.
+# Terminal's settings, Notepad++'s app data (2 MB), Steam's (60 GB, a game) and Docker volumes.
 
 [CmdletBinding(PositionalBinding = $false)]
 param(
@@ -33,6 +32,7 @@ foreach ($step in 'catalog', 'settings', 'extras') {
             $items = @(
                 [ordered]@{ Name = 'app-notepadplusplus'; Kind = 'folder'; File = 'app-notepadplusplus.zip'; RestoreTo = '%APPDATA%\Notepad++'; Admin = $false; Files = 3; SizeMB = 2; Bytes = 2MB; Status = 'listed' }
                 [ordered]@{ Name = 'app-steam-userdata'; Kind = 'folder'; File = 'app-steam-userdata.zip'; RestoreTo = '%ProgramFiles(x86)%\Steam\userdata'; Admin = $true; Files = 900; SizeMB = 61440; Bytes = 60GB; Status = 'listed' }
+                [ordered]@{ Name = 'docker-volumes'; Kind = 'docker'; Status = 'listed'; Volumes = @('cache', 'empty', 'unknown'); VolumeBytes = @(5000000000, 0, $null); Bytes = 5000000000 }
             )
             [IO.File]::WriteAllText((Join-Path $Destination 'extras\manifest.json'), (ConvertTo-Json -Depth 4 -InputObject ([ordered]@{ Computer = $env:COMPUTERNAME; Updated = (Get-Date -Format 'yyyy-MM-dd HH:mm'); Items = $items })), $Utf8)
         }

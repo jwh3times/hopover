@@ -709,6 +709,8 @@ const MSG = {
   'stop-title': d => `Stop the ${t('kind-' + d.kind)}?`,
   'stop-text': d => d.kind === 'restore' ? 'What Hopover has restored so far stays. You can restore again afterwards, and it carries on.'
     : `${d.kind === 'backup' ? 'The Backup won\'t be made, and what' : 'What'} Hopover has done so far is removed. You can start again afterwards.`,
+  'docker-size-unknown': d => `The space estimate leaves out ${d.count} Docker volume${d.count === 1 ? '' : 's'} of unknown size. The Backup may need more space.`,
+  'docker-estimate-unavailable': () => 'The space estimate may leave out Docker volumes. Choose Look again to retry the scan.',
   'password-warning': () => 'Hopover can\'t recover a forgotten password, and nobody else can either. Keep it in your password manager.',
   // the scan, the groups and Customize
   'kind-scan': () => 'Look through this PC',
@@ -986,15 +988,21 @@ async function startHome() {
 function groupsSection(go, open) {
   OPEN = open || null;
   const box = el('div');
-  const say = (...kids) => box.replaceChildren(...kids);
+  const estimating = !open && !onLinux();
+  const say = (...kids) => box.replaceChildren(...kids.filter(k => k != null));
   const again = () => open ? null : el('button', { class: 'btn small', onclick: () => startScan() }, 'Look again');
+  const problem = message => {
+    say(message, estimating ? el('div', { class: 'warn' }, t('docker-estimate-unavailable')) : null, again());
+    if (!open) go.disabled = false;
+  };
   let following = null;
 
   const show = async () => {
     try { D = await (await api(overQ('/api/data'))).json(); }
-    catch (e) { say(el('div', { class: 'error' }, e.message), again()); return; }
+    catch (e) { problem(el('div', { class: 'error' }, e.message)); return; }
     loadPlan(D.planText); savedSnapshot = planJson();
     draw();
+    if (estimating) go.disabled = false;
   };
   const draw = () => {
     const found = (D.groups || []).filter(g => g.found);
@@ -1007,8 +1015,14 @@ function groupsSection(go, open) {
         g.size ? el('span', { class: 'size' }, size(g.size)) : null,
         bigIn(g.id) ? el('span', { class: 'pill big', title: 'It holds an item over 50 GB' }, t('big-item')) : null);
     });
+    // A volume stays in the Backup while either restore still wants it.
+    const docker = 'docker-volumes';
+    const volumes = estimating && !isSkipped('extras', docker) &&
+      !(skipSteps.has(docker) && otherSkipSteps.includes(docker)) && D.steps.find(s => s.name === docker);
+    const unknown = volumes && allItems(volumes).filter(({ i }) => i.size == null && !isSkipped(docker, i.key)).length;
     say(el('div', { class: 'hint' }, open ? t('groups-intro-backup') : found.length ? t('groups-intro') : t('groups-none')),
       el('div', { class: 'group-rows' }, rows),
+      unknown ? el('div', { class: 'warn' }, t('docker-size-unknown', { count: unknown })) : null,
       el('div', { class: 'row', style: 'margin-top: 8px' },
         el('button', { class: 'btn small', onclick: () => openCustomize(draw) }, 'Customize…'), again()));
   };
@@ -1030,21 +1044,23 @@ function groupsSection(go, open) {
         let end = null;
         for (const e of r.events) { if (e.type === 'percent') percent = e.percent; if (e.type === 'job-finished') end = e; }
         if (r.job.status === 'running') { say(el('div', { class: 'hint' }, t('scanning', { percent }))); following = setTimeout(tick, 1000); return; }
-        go.disabled = false;
+        if (!estimating) go.disabled = false;
         H.scan = r.job;
         if (r.job.status === 'finished') { show(); return; }
-        say(el('div', { class: 'warn' }, end ? t(end.code, { ...(end.details || {}), kind: 'scan' }) : t('job-ended', { kind: 'scan', exitCode: '?' })), again());
-      } catch (e) { go.disabled = false; say(el('div', { class: 'error' }, e.message), again()); }
+        problem(el('div', { class: 'warn' }, end ? t(end.code, { ...(end.details || {}), kind: 'scan' }) : t('job-ended', { kind: 'scan', exitCode: '?' })));
+      } catch (e) { problem(el('div', { class: 'error' }, e.message)); }
     };
     tick();
   };
   const startScan = async () => {
+    if (estimating) go.disabled = true;
     if (following) clearTimeout(following);
     try { follow((await (await api('/api/scan', { method: 'POST' })).json()).job); }
-    catch (e) { say(el('div', { class: 'error' }, e.message), again()); }
+    catch (e) { problem(el('div', { class: 'error' }, e.message)); }
   };
 
   const s = H.scan;
+  if (estimating) go.disabled = true;
   if (open || (s && s.status === 'finished')) show();
   else if (s && s.status === 'running') follow(s);
   else startScan();

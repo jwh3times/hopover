@@ -23,6 +23,7 @@ Only you can do these: no check can see them.
 
 1. Start Docker Desktop, if you use it: a Back up needs it running to keep your Docker volumes.
 2. In Hopover, click **Back up**. Turn off any group you don't want back, or **Customize…** item by item. The Backup leaves out what you turn off, so the new PC can't have it back.
+   If Hopover warns that it couldn't measure some Docker volumes, choose **Look again** to retry or allow extra space for those volumes on each drive.
    There's no need to export your bookmarks by hand: check that **Customize…** lists each Chrome, Edge and Firefox profile under Settings, with its bookmark and extension counts. A Firefox profile's bookmarks come from Firefox's newest daily bookmark backup, whose date it shows there: bookmarks added after that date are missed. A folder OneDrive or Dropbox syncs starts unticked, since it comes back when you sign in: tick it if you want it in the Backup.
 3. Give the Backup a name and a password. **Write the password down** somewhere other than this PC, such as your password manager: a forgotten one can't be recovered. Keep **Include passwords and keys** ticked, so the restore puts them back.
 4. **Save it on a USB drive,** and **Also save a copy to** the `My Drive\Hopover Backups` folder Back up suggests in Google Drive (or the `Hopover Backups` folder in OneDrive). The USB copy restores at once on the new PC, and the cloud copy covers a lost drive. Back up tests the copy with the password before it says it's done.
