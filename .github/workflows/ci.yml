@@ -44,8 +44,9 @@ jobs:
         run: ./tests/Invoke-PowerShellChecks.ps1
 
       # The page in headless Edge (tests/page/): a scratch Hopover.ps1 with the API tests'
-      # stand-ins, clicked through by the text a user sees. A failure leaves a screenshot and the
-      # page's text, uploaded below.
+      # stand-ins, clicked through by the text a user sees. A failure leaves a screenshot, the
+      # page's text and the server's side (<name>-server: state.json, the jobs' records and
+      # events, the copy markers, todo.json and the logs), uploaded below.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc

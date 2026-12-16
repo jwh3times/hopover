@@ -43,7 +43,7 @@ A drive the user will erase when reinstalling. The Windows drive always is one.
 _Avoid_: keep drive, target drive
 
 **Ready check**:
-The go/no-go test before wiping: that a Backup will survive the wipe, opens with its password, and is recent.
+The go/no-go test before wiping. It says no unless a copy of the Backup will survive the wipe, opens with its password, and is recent; Your files are kept somewhere, in the Backup or by a cloud backup service; and every repo's work is pushed.
 _Avoid_: wipe check, preflight
 
 **Synced folder**:

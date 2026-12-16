@@ -1,50 +1,123 @@
 # Hopover
 
-**Hop your setup over to a fresh install.** Capture a Windows PC's apps, settings and data before a reinstall, then rebuild it with as little hand work as possible:
+**Hop your setup over to a fresh install.** Hopover makes one Backup of a Windows PC's apps, settings and files before you reinstall, then puts them back with as little hand work as possible:
 
-- **onto a fresh Windows install** with **Restore** on Hopover's page (`Hopover.cmd`), or `Restore.ps1`, or
-- **onto Linux** (Ubuntu, Debian, Linux Mint, Pop!_OS, Fedora, Arch, CachyOS and other apt, dnf or pacman distros) with **Restore** on Hopover's page (`hopover.sh`), or `linux/restore-linux.sh`, which translate your Windows apps into the closest Linux packages. A Linux PC backs up from the same page, with **Back up**: its apps, their settings and your developer setup, for now.
+- **onto a fresh Windows install**, or
+- **onto Linux** (Ubuntu, Debian, Linux Mint, Pop!_OS, Fedora, Arch, CachyOS and other apt, dnf or pacman distros), translating your Windows apps into the closest Linux packages.
 
-Nothing here is specific to one person. Everything about *you* lives in a separate **data folder**, usually your own private companion repo checked out at `data\`.
+Everything happens on one page in your browser, with three buttons: **Back up** on the old PC, **Check I'm ready** before you wipe it, and **Restore** on the new install. A Linux PC backs up from the same page too: its apps, their settings and your developer setup, for now. For the whole sequence (the days before, wipe day, installing, the new PC), follow [CHECKLIST.md](CHECKLIST.md).
 
 macOS and Windows on ARM aren't supported yet; the layout (`linux\` beside the Windows scripts, per-platform catalogs) leaves room for them.
 
-## How it's organized
+## Get Hopover
 
-| | What | Where |
-| --- | --- | --- |
-| **The tool** | Scripts, the restore page, catalogs of apps and their Linux equivalents | this repo (safe to share) |
-| **Your data** | `config.json`, the settings snapshot, app list, restore plan, your notes | `data\` inside the tool: a standalone **private** companion repo (this repo ignores the whole folder), or any folder you point to |
-| **Your extras** | Your files (Desktop, Documents, Pictures, Music, Videos, Downloads), app data, browser bookmarks and extension lists, `.exe`/`.iso` files, `.env` files, uncommitted work, Docker volumes, drivers | `<migrationRoot>` on a drive you won't wipe (an external drive is best) |
-| **Everything else** | Mail, folders a cloud service syncs (OneDrive, Dropbox, Google Drive)... | your cloud backup |
+Download `hopover-<version>.zip` from the latest [release](https://github.com/jwh3times/hopover/releases/latest). It carries the 7-Zip that opens a Backup on Windows (`lib\7zr.exe`, with its licence notice), so a Windows PC with no network yet can open one. (To work on Hopover itself, clone it instead: see [For developers](#for-developers).)
 
-Secrets are never written to the data folder: they're redacted, and a leak scan checks the output. The extras do hold secrets (`.env` files), which is why they go on a drive you keep private, not into git. An encrypted Backup is the one place your passwords and keys go whole, so the restore can put them back (see [New-Backup.ps1](#new-backupps1-old-pc)).
+- **On Windows**, unzip it (for example to `C:\dev\hopover`) and double-click **`Hopover.cmd`**. It opens Hopover's page in your browser, and needs nothing installed: Windows PowerShell 5.1, which runs it, is built in.
+- **On Linux**, unzip it, open a terminal and paste one line, with the path of the Hopover folder:
 
-For the full sequence (days before, wipe day, install, new PC) follow [CHECKLIST.md](CHECKLIST.md). This README explains the pieces.
+  ```bash
+  bash "/media/$USER/USB/Hopover/hopover.sh"
+  ```
 
-## Getting started
+  A file manager can't be counted on to run a script from a USB drive, so this is the one line you type. Run it as your normal user, not with sudo: it asks for your sudo password once, installs what it needs, and opens Hopover's page in your browser (see [hopover.sh](#hopoversh-linux)).
+- **On the new PC**, Hopover is already beside your Backup: a Back up on Windows leaves a copy of Hopover, with that 7-Zip, in a `Hopover` folder beside the Backup, with `START HERE.txt`, so the new PC can start the restore from that drive with no network. Double-click `Hopover.cmd` in that folder on Windows, or paste the line above, with that folder's path, on Linux.
 
-1. Clone this repo, e.g. to `C:\dev\hopover`, or download `hopover-<version>.zip` from the latest [release](https://github.com/jwh3times/hopover/releases/latest) and unzip it there (the zip leaves out the development files). The zip also carries the 7-Zip that opens a Backup on Windows, so a Windows PC with no network yet can open one; a clone downloads it on first use (see [New-Backup.ps1](#new-backupps1-old-pc)). A Back up on Windows also leaves a copy of Hopover, with that 7-Zip, in a `Hopover` folder beside the Backup.
-2. Create your data folder and config:
+## Back up
 
-   ```powershell
-   mkdir data
-   copy config.example.json data\config.json
-   notepad data\config.json      # at least: migrationRoot (and wipedDrives, if you'll wipe more than the Windows drive)
-   ```
+On the old PC, double-click **`Hopover.cmd`** and click **Back up**.
 
-3. Optional but recommended: make the data folder its own private repo, so your exports survive the wipe without depending on a drive. Run its git commands from inside `data\`; the outer repo never sees it.
+- **What to back up.** The first time Back up opens, it looks through this PC in the background (the [scan](#measure-backupps1-old-pc)), then lists the groups it found there (Apps, Your files, Settings, Games, Developer tools), each with its size and a switch, and marks in amber a group holding an item over 50 GB. It shows that look again each time it opens, and **Look again** looks once more. Turn off a group you don't want back: the Back up leaves it out, and the restore skips it. Hopover keeps only the latest look; it holds your settings, redacted as in a Back up, unencrypted.
+- **Customize…** lists every item that look found, with its size, the steps under their groups, to untick one by one, and **Preview restore**, which shows what a restore would do on this PC as though the items found were already in a Backup, and changes nothing. A synced folder (one OneDrive or Dropbox keeps online) starts unticked, since it comes back when you sign in to that service: tick it to put it in the Backup. **Back to Back up** saves the plan and returns to the form as you left it.
+- **Name, password and where to save it.** Give the Backup a name and a password (typed twice; **Show** shows it, and **Suggest one** makes one of four random words). Write the password down somewhere other than this PC: a forgotten one can't be recovered. Then say where to save it: type a whole folder such as `E:\Backups`, **Choose…** one, or click one of the places it suggests. A folder that isn't there yet is made, as long as the folder it would go in is there. The suggested places come with their free space: USB drives first, then a `Hopover Backups` folder in each OneDrive and Dropbox folder and in Google Drive's My Drive, then this PC's other drives. The Windows drive isn't offered, a FAT32 drive says the Backup goes in pieces, and a drive you said you'll wipe (in **Check I'm ready**) is shown but can't be picked.
+- **Also save a copy to**, with its own folder and suggested places, saves a second copy of the Backup there and tests it with the password before the Back up says it's done. If the copy fails, what it copied is removed and the Back up says so, but the Backup itself is kept where you saved it.
+- **The setup we recommend:** save the Backup on a USB drive, and **Also save a copy to** the `Hopover Backups` folder Back up suggests in Google Drive's My Drive (or in OneDrive). The USB copy restores at once on the new PC, and the cloud copy covers a lost drive. **Check I'm ready** counts the cloud copy only once you confirm its service shows it uploaded, so the USB copy is the one that has to pass.
+- **Include passwords and keys**, ticked to start with, keeps them in the encrypted Backup, so the restore puts them back ([what they are](#new-backupps1-old-pc)); untick it to set them up by hand instead.
+- **Room first.** Before anything is backed up, it checks there's room, from the sizes of its latest look, and stops when there isn't, saying how much each drive needs and has free (the copy's drive too).
+- **On a FAT32 drive** it saves the Backup, or its copy, in pieces. Beside the Backup, and beside its copy, it leaves a `Hopover` folder and `START HERE.txt`.
+- **Administrator rights, once.** Steps that need administrator rights (the drivers) run first: Windows asks for the rights once, as the Back up starts, and everything else runs as you, so the files it writes belong to you. Say No and the Backup is made without the drivers, with a note that says so; if the window with administrator rights stops before it saves them, the note says where its log is (`admin-steps.log`, in the job's folder under `%LOCALAPPDATA%\Hopover\jobs`).
 
-   ```powershell
-   cd data; git init -b main; git add -A; git commit -m "Hopover data"
-   gh repo create hopover-private --private --source . --push
-   ```
+Leave Hopover's window open until it says the Backup is made. Back up runs the same [New-Backup.ps1](#new-backupps1-old-pc) as the command line, so it makes the same Backup.
 
-   On a new machine, clone it back into place: `gh repo clone hopover-private C:\dev\hopover\data`.
+### Back up on Linux
 
-To keep the data somewhere else, pass `-DataDir <folder>` to any script, or set the `HOPOVER_DATA` environment variable.
+**Back up** on a Linux PC makes a Backup of it, as on Windows: give it a name, the folder to save it in (**Choose…** opens the desktop's folder dialog, or the page browses the folders itself where there is none), and a password. **What to back up** works as on Windows: the first time Back up opens it looks through this PC in the background, archiving nothing, then lists the groups it found (Apps, Settings, Developer tools) with their sizes, each one on or off; **Customize…** lists every item of the Linux restore's steps, to untick one by one or turn a whole step off. The Back up leaves out the dev folders, SSH keys and Docker volumes you turn off, and the restore skips everything you turn off. Each config file it found has a **View** button, as on Windows; there is no **Preview restore** on Linux yet, and nothing to compare with this PC.
 
-## Requirements
+It backs up your apps (by their menu launchers), your developer settings, your dev folders, the repos' local files and Docker's named volumes, with the Options, restore plan and notes of your data folder, in one encrypted `<name>.hopover.7z`. **Include passwords and keys**, ticked unless you untick it, adds the values of your secret environment variables, the originals of the files it redacted, and your `~/.ssh`. It builds the Backup first in a folder only you can read, and removes that folder when it's done; **Stop…** removes the part-written Backup too. Your files, Wi-Fi, browser bookmarks, printers and desktop settings aren't backed up on Linux yet, and there are no suggested places to save and no **Also save a copy to**. How it works: [hopover.sh](#hopoversh-linux).
+
+## Check I'm ready
+
+Before you wipe, **Check I'm ready** on the old PC's page runs the Ready check on the copies of a Backup you tick: the last one Back up made, the ones it finds where Restore looks, or one you choose with **Choose file…**. It starts with the copies your last check tested ticked, or, when Back up has made a Backup since, every copy of that one, its second copy too.
+
+- Type the password again and click **Check**: it tests each copy where it is saved, and shows go or no-go, with every rule's result and what to do about each failure. It says no when every copy is on a drive the reinstall wipes, when no copy that survives opens with the password, when the Backup was made more than a day ago, when Your files are in neither the Backup nor a cloud backup service, and when a repo has work that isn't pushed (the details: [Test-WipeReady.ps1](#test-wipereadyps1-old-pc)).
+- **The drives.** Below that it lists the drives inside this PC, Windows' own always wiped and each other one with a "This drive will be wiped" switch, off until you turn it on. Turn it on for every drive the reinstall formats. A switch saves the `wipedDrives` Option and judges the check again at once, without testing the Backup again. Only the Options and how long ago the Backup was made are judged anew: what the check saw on this PC (a repo you've just pushed, an installer USB you've just plugged in) needs **Check** again.
+- **Confirm yourself.** Last come the items only you can confirm (your password manager, recovery codes, licences, the BitLocker key, and that a copy in a synced folder has finished uploading) as tick boxes Hopover remembers, in `%LOCALAPPDATA%\Hopover\ready-confirmed.json`, so you can work through them over a few days.
+
+It says **Ready to wipe** once every rule passes and every box is ticked. Don't wipe until it does. Check I'm ready isn't on Linux yet.
+
+## Restore
+
+On the new Windows PC, double-click **`Hopover.cmd`** (in the `Hopover` folder beside the Backup, or from the release zip) and click **Restore**.
+
+- **Pick the Backup.** Restore lists the Backups it finds, newest first, with their dates and sizes: in the root and the `Hopover` folder of every fixed and removable drive, in Desktop, Documents, Downloads and OneDrive (two folders deep), in the `Hopover Backups` folder Back up suggests in Google Drive's My Drive and in each Dropbox folder (one folder deep), and in the folder Hopover was started from and the one above it. Network drives are left out, since a disconnected one can hold the search up; **Choose file…** opens Windows' file dialog for a Backup kept anywhere else, or renamed, and **Look again** searches once more.
+- **Open it.** Type its password (nothing, for a Backup made without one) and click **Open**: Hopover checks the password and unpacks the Backup into its copy (see [the to-do list](#the-to-do-list)), restoring nothing and asking for no administrator rights. A wrong password, or a Backup made by a newer Hopover, stops Open before anything is unpacked; after a wrong or missing password, or a Backup that isn't there any more, **Try again** returns to the form with that Backup still picked.
+- **Choose what comes back.** The page then shows the groups the Backup holds, each with a switch, **Customize…** to untick single items (its **Back to Restore** keeps your choices), and **Preview restore**, which shows what a restore would change on this PC, and changes nothing. Your choices are saved in the copy's own `restore-plan.json`, never in the Backup file or your data folder, so opening the same Backup again keeps them; left alone, they are the plan the Backup carries. One Backup is open at a time, until a Restore runs from it: coming back to Restore says which, with **Carry on** to its choices, and opening another deletes the first one's copy.
+- **Restore it.** Click **Restore**: it restores from the copy, without the password again, with your choices and the Options the Backup carries. Windows asks for administrator rights once, as it starts; choose Yes. Hopover then runs the steps that need them (drivers, drive letters, Windows settings for the whole PC, Chocolatey, system environment variables, hosts), with your Wi-Fi networks right after the drivers, so the PC gets online before the apps install; your own steps as you (apps, Your files, your settings, repos, ...); and last the app data under Program Files, once the apps it belongs to are installed. Say No and only your own steps run, with a to-do item that says to restore again.
+- A Hopover started with administrator rights restores nothing, since your own steps would belong to Administrators.
+
+Hopover restores it in one go, and its start page then shows what's left for you to do. How it works: [Restore-Backup.ps1](#restore-backupps1-new-windows-pc).
+
+### Restore on Linux
+
+Get Hopover onto the Linux install (the `Hopover` folder beside the Backup, the release zip, unzipped, or a clone), mount the drive with your Backup, and paste the one line from [Get Hopover](#get-hopover). Click **Restore**:
+
+- **Pick the Backup.** It lists the Backups it finds, newest first, with their dates and sizes: in the top folder and the `Hopover` folder of every mounted drive (`/media/<user>/<drive>`, `/media/<drive>`, `/run/media/<user>/<drive>`, `/mnt/<drive>`), in your Downloads folder (the one `XDG_DOWNLOAD_DIR` names, two folders deep), and in the Hopover folder and the one it is in. **Choose file…** opens the desktop's file dialog (`zenity`, or `kdialog` on KDE) for a Backup kept anywhere else, or renamed; where there is no dialog to show (neither is installed, there's no display, or the dialog fails to open), the page browses the folders itself, showing folders and 7-Zip files, with shortcuts to Home, Downloads and the mounted drives.
+- **Restore it.** Type its password and click **Restore**: it opens the Backup (a wrong password, or a Backup made by a newer Hopover, stops it before anything is unpacked), unpacks it to `~/.local/share/hopover/restore/<Backup name>` (or reuses that copy, as `restore-linux.sh --backup` does), then runs the [Linux restore](#linux-restore) against the copy, with the plan and the Options the Backup carries. There is no **Open** to choose what comes back first, as on Windows: a Restore follows the plan the Backup carries. Its sudo uses the password `hopover.sh` asked for, and never waits on a prompt.
+
+Leave the terminal open until the restore is done. Its start page then shows what's left for you to do. Log out and back in afterwards, so PATH, secret environment variables and group changes (docker) apply.
+
+### The to-do list
+
+What a Restore leaves for you (signing in, apps winget can't install, app data waiting on its app, passwords and keys to set from your password manager, bookmarks to import, browser extensions to install again, printers to set up) stays on Hopover's start page, every time it opens, until you tick each item. Restoring again keeps what you ticked.
+
+- **The unpacked copy.** The list also shows the unpacked copy, `%LOCALAPPDATA%\Hopover\restore\<Backup name>`, and its size: it holds the Backup's files unencrypted, so Hopover deletes it when you click **I'm done** or tick the last item, never while a Restore or an Open is running. A Backup opened but not restored yet is on the list too, as its copy alone, so **I'm done** deletes that copy as well. Opening or restoring another Backup deletes the earlier one's copy, and starts its own list: the earlier Backup's items don't carry over. Hopover never deletes a folder there that it didn't unpack. A [Restore.ps1](#restoreps1-new-windows-pc) `-Backup` run records its copy on the same list.
+- **Finish it.** An item that waits on an app being opened once (Windows Terminal, Docker Desktop, the app data of Stream Deck, SimHub, games and the like), on dev tools being installed, or on Wi-Fi working (a PC whose Wi-Fi adapter has no driver yet) has **I've opened it, finish it** (or **I've installed them, finish it**, or **Wi-Fi works now, finish it**): open the app, then click it, and Hopover runs just that step again from the unpacked copy, with no password to type, and ticks the item when it's done.
+- **On Linux** the list holds apps with no Linux version, apps that didn't install or aren't in the catalog, sign-ins, passwords and keys to set from your password manager, MCP servers to add and Wi-Fi networks to join by hand, bookmarks to import, browser extensions to install again, printers to set up, and config files set aside to merge by hand. It is kept in `~/.local/state/hopover/todo.json` (under `$XDG_STATE_HOME` if set), with the jobs, and only you can read that folder. The list also shows the unpacked copy, which holds the Backup's files unencrypted: Hopover deletes it when you click **I'm done** or tick the last item, never while a Restore is running, and never a folder it didn't unpack.
+
+### A restart in the middle
+
+When a step needs Windows to restart before the rest can work (a driver or a Windows feature that finishes installing then, or an installer that exits with 3010), the Restore stops after it and waits, and the page says so with **Restart now…** (confirmed, and only when you click it) and **Stop this restore…**.
+
+- Hopover adds a RunOnce entry, so as you sign in again Windows starts `Hopover.cmd -Resume`, which carries on from the next step by itself, from the unpacked copy, keeping the to-do list so far. Stopping the waiting Restore removes the entry, and so does the Restore that carries on.
+- When the entry is gone but the Restore still waits (you restarted without Hopover carrying on), the page offers **Carry on now** in place of **Restart now…**.
+- While a Restore waits, Hopover starts no other Restore and no **finish it**, and keeps the copy it carries on from: **I'm done** works again once it has finished or been stopped.
+
+### While Hopover runs
+
+- **It runs in the background.** Closing the browser tab doesn't stop it, and opening Hopover again shows how it's going. Only closing Hopover's window (on Linux, the terminal), or **Stop…** confirmed on the page, ends it; either way its working copy is removed, and so is the Backup unless it had finished packing. A stopped Restore keeps what it restored so far, since every step is safe to run again, and a stopped Restore or Open removes a copy it had only partly unpacked.
+- **One Hopover at a time.** Starting it again while it runs just opens the page again.
+- **Only you can reach it.** The page is served on this PC only, every request to its API needs a token that changes each run, and the page can reach nothing but Hopover itself. Hopover makes no network request of its own except downloading 7-Zip when no copy came with it (and, when it restores, the apps it installs; on Linux, also what it needs to run).
+
+## What's covered and what isn't
+
+A Backup made on Windows holds, and **Restore** puts back:
+
+- **Apps:** every winget and Chocolatey app, installed again (on Linux, the closest Linux packages; what has no Linux version is listed with alternatives). Apps winget can't install go on the to-do list.
+- **Your files:** Desktop, Documents, Pictures, Music, Videos and Downloads, into the new account's own folders, never replacing a file already there. A folder OneDrive or Dropbox syncs is left out unless you tick it in **Customize…**, since it comes back when you sign in.
+- **Settings:** Windows preferences (Explorer, taskbar, theme, mouse and keyboard, Game Bar, power plan, time zone, optional Windows features), environment variables and PATH, the hosts file, drive letters (by volume label), the data of the apps Hopover knows ([catalog/app-data.json](catalog/app-data.json)), `.exe`, `.iso` and similar files cloud backup services skip, each Chrome, Edge and Firefox profile's bookmarks and extension list, and your printers (on the to-do list, to set up again), the drivers, and your Wi-Fi networks.
+- **Games:** the game data in that catalog, such as World of Warcraft's settings and addons, SimHub's dashboards, and Steam's userdata when you include it.
+- **Developer tools:** git and npm config, your repos (cloned again), dev folders that aren't git repos, uncommitted changes, global npm, .NET, Go, Cargo, uv and PowerShell packages, VS Code, Windows Terminal, Claude Code and Codex (config, memory and MCP servers), and Docker's named volumes.
+- **Passwords and keys**, in an encrypted Backup unless you untick **Include passwords and keys**: your secret environment variables, the tokens in settings files, your local `.env` and secret files, your `.ssh` folder, and your Wi-Fi networks' keys.
+
+The Linux restore puts back the apps, Your files, browser bookmarks, printers (to the to-do list), Wi-Fi networks, secret environment variables and the developer tools; Windows' own settings, drivers and app data stay behind. A Backup made on Linux holds its apps, their settings and your developer setup only, for now ([Back up on Linux](#back-up-on-linux)).
+
+**Not covered:** sign-in sessions, credential stores (Windows Credential Manager) and browser cookies, which are never in a Backup (sign in again on the new PC); passwords and keys a Backup doesn't hold (set them from your password manager); mail stores; video editor projects; apps whose settings live in the cloud; and apps winget can't install. These are listed under "Not covered by the scripts" in [CHECKLIST.md](CHECKLIST.md), and the restores put what they can't do on the to-do list. Keep notes specific to your own PC in `NOTES.md` in your data folder; the restore plan page shows it.
+
+## For developers
+
+Everything below is for running Hopover's scripts from the command line, working on Hopover, or keeping your exports in a data folder of your own. The page runs these same scripts.
+
+### Requirements
 
 - **Windows:** Windows PowerShell 5.1 (built in) or PowerShell 7. Run scripts from the tool folder:
 
@@ -54,12 +127,13 @@ To keep the data somewhere else, pass `-DataDir <folder>` to any script, or set 
 
   From a PowerShell window, `.\<Script>.ps1` works too. **From bash** (Git Bash, or `!` in Claude Code), `./<Script>.ps1` fails with a syntax error because bash can't run PowerShell; use `powershell -ExecutionPolicy Bypass -File ./<Script>.ps1`. List options take comma-separated values, e.g. `-Steps winget,vscode`.
 - **Linux:** bash and an apt, dnf or pacman distro with Python 3.10 or newer (Ubuntu 22.04, Debian 12, Fedora 35 and later all ship it). `hopover.sh` and `restore-linux.sh` install `python3` and `curl` themselves if they're missing, and 7-Zip (the distro's `7zip` package, or `p7zip` where there is none, as on Fedora 41 and 42; `restore-linux.sh` only for a Backup), and stop if `python3` is older than 3.10. Hopover's page also needs a browser, and uses `zenity` or `kdialog` for **Choose file…** and **Choose…** where there is one.
+- **A clone** works as the release zip does, but has no `lib\7zr.exe` (the zip leaves out the development files and adds it): it downloads that 7-Zip on first use (see [New-Backup.ps1](#new-backupps1-old-pc)). Set one up, with a data folder, as [The data folder](#the-data-folder) says.
 
-## Quick start
+### From the command line
 
-### On the old PC (before wiping)
+#### On the old PC (before wiping)
 
-The simplest way to make a Backup: double-click **`Hopover.cmd`**, click **Back up**, turn off any group of what it found that you don't want back, give it a name, a password and a place to save it (a USB drive, say), and a second place for a copy if you want one, and leave Hopover's window open until it says the Backup is made. It checks there's room first, and beside the Backup (and its copy) it leaves a `Hopover` folder and `START HERE.txt`, so the new PC can start the restore from that drive. See [Hopover.cmd](#hopovercmd-and-hopoverps1-both). Before you wipe, **Check I'm ready** on that page tests the Backup where you saved it, with its password typed again, and says go or no-go. The same from the command line:
+What **Back up** and **Check I'm ready** do, step by step:
 
 ```powershell
 .\Catalog-InstalledApps.ps1         # apps -> data\Installed-Apps-Catalog.md, data\winget-packages.json
@@ -72,13 +146,9 @@ cd data; git add -A; git commit -m "Refresh exports"; git push; cd ..
 .\Test-WipeReady.ps1 -Backup "E:\<name>.hopover.7z"   # must print READY
 ```
 
-Don't wipe until **Check I'm ready** says **Ready to wipe** (or `Test-WipeReady.ps1` prints **READY**) for your Backup and you've worked through its "confirm yourself" list.
+Don't wipe until `Test-WipeReady.ps1` prints **READY** (or **Check I'm ready** says **Ready to wipe**) for your Backup and you've worked through its "confirm yourself" list.
 
-### On a new Windows PC
-
-The simplest way, with a Backup: open the `Hopover` folder that Back up left beside the Backup (or get Hopover onto the new PC: the release zip, or a clone), double-click **`Hopover.cmd`**, click **Restore**, pick the Backup, type its password and click **Open**. Turn off any group you don't want back (or **Customize…** item by item), click **Restore**, and choose Yes when Windows asks for administrator rights. Hopover restores it in one go, and its start page then shows what's left for you to do. See [Hopover.cmd](#hopovercmd-and-hopoverps1-both).
-
-From the command line instead:
+#### On a new Windows PC
 
 ```powershell
 winget install Git.Git GitHub.cli
@@ -88,26 +158,18 @@ gh repo clone <you>/hopover-private C:\dev\hopover\data
 cd C:\dev\hopover
 ```
 
-Then, with the migration drive plugged in:
+Then, with the drive that holds `<migrationRoot>` plugged in:
 
 1. Optional: `.\Show-RestorePlan.ps1` to check the plan, change it, and **Preview restore**.
 2. Elevated PowerShell: `.\Restore.ps1`
 3. Normal PowerShell: `.\Restore.ps1`
-4. Work through the "Still to do by hand" list it prints.
+4. Work through the to-do list it prints, under "Still to do by hand".
 
-Each run does only the steps that suit that kind of prompt and skips anything already in place, so you can rerun it whenever you like. Run with `-DryRun` first to see what it would change.
+Each run does only the steps that suit that kind of prompt and skips anything already in place, so you can rerun it whenever you like. Run with `-DryRun` first to see what it would change. With a Backup, give each run `-Backup "<path>\<name>.hopover.7z"` (see [Restore.ps1](#restoreps1-new-windows-pc)).
 
-### On Linux
+#### On Linux
 
-The simplest way, with a Backup: get Hopover onto the Linux install (the release zip, unzipped, or a clone; the `Hopover` folder a Back up on Windows leaves beside the Backup works too), open a terminal and paste one line, with the path of the Hopover folder:
-
-```bash
-bash "/media/$USER/USB/Hopover/hopover.sh"
-```
-
-It asks for your sudo password once and opens Hopover's page in your browser. Click **Restore**, pick the Backup, type its password, and leave the terminal open until the restore is done. Its start page then shows what's left for you to do. See [hopover.sh](#hopoversh-linux).
-
-From the command line instead, with the drive that holds your Backup mounted:
+With the drive that holds your Backup mounted:
 
 ```bash
 git clone https://github.com/jwh3times/hopover.git ~/hopover
@@ -118,9 +180,9 @@ linux/restore-linux.sh --backup "/media/$USER/USB/Laptop 2026-11-27.hopover.7z" 
 
 Run it as your normal user, not with sudo. It asks once per run for the password of an encrypted Backup. It ends with a report of what was installed, what has no Linux version (with alternatives), and what's left to do by hand. See [Linux restore](#linux-restore) below.
 
-Without a Backup, it restores from a data folder and the migration drive as before: clone your companion repo to `~/hopover/data` (or pass `--data <folder>` for a data folder elsewhere), and with the migration drive mounted it finds the extras archive by itself (or pass `--extras <folder>`).
+Without a Backup, it restores from a data folder and the drive that holds `<migrationRoot>`, as before: clone your companion repo to `~/hopover/data` (or pass `--data <folder>` for a data folder elsewhere), and with that drive mounted it finds the extras archive by itself (or pass `--extras <folder>`).
 
-### Choosing what to restore (either PC)
+#### Choosing what to restore (either PC)
 
 ```powershell
 .\Show-RestorePlan.ps1
@@ -132,13 +194,13 @@ This opens a page in your browser that shows every exported item, step by step:
 - **How it compares with this PC:** "already here", "differs here" or "not here yet".
 - **How big it is:** each item's size, where the export says it, with items over 50 GB marked in amber, and each step under the group that owns it.
 
-Untick anything you don't want, or turn a whole step off, then click **Save plan**. That writes `restore-plan.json` in the data folder; commit and push it. **Preview restore** saves the plan and runs `Restore.ps1 -DryRun`. Without a plan file, everything is restored. The Linux restore follows the same item choices (an app you untick isn't installed on Linux either). A Back up made after you save the plan leaves out the folders of Your files, app data, dev folders, Docker volumes, Wi-Fi networks, browser profiles and drivers it turns off. On the old PC, **Customize…** on Hopover's Back up is the same view, of what a Back up would hold; on a new Windows PC, **Customize…** after opening a Backup in Hopover's Restore is the same view of what that Backup holds, saved with its unpacked copy and never in the Backup file (see [Hopover.cmd](#hopovercmd-and-hopoverps1-both)).
+Untick anything you don't want, or turn a whole step off, then click **Save plan**. That writes `restore-plan.json` in the data folder; commit and push it. **Preview restore** saves the plan and runs `Restore.ps1 -DryRun`. Without a plan file, everything is restored. The Linux restore follows the same item choices (an app you untick isn't installed on Linux either). A Back up made after you save the plan leaves out the folders of Your files, app data, dev folders, Docker volumes, Wi-Fi networks, browser profiles and drivers it turns off. On the old PC, **Customize…** on Hopover's Back up is the same view, of what a Back up would hold; on a new Windows PC, **Customize…** after opening a Backup in Hopover's Restore is the same view of what that Backup holds, saved with its unpacked copy and never in the Backup file (see [Restore](#restore)).
 
-## Options
+### Options
 
 Hopover's options live in `%LOCALAPPDATA%\Hopover\options.json` (on Linux, `~/.config/hopover/options.json`, or under `$XDG_CONFIG_HOME`). A `config.json` in the data folder is read as well, so a data folder set up before Options keeps working: each script starts from the defaults, applies `config.json`, then `options.json` over it key by key (one level deep for the sections), and its own parameters win over all of them. [config.example.json](config.example.json) lists every option. Every key is optional except `migrationRoot`. The `HOPOVER_OPTIONS` environment variable names another file to read in place of `options.json`; a Back up hands yours to its window with administrator rights this way, since that window may run as another account.
 
-`options.json` sits on the Windows drive, which the reinstall erases. A Backup carries the Options it was made with (as its `data\config.json`), and a restore from it (`Restore.ps1 -Backup`, or Restore on Hopover's page) reads them from there. To restore without a Backup, keep them in the data folder's `config.json` (as in [Getting started](#getting-started)), which survives with the rest of your data folder.
+`options.json` sits on the Windows drive, which the reinstall erases. A Backup carries the Options it was made with (as its `data\config.json`), and a restore from it (`Restore.ps1 -Backup`, or Restore on Hopover's page) reads them from there. To restore without a Backup, keep them in the data folder's `config.json` (as in [The data folder](#the-data-folder)), which survives with the rest of your data folder.
 
 | Key | Used by | Meaning |
 | --- | --- | --- |
@@ -158,27 +220,21 @@ Hopover's options live in `%LOCALAPPDATA%\Hopover\options.json` (on Linux, `~/.c
 | `linux.nodeMajor` | Linux restore | Node.js major version for the NodeSource repo |
 | `linux.extra`, `linux.skip` | Linux restore | Catalog keys or winget ids to add, or to leave out, on Linux only |
 
-## Windows scripts
+### Windows scripts
 
-All of them but `Hopover.ps1` and `Restore-Backup.ps1` take `-DataDir`; settings come from the [Options](#options) and parameters override them.
+All of them but `Hopover.ps1`, `Restore-Backup.ps1` and `Invoke-AdminSteps.ps1` take `-DataDir`; settings come from the [Options](#options) and parameters override them. A parameter marked "for tests" swaps in a stand-in or a scratch place, so the tests never touch this PC.
 
-### Hopover.cmd and Hopover.ps1 (both)
+#### Hopover.cmd and Hopover.ps1 (both)
 
-Hopover's home page, in your browser: **Back up**, **Check I'm ready** and **Restore** ([ADR 0003](docs/adr/0003-powershell-and-a-browser-page.md)). Double-click `Hopover.cmd`: it starts `Hopover.ps1` in Windows PowerShell 5.1 with the script execution policy bypassed for that run, so it works on a fresh install whatever the policy is, in a minimized window titled "Hopover is running — close this to stop".
+Hopover's home page, in your browser: **Back up**, **Check I'm ready** and **Restore** ([ADR 0003](docs/adr/0003-powershell-and-a-browser-page.md)), as [Back up](#back-up), [Check I'm ready](#check-im-ready) and [Restore](#restore) above describe them. Double-click `Hopover.cmd`: it starts `Hopover.ps1` in Windows PowerShell 5.1 with the script execution policy bypassed for that run, so it works on a fresh install whatever the policy is, in a minimized window titled "Hopover is running — close this to stop".
 
-- **Back up** asks for the Backup's name, a password (typed twice; **Show** shows it, and **Suggest one** makes one of four random words) and where to save it (type a whole folder such as `E:\Backups`, **Choose…** one, or click one of the places it suggests). A folder that isn't there yet is made, as long as the folder it would go in is there. The suggested places come with their free space: USB drives first, then a `Hopover Backups` folder in each OneDrive and Dropbox folder and in Google Drive's My Drive, then this PC's other drives; the Windows drive isn't offered, a FAT32 drive says the Backup goes in pieces, and a drive you said you'll wipe (in **Check I'm ready**) is shown but can't be picked. **Also save a copy to**, with its own folder and suggested places, saves a second copy of the Backup there and tests it with the password before the Back up says it's done; if the copy fails, what it copied is removed and the Back up says so, but the Backup itself is kept where you saved it. **Include passwords and keys**, ticked to start with, keeps them in the encrypted Backup so the restore puts them back ([New-Backup.ps1](#new-backupps1-old-pc)); untick it to set them up by hand instead. It runs the same `New-Backup.ps1` as the command line, so it makes the same Backup: it checks there's room first, from the sizes of its latest look (below), and stops before anything is backed up when there isn't, saying how much each drive needs and has free (the copy's drive too); when the Backup or its copy goes on a FAT32 drive it saves the Backup in pieces; and beside the Backup, and beside its copy, it leaves a `Hopover` folder and `START HERE.txt`. Steps that need administrator rights (drivers) run first: Windows asks for the rights once, as the Back up starts, and everything else runs as you, so the files it writes belong to you. Say No and the Backup is made without the drivers, with a note that says so; if the window with administrator rights stops before it saves them, the note says where its log is (`admin-steps.log`, in the job's folder under `%LOCALAPPDATA%\Hopover\jobs`).
-- **What to back up.** Back up looks through this PC, in the background ([Measure-Backup.ps1](#measure-backupps1-old-pc)), the first time it opens, then lists the groups it found there (Apps, Your files, Settings, Games, Developer tools; [catalog/groups.json](catalog/groups.json) says which restore steps each one owns), each with its size and a switch, and marks in amber a group holding an item over 50 GB. It shows that look again each time it opens, and **Look again** looks once more. A switch turned off goes straight into the plan, `restore-plan.json` in the data folder: the Back up leaves out what the plan turns off ([Backup-Extras.ps1](#backup-extrasps1-old-pc)), and the restore skips it. Hopover keeps only the latest look, in its job's folder under `%LOCALAPPDATA%\Hopover\jobs`; it holds the settings export, redacted as in a Back up, unencrypted.
-- **Customize…** opens the restore plan's view (as in [Show-RestorePlan.ps1](#show-restoreplanps1-both)) of what that look found, in place of the form: every item with its size, the steps under their groups, and **Preview restore**, which runs `Restore.ps1 -DryRun` on this PC as though the items found were already archived, and changes nothing. A synced folder (one OneDrive or Dropbox keeps online) starts unticked, since it comes back when you sign in to that service: tick it to put it in the Backup. **Back to Back up** saves the plan and returns to the form as you left it. Customize keeps your choices as the group switches do, so it has no **Save plan**, **Unsaved changes** or **Undo unsaved changes**: those are the standalone page's.
-- **Check I'm ready** runs the Ready check ([Test-WipeReady.ps1](#test-wipereadyps1-old-pc)) as a job, on the copies of a Backup you tick: the last one Back up made, the ones it finds where Restore looks, or one you choose with **Choose file…**. It starts with the copies your last check tested ticked, or, when Back up has made a Backup since, every copy of that one, its second copy too. Type the password again and click **Check**: it tests each copy where it is saved, and shows go or no-go, with every rule's result and what to do about each failure. Below that it lists the drives inside this PC, Windows' own always wiped and each other one with a "This drive will be wiped" switch, off until you turn it on: a switch saves the `wipedDrives` Option and judges the check again at once, without testing the Backup again. Only the Options and how long ago the Backup was made are judged anew: what the check saw on this PC (a repo you've just pushed, an installer USB you've just plugged in) needs **Check** again. Last come the items only you can confirm (your password manager, recovery codes, licences, the BitLocker key, and that a copy in a synced folder has finished uploading) as tick boxes Hopover remembers, in `%LOCALAPPDATA%\Hopover\ready-confirmed.json`, so you can work through them over a few days. It says **Ready to wipe** once every rule passes and every box is ticked.
-- **Restore** lists the Backups it finds, newest first, with their dates and sizes: in the root and the `Hopover` folder of every fixed and removable drive, in Desktop, Documents, Downloads and OneDrive (two folders deep), in the `Hopover Backups` folder Back up suggests in Google Drive's My Drive and in each Dropbox folder (one folder deep), and in the folder Hopover was started from and the one above it. Network drives are left out, since a disconnected one can hold the search up; **Choose file…** opens Windows' file dialog for a Backup kept anywhere else, or renamed, and **Look again** searches once more. Pick one, type its password (nothing, for a Backup made without one) and click **Open**: it runs [Restore-Backup.ps1](#restore-backupps1-new-windows-pc) `-OpenOnly` as a job, which checks the password and unpacks the Backup into its copy (see the to-do list, below), restoring nothing and asking for no administrator rights. The page then shows the groups the Backup holds, each with a switch, **Customize…** to untick single items (its **Back to Restore** keeps your choices), and **Preview restore**, which runs `Restore.ps1 -DryRun` over the copy on this PC and changes nothing. Your choices are saved in the copy's own `restore-plan.json`, never in the Backup file or your data folder, so opening the same Backup again keeps them; left alone, they are the plan the Backup carries. One Backup is open at a time, until a Restore runs from it: coming back to Restore says which, with **Carry on** to its choices, and opening another deletes the first one's copy. Click **Restore**: it runs Restore-Backup.ps1 as a job from the copy, without the password again, with your choices and the Options the Backup carries. Windows asks for administrator rights once, as it starts; Hopover then runs the steps that need them (drivers, drive letters, Windows settings for the whole PC, Chocolatey, system environment variables, hosts), with your Wi-Fi networks right after the drivers, so the PC gets online before the apps install; your own steps as you (apps, Your files, your settings, repos, ...), and last the app data under Program Files, once the apps it belongs to are installed. Say No and only your own steps run, with a to-do item that says to restore again. A wrong password, or a Backup made by a newer Hopover, stops Open before anything is unpacked; after a wrong or missing password, or a Backup that isn't there any more, **Try again** returns to the form with that Backup still picked. A Hopover started with administrator rights restores nothing, since your own steps would belong to Administrators.
-- **The to-do list.** What a Restore leaves for you (signing in, apps winget can't install, app data waiting on its app, secrets to set from your password manager, bookmarks to import, browser extensions to install again, printers to set up) stays on Hopover's start page, every time it opens, until you tick each item. Restoring again keeps what you ticked. The list also shows the unpacked copy, `%LOCALAPPDATA%\Hopover\restore\<Backup name>`, and its size: it holds the Backup's files unencrypted, so Hopover deletes it when you click **I'm done** or tick the last item, never while a Restore or an Open is running. A Backup opened but not restored yet is on the list too, as its copy alone, so **I'm done** deletes that copy as well. Opening or restoring another Backup deletes the earlier one's copy, and starts its own list: the earlier Backup's items don't carry over. Hopover never deletes a folder there that it didn't unpack. A [Restore.ps1](#restoreps1-new-windows-pc) `-Backup` run records its copy on the same list. An item that waits on an app being opened once (Windows Terminal, Docker Desktop, the app data of Stream Deck, SimHub, games and the like), on dev tools being installed, or on Wi-Fi working (a PC whose Wi-Fi adapter has no driver yet) has **I've opened it, finish it** (or **I've installed them, finish it**, or **Wi-Fi works now, finish it**): open the app, then click it, and Hopover runs just that step again from the unpacked copy, with no password to type, and ticks the item when it's done.
-- **A restart in the middle.** When a step needs Windows to restart before the rest can work (a driver or a Windows feature that finishes installing then, or an installer that exits with 3010), the Restore stops after it and waits, and the page says so with **Restart now…** (confirmed, and only when you click it) and **Stop this restore…**. Hopover adds a RunOnce entry, so as you sign in again Windows starts `Hopover.cmd -Resume`, which carries on from the next step by itself, from the unpacked copy, keeping the to-do list so far. Stopping the waiting Restore removes the entry, and so does the Restore that carries on. When the entry is gone but the Restore still waits (you restarted without Hopover carrying on), the page offers **Carry on now** in place of **Restart now…**. While a Restore waits, Hopover starts no other Restore and no **finish it**, and keeps the copy it carries on from: **I'm done** works again once it has finished or been stopped.
-- **It runs in the background.** Closing the browser tab doesn't stop it, and opening Hopover again shows how it's going. Only closing Hopover's window, or **Stop…** confirmed on the page, ends it; either way its working copy is removed, and so is the Backup unless it had finished packing. A stopped Restore keeps what it restored so far, since every step is safe to run again, and a stopped Restore or Open removes a copy it had only partly unpacked.
-- **One Hopover at a time.** Starting it again while it runs just opens the page again.
+- **Back up** runs [New-Backup.ps1](#new-backupps1-old-pc) as a job, after its look through this PC, [Measure-Backup.ps1](#measure-backupps1-old-pc), whose latest finished scan it hands over (`-ScanDir`) for the room check. Hopover keeps only that latest scan, in its job's folder under `%LOCALAPPDATA%\Hopover\jobs`; it holds the settings export, redacted as in a Back up, unencrypted. A group switch turned off goes straight into the plan, `restore-plan.json` in the data folder ([Backup-Extras.ps1](#backup-extrasps1-old-pc) leaves out what it turns off), and its **Customize…** is the restore plan's view (as in [Show-RestorePlan.ps1](#show-restoreplanps1-both)) of what the scan found, in place of the form; its **Preview restore** runs `Restore.ps1 -DryRun` on this PC. Customize keeps your choices as the group switches do, so it has no **Save plan**, **Unsaved changes** or **Undo unsaved changes**: those are the standalone page's. The groups and the restore steps each one owns are in [catalog/groups.json](catalog/groups.json).
+- **Check I'm ready** runs the Ready check, [Test-WipeReady.ps1](#test-wipereadyps1-old-pc), as a job.
+- **Restore**'s **Open** runs [Restore-Backup.ps1](#restore-backupps1-new-windows-pc) `-OpenOnly` as a job, which checks the password and unpacks the Backup into its copy; its **Preview restore** runs `Restore.ps1 -DryRun` over the copy on this PC; and its **Restore** runs Restore-Backup.ps1 as a job from the copy.
 - Like the restore plan page, it's served on `http://localhost` only (from port 8765, or the next free one), every request to its API needs a token that changes each run, and the page can reach nothing but Hopover itself. The token is in the address Hopover opens, not in the page, so another user signed in to the same PC can't use it; a page opened without it says to start Hopover again. Hopover makes no network request of its own except downloading 7-Zip when no copy came with it (the release zip and the `Hopover` folder beside a Backup carry one) (and, when it restores, the apps it installs).
-- **Options:** `-Port`, `-NoBrowser`, `-Resume` (carry on a Restore that waited for Windows to restart, as the RunOnce entry does) (`Hopover.cmd` passes them on). It takes no `-DataDir`: it uses the data folder from `HOPOVER_DATA`, else `data\`.
+- **Options:** `-Port`, `-NoBrowser`, `-Resume` (carry on a Restore that waited for Windows to restart, as the RunOnce entry does) (`Hopover.cmd` passes them on). For tests: `-BackupScript` (the script a Back up runs instead of `New-Backup.ps1`), `-ScanScript` (instead of `Measure-Backup.ps1`), `-AdminHelper` (the script a job runs instead of the administrator helper, without asking for administrator rights), `-SearchFolder` (look for Backups in this folder, two folders deep, instead of this PC's drives and your folders), `-ProbeFile` (a system probe fixture the Ready check and the suggested places to save read instead of this PC), `-RestartAfter <step>` (a Restore acts as though this step needed Windows to restart), `-RunOnceKey` (the registry key for the RunOnce entry) and `-RestartScript` (the script **Restart now…** runs instead of restarting Windows). It takes no `-DataDir`: it uses the data folder from `HOPOVER_DATA`, else `data\`.
 
-### New-Backup.ps1 (old PC)
+#### New-Backup.ps1 (old PC)
 
 Makes a **Backup**: one file, `<name>.hopover.7z`, holding what the scripts below capture. It runs `Catalog-InstalledApps.ps1`, `Export-Settings.ps1`, `Backup-Extras.ps1` and `Save-Drivers.ps1` into a staging folder, then packs it with 7-Zip ([ADR 0002](docs/adr/0002-one-encrypted-backup-file.md)).
 
@@ -199,11 +255,11 @@ Makes a **Backup**: one file, `<name>.hopover.7z`, holding what the scripts belo
 - **What the plan turns off is left out.** With `drivers` in the plan's `SkipSteps` it saves no drivers and says so, and `Backup-Extras.ps1` leaves out the folders of Your files, app data, dev folders, Docker volumes, Wi-Fi networks and browser profiles the plan turns off ([Backup-Extras.ps1](#backup-extrasps1-old-pc)), since no restore would put them back. A restore from that Backup can't bring them back either.
 - **7-Zip:** 7-Zip's `7zr.exe`, pinned by version and SHA-256 in `lib\7zip.json`. The release zip carries it as `lib\7zr.exe`, with its licence notice (`lib\7zr-license.txt`), and so does the `Hopover` folder beside a Backup; Hopover runs that copy where it is. A clone has none, so it's downloaded to `%LOCALAPPDATA%\Hopover\bin` on first use. A copy whose hash differs is refused, bundled or downloaded: Hopover says so and uses the downloaded one instead.
 - **Your data folder is only read.** The staging folder (under `%TEMP%`, or `-StagingDir`) is removed afterwards, and an existing Backup with the same name is never overwritten.
-- **Options:** `-Destination` (default: the `migrationRoot` option), `-Name` (default `<PC name> <yyyy-mm-dd>`), `-NoEncryption`, `-NoPasswordsAndKeys`, `-Steps catalog,settings,extras,drivers` (default: all), `-SplitMB` (write pieces of that size, `.001`, `.002`, ...; on FAT32, 4000 MB unless given), `-CopyTo <folder>` (also save a copy there, tested with the password), `-StagingDir`, `-ScanDir <folder>` (a scan's folder, as `Measure-Backup.ps1 -Destination` writes it: the room check reads its sizes instead of measuring; Hopover's page passes its latest), `-DataDir`, `-EventLog <file>` (also append progress events to that file, one JSON object per line; Hopover's page runs it this way).
+- **Options:** `-Destination` (default: the `migrationRoot` option), `-Name` (default `<PC name> <yyyy-mm-dd>`), `-NoEncryption`, `-NoPasswordsAndKeys`, `-Steps catalog,settings,extras,drivers` (default: all), `-SplitMB` (write pieces of that size, `.001`, `.002`, ...; on FAT32, 4000 MB unless given), `-CopyTo <folder>` (also save a copy there, tested with the password), `-StagingDir`, `-ScanDir <folder>` (a scan's folder, as `Measure-Backup.ps1 -Destination` writes it: the room check reads its sizes instead of measuring; Hopover's page passes its latest), `-DataDir`, `-EventLog <file>` (also append progress events to that file, one JSON object per line; Hopover's page runs it this way). For tests: `-AdminHelper` (a script run in place of the administrator helper, without asking for administrator rights) and `-DamageCopy` (cut the copy's last byte before its test, as a failing drive might).
 
-To restore on a new Windows PC: **Restore** on Hopover's page (see [Hopover.cmd](#hopovercmd-and-hopoverps1-both)), or `.\Restore.ps1 -Backup "E:\<name>.hopover.7z"` (see [Restore.ps1](#restoreps1-new-windows-pc)). On Linux: **Restore** on Hopover's page (see [hopover.sh](#hopoversh-linux)), or `linux/restore-linux.sh --backup <file>` (see [Linux restore](#linux-restore)).
+To restore on a new Windows PC: **Restore** on Hopover's page (see [Restore](#restore)), or `.\Restore.ps1 -Backup "E:\<name>.hopover.7z"` (see [Restore.ps1](#restoreps1-new-windows-pc)). On Linux: **Restore** on Hopover's page (see [Restore on Linux](#restore-on-linux)), or `linux/restore-linux.sh --backup <file>` (see [Linux restore](#linux-restore)).
 
-### Measure-Backup.ps1 (old PC)
+#### Measure-Backup.ps1 (old PC)
 
 Looks through this PC for what a Back up would hold, and archives nothing: the scan Hopover's page runs for Back up, so it can show the groups found here and list every item, with its size, in Customize. It runs `Catalog-InstalledApps.ps1` and `Export-Settings.ps1` into `<Destination>\data`, as `New-Backup.ps1` does into its staging folder, and `Backup-Extras.ps1 -ListOnly` into `<Destination>\extras`, with `.ssh` and the Wi-Fi networks among its items, since a Back up from the page includes passwords and keys unless you untick them. It lists the networks by name and exports no key. Only a Back up saves the drivers.
 
@@ -214,16 +270,16 @@ Looks through this PC for what a Back up would hold, and archives nothing: the s
 - **It holds the settings export,** redacted as in a Back up, unencrypted. Hopover keeps only the latest scan, in its own folder under `%LOCALAPPDATA%\Hopover\jobs`.
 - **Options:** `-Destination` (required; made if missing), `-Steps catalog,settings,extras` (default: all), `-DataDir` (whose Options it uses; only read), `-EventLog <file>` (also append progress events to that file, one JSON object per line; Hopover's page runs it this way).
 
-### Catalog-InstalledApps.ps1 (old PC)
+#### Catalog-InstalledApps.ps1 (old PC)
 
 Lists installed programs from the registry, Store apps and portable apps, and runs `winget export`.
 
 - **Writes:** `Installed-Apps-Catalog.md` (including what winget can't reinstall) and `winget-packages.json` in the data folder.
-- **Options:** `-SkipWinget`; `-OutFile`, `-WingetFile` to write elsewhere; `-PortableRoots`, `-PortableDepth`.
+- **Options:** `-SkipWinget`; `-OutFile`, `-WingetFile` to write elsewhere; `-PortableRoots`, `-PortableDepth`; `-DataDir`.
 
-### Export-Settings.ps1 (old PC)
+#### Export-Settings.ps1 (old PC)
 
-Writes a snapshot to `<data>\settings\`. It rebuilds the folder each run, but only if the folder is its own earlier output.
+Writes the settings export to `<data>\settings\`. It rebuilds the folder each run, but only if the folder is its own earlier output.
 
 | Folder | Contents |
 | --- | --- |
@@ -232,11 +288,11 @@ Writes a snapshot to `<data>\settings\`. It rebuilds the folder each run, but on
 | `settings\vscode\`, `settings\terminal\` | VS Code settings, keybindings, snippets, extension list; Windows Terminal settings |
 | `settings\claude\`, `settings\codex\` | Claude Code and Codex config, memory and MCP server definitions |
 
-**Secrets:** values that look like secrets (by name or token shape) are replaced with `<redacted>`; secret environment variables are listed by name only; a final leak scan checks every output file against the real secret values and must report clean. For an encrypted Backup that includes passwords and keys, `New-Backup.ps1` also passes `-SecretsDir`, a folder outside the output: the export saves the secret variables' values there, and the original of every file it redacted, which the restores copy in place of the redacted one (`claude\mcp-servers.json` is kept with its servers' header and env values, which the restores add them with).
+**Passwords and keys:** values that look like them (by name or token shape) are replaced with `<redacted>`; secret environment variables are listed by name only; a final leak scan checks every output file against the real values and must report clean. For an encrypted Backup that includes passwords and keys, `New-Backup.ps1` also passes `-SecretsDir`, a folder outside the output: the export saves the secret variables' values there, and the original of every file it redacted, which the restores copy in place of the redacted one (`claude\mcp-servers.json` is kept with its servers' header and env values, which the restores add them with).
 
-**Options:** `-OutDir`, `-DevRoot`, `-RepoDepth`, `-UseOnlyRepos`, `-SecretsDir` (above; a folder of its own, outside the output), `-EnvFile` (for tests: read the environment variables from a JSON file instead of Windows).
+**Options:** `-OutDir`, `-DevRoot`, `-RepoDepth`, `-UseOnlyRepos`, `-SecretsDir` (above; a folder of its own, outside the output), `-DataDir`, `-EnvFile` (for tests: read the environment variables from a JSON file instead of Windows).
 
-### Set-WindowsPreferences.ps1 (both)
+#### Set-WindowsPreferences.ps1 (both)
 
 Captures or applies Windows settings: Explorer and taskbar, theme, mouse and keyboard, Game Bar, power plan and time zone, long paths and Developer Mode, optional Windows features.
 
@@ -245,9 +301,9 @@ Captures or applies Windows settings: Explorer and taskbar, theme, mouse and key
 - `-Skip` (with `-Apply`) leaves the listed settings alone: registry settings are `Path|Name`, plus `TimeZone`, `PowerPlan`, `ClassicContextMenu` and `feature:<Name>`. `Restore.ps1` passes the ones unticked in the plan.
 - `-Dir` / `-DataDir` choose where `preferences.json` lives.
 
-### Backup-Extras.ps1 (old PC)
+#### Backup-Extras.ps1 (old PC)
 
-Archives Your files, and what neither git nor a cloud backup usually keeps, to `<migrationRoot>\extras`, with a `manifest.json`:
+Archives Your files, and what neither git nor a cloud backup service usually keeps, to `<migrationRoot>\extras`, with a `manifest.json`:
 
 - **Your files:** Desktop, Documents, Pictures, Music, Videos and Downloads, wherever this account keeps them, one zip each (`files-documents`, ...), with file names in any language kept. Each folder directly inside one is an item of its own (`Documents/Taxes`), and files loose in the folder go with it. A folder OneDrive or Dropbox syncs is listed but left out, since it comes back when you sign in, unless the plan ticks it; the dev root is left out wherever it sits, since the `repos` and `dev-extras` steps bring it back; junctions aren't followed.
 - **App data** of every app in [catalog/app-data.json](catalog/app-data.json) that's installed here (SimHub, MSI Afterburner, Stream Deck, Bambu Studio, OrcaSlicer, World of Warcraft settings and addons, OBS, FileZilla, ...), plus your `appData.custom` entries. Optional items (Thunderbird profiles, `.ssh`, Steam userdata) are only included when listed in `appData.include` or `-Include`; an encrypted Backup that includes passwords and keys adds `.ssh` itself. `-NoPasswordsAndKeys` leaves out `.ssh` and `dev-local-files`.
@@ -257,15 +313,19 @@ Archives Your files, and what neither git nor a cloud backup usually keeps, to `
 - **Wi-Fi networks:** every saved network with its key, in `wifi.zip` (the profiles `netsh wlan export profile key=clear` writes), and each network's name and security in the manifest. Only when asked (`-Include wifi`), as a Back up that includes passwords and keys asks; `-ListOnly` lists the networks by name and exports no key.
 - **Browser bookmarks and extension lists:** for each Chrome, Edge and Firefox profile, its bookmarks and the list of its extensions, in `browsers.zip` (a folder for each profile), and each profile with its counts in the manifest. A Chrome or Edge profile gives its own `Bookmarks` file; every profile gives a `bookmarks.html` any browser imports and an `extensions.html` linking each extension to its store page (leaving out the ones the browser or the PC's maker put there). Firefox's bookmarks come from its newest daily bookmark backup, so ones added since are missed: **Customize…** shows that backup's date beside each Firefox profile, and each profile's counts. Nothing else from a profile is taken: no history, passwords, cookies or sign-ins. Every Backup carries them, encrypted or not.
 
-**The plan.** It leaves out what the data folder's `restore-plan.json` turns off, since no restore would put it back: the items it unticks (Your files' folders, app data, skipped file types and dev items under `extras` in `Skip`, the folders inside them under `your-files`, volumes under `docker-volumes`, networks under `wifi`, browser profiles under `browsers`), and everything of a step it turns off (`your-files`, `app-data`, `dev-extras`, `docker-volumes`, `wifi`, `browsers`). A synced folder goes in only when the plan's `Include` names it. An item the Linux restore puts back too stays in until `LinuxSkipSteps` turns its step there off as well: the dev items, Docker volumes, Wi-Fi networks and browser profiles in its own `dev-extras`, `docker-volumes`, `wifi` and `browsers`, and the SSH keys (`app-ssh`) in `git-config`. The manifest lists each item it leaves out as skipped, "left out by the plan".
+**The plan.** It leaves out what the data folder's `restore-plan.json` turns off, since no restore would put it back: the items it unticks (Your files' folders, app data, skipped file types and dev items under `extras` in `Skip`, the folders inside them under `your-files`, volumes under `docker-volumes`, networks under `wifi`, browser profiles under `browsers`), and everything of a step it turns off (`your-files`, `app-data`, `dev-extras`, `docker-volumes`, `wifi`, `browsers`). A synced folder goes in only when the plan's `Include` names it. An item the Linux restore puts back too stays in until `LinuxSkipSteps` turns its step there off as well: Your files in its own `your-files`, the dev items, Docker volumes, Wi-Fi networks and browser profiles in its own `dev-extras`, `docker-volumes`, `wifi` and `browsers`, and the SSH keys (`app-ssh`) in `git-config`. The manifest lists each item it leaves out as skipped, "left out by the plan".
 
-**Options:** `-Only` (wildcards, e.g. `-Only docker-volumes,dev-*`), `-Include` (optional items), `-Destination`, `-ExcludedTypeRoots`, `-MaxFileMB`, `-NoPasswordsAndKeys` (leave out `dev-local-files`, `app-ssh` and `wifi`), `-ListOnly` (list each item with its file count and size, as `listed` in the manifest, and archive nothing; it lists what the plan turns off too, and Docker volumes by name only, without sizes). The summary must list nothing under "Needs attention".
+**Options:** `-Only` (wildcards, e.g. `-Only docker-volumes,dev-*`), `-Include` (optional items), `-Destination`, `-DevRoot`, `-UseOnlyRepos` (repos whose uncommitted changes you don't care about), `-ExcludedTypeRoots`, `-MaxFileMB`, `-NoPasswordsAndKeys` (leave out `dev-local-files`, `app-ssh` and `wifi`), `-ListOnly` (list each item with its file count and size, as `listed` in the manifest, and archive nothing; it lists what the plan turns off too, and Docker volumes by name only, without sizes), `-DataDir`. For tests: `-UserFolders` (Your files' folders, name to path), `-SyncedFolders` (the folders a cloud service syncs), `-Netsh` (a stand-in for netsh) and `-BrowserRoots` (where each browser keeps its profiles). The summary must list nothing under "Needs attention".
 
-### Save-Drivers.ps1 (old PC, elevated)
+#### Save-Drivers.ps1 (old PC, elevated)
 
-Exports every third-party driver with `pnputil` to `<migrationRoot>\drivers`, including the network drivers so the new install can get online. It renames any earlier export instead of overwriting it, and writes the device list to `README.md` there, with a copy in `settings\windows\drivers.md` when the data folder already has that folder.
+Exports every third-party driver with `pnputil` to `<migrationRoot>\drivers`, including the network drivers so the new install can get online. It renames any earlier export instead of overwriting it, and writes the device list to `README.md` there, with a copy in `settings\windows\drivers.md` when the data folder already has that folder. **Options:** `-Destination` (another folder, such as a USB stick), `-DataDir`.
 
-### Test-WipeReady.ps1 (old PC)
+#### Invoke-AdminSteps.ps1 (both)
+
+The window with administrator rights: it runs the steps of a Back up or a Restore that need those rights, so the job asks for them once, and everything else runs as you. You don't run it yourself: `New-Backup.ps1` and `Restore-Backup.ps1` start it through Windows' administrator prompt. A Back up gives it `drivers`; a Restore gives it `admin-first` (`Restore.ps1`'s elevated steps, before the apps are installed) and `admin-last` (app data under Program Files, after), each held until it's due. It ends, and its steps with it, when the job's process ends. **Options:** `-Steps`, `-DataDir`, `-StagingDir`, `-MigrationRoot` (a Restore's unpacked copy), `-Signals` (a folder the job and the helper signal each other through), `-After` (carry `admin-first` on after this step, as after a restart), `-OptionsFile` (the user's options file, read instead of this account's own), `-EventLog`, `-LogFile` (where to keep what the steps print), `-JobPid` (the job's process), and for tests `-RestartAfter`.
+
+#### Test-WipeReady.ps1 (old PC)
 
 The Ready check: go or no-go before wiping, for one Backup. Give it where the Backup is saved, and every copy you made: `.\Test-WipeReady.ps1 -Backup "E:\<name>.hopover.7z","\\nas\backups\<name>.hopover.7z"`. It asks for the password again (Enter for an unprotected Backup; pipe it in from another program). It fails when:
 
@@ -275,14 +335,14 @@ The Ready check: go or no-go before wiping, for one Backup. Give it where the Ba
 - the Backup leaves out **Your files** and no cloud backup service (`backup.provider`; Backblaze is the one it can read) has them: not found, not running, its status unreadable, or more than `backup.maxRemainingMB` still to upload. A Backup holds Your files when it carries any of their folders (its `hopover.json` `groups` name `your-files`); one made on Linux, or with every folder synced, empty or turned off, leaves them out.
 - a **repo** under `devRoot` has uncommitted changes, unpushed commits, stashes or no remote (`useOnlyRepos` are left out)
 
-It warns when no installer USB is plugged in, when the cloud backup service last reported more than two hours ago, and when `backup.provider` names a service whose status it can't read (you check that one yourself). It notes a removable drive holding the Backup to unplug before setup and any volume on dynamic disks, and ends with a list of things only you can confirm (the `confirm` Option adds lines). It exits 1 if anything fails. An installer USB counts when it holds Windows setup or a Linux live system (Ubuntu, Debian, Fedora, Arch and their kin). A repo git can't read fails too, since it may hold unpushed work. **Options:** `-Backup` (required, or `-BackupList <file>`, one copy a line, so a comma in a name stays in it), `-MaxAgeHours` (default 24), `-MaxRemainingMB`, `-DataDir`, `-EventLog <file>` and `-ResultFile <file>` (progress events, and the probe and the copies it tested as JSON: Hopover's page runs it this way, testing every copy, so it can judge the check again as drives are marked wiped).
+It warns when no installer USB is plugged in, when the cloud backup service last reported more than two hours ago, and when `backup.provider` names a service whose status it can't read (you check that one yourself). It notes a removable drive holding the Backup to unplug before setup and any volume on dynamic disks, and ends with a list of things only you can confirm (the `confirm` Option adds lines). It exits 1 if anything fails. An installer USB counts when it holds Windows setup or a Linux live system (Ubuntu, Debian, Fedora, Arch and their kin). A repo git can't read fails too, since it may hold unpushed work. **Options:** `-Backup` (required, or `-BackupList <file>`, one copy a line, so a comma in a name stays in it), `-MaxAgeHours` (default 24), `-MaxRemainingMB`, `-DataDir`, `-EventLog <file>` and `-ResultFile <file>` (progress events, and the probe and the copies it tested as JSON: Hopover's page runs it this way, testing every copy, so it can judge the check again as drives are marked wiped), and for tests `-ProbeFile` (a system probe fixture read instead of this PC).
 
-### Show-RestorePlan.ps1 (both)
+#### Show-RestorePlan.ps1 (both)
 
 The browser page for choosing what to restore.
 
 - Runs a small web server on `http://localhost:8765` (or the next free port) that only this PC can reach. Every request needs a token that changes each run, so other sites in your browser can't use it. It needs nothing installed, so it works on a fresh Windows install. The page itself is `ui\index.html`.
-- It only shows files inside the data folder, the tool's own docs, and the contents of archives on the migration drive; never anything under `.git`.
+- It only shows files inside the data folder, the tool's own docs, and the contents of archives under `<migrationRoot>`; never anything under `.git`.
 - Leave the PowerShell window open while you use the page; stop it with **Quit** or Ctrl+C. The first load takes about 10 seconds while it compares everything with this PC.
 
 **The page:**
@@ -319,7 +379,7 @@ The browser page for choosing what to restore.
 
 Turning a group off on Hopover's Back up writes the same keys: the steps the group owns go in `SkipSteps` and `LinuxSkipSteps`, and its items in another group's step in `Skip` (Games' app data under `extras`, since `app-data` is Settings'). Turning it on again takes out exactly those, and neither touches `Include`. A Back up made with the plan leaves out the folders of Your files, app data, dev folders, Docker volumes, Wi-Fi networks, browser profiles and drivers it turns off ([Backup-Extras.ps1](#backup-extrasps1-old-pc), [New-Backup.ps1](#new-backupps1-old-pc)), so change it before the Back up, not only on the new PC. On Linux, Back up's groups and Customize list the Linux restore's steps instead, so turning a group off there puts its Linux steps in `LinuxSkipSteps` and its Windows ones in `SkipSteps`, and a Linux Back up leaves out the dev folders, SSH keys and Docker volumes the plan turns off (`linux/plan.py`, `linux/extras.py`). What a step off in one restore puts back stays in a Backup, Windows' or Linux', while the other restore still has its step on. The SSH keys (`app-ssh`) are Developer tools' on Linux (its `git-config` step puts them back) and Settings' on Windows (`app-data`), so turning Developer tools off on Linux also unticks them in `Skip`, as turning Settings off on Windows does.
 
-### Restore.ps1 (new Windows PC)
+#### Restore.ps1 (new Windows PC)
 
 Rebuilds the PC from a Backup, or from the data folder and `<migrationRoot>`.
 
@@ -330,7 +390,7 @@ Rebuilds the PC from a Backup, or from the data folder and `<migrationRoot>`.
 
 With `-Backup` each run asks once for the password of an encrypted Backup (or reads it from a pipe) and stops before unpacking anything if the password is wrong or a newer Hopover made the Backup ("This Backup was made by a newer Hopover; download the latest"). Then it unpacks the Backup to `%LOCALAPPDATA%\Hopover\restore\<Backup name>` and restores from there, with the plan the Backup carries and its Options (under this PC's own `options.json`, if it has one).
 
-- **The unpacked copy** is reused by every later run of the same account, the elevated and normal passes included, instead of being unpacked again; a different Backup with the same name, or a copy an earlier run left half-done, is unpacked afresh. It holds the Backup's files unencrypted, passwords and keys included, so each run ends by saying where it is and puts it on the to-do list Hopover's page shows: once the restore is finished, click **I'm done** there (see [Hopover.cmd](#hopovercmd-and-hopoverps1-both)), or delete it yourself. Hopover never replaces a folder there that it didn't unpack.
+- **The unpacked copy** is reused by every later run of the same account, the elevated and normal passes included, instead of being unpacked again; a different Backup with the same name, or a copy an earlier run left half-done, is unpacked afresh. It holds the Backup's files unencrypted, passwords and keys included, so each run ends by saying where it is and puts it on the to-do list Hopover's page shows: once the restore is finished, click **I'm done** there (see [The to-do list](#the-to-do-list)), or delete it yourself. Hopover never replaces a folder there that it didn't unpack.
 - **`-DryRun`** changes nothing: with no copy to reuse it unpacks into a temporary folder and removes it at the end.
 - **A split Backup** is given by its first piece (`.hopover.7z.001`).
 
@@ -359,11 +419,11 @@ List the steps with `-List`, which also names the group each one belongs to ([ca
 | `app-data` | both | App data and the files from the extras archive |
 | `docker-volumes` | normal | Docker named volumes |
 
-**Options:** `-Backup <file>` (instead of `-DataDir` and `-MigrationRoot`), `-Steps a,b` (runs them even if the plan turns them off; unticked items stay skipped), `-DryRun`, `-IgnorePlan`, `-Plan <file>`, `-NoOverwrite`, `-DataDir`, `-MigrationRoot`, `-DevRoot`. `-Pass first|user|last`, `-EventLog <file>` and `-TodoFile <file>` are how [Restore-Backup.ps1](#restore-backupps1-new-windows-pc) runs it: one pass of the three, its progress as job events, and what's left for you to do as the to-do list's items. When a step needs Windows to restart, the run stops after it and says so: restart, then run it again (every step is safe to run again). `-RestartFile <file>` records which step that was, and `-After <step>` carries on after it, as the page does.
+**Options:** `-Backup <file>` (instead of `-DataDir` and `-MigrationRoot`), `-Steps a,b` (runs them even if the plan turns them off; unticked items stay skipped), `-DryRun`, `-IgnorePlan`, `-Plan <file>`, `-NoOverwrite`, `-DataDir`, `-MigrationRoot`, `-DevRoot`, `-List` (with `-AsJson`, as JSON, for `lib\Plan.ps1`). `-Pass first|user|last`, `-EventLog <file>` and `-TodoFile <file>` are how [Restore-Backup.ps1](#restore-backupps1-new-windows-pc) runs it: one pass of the three, its progress as job events, and what's left for you to do as the to-do list's items. When a step needs Windows to restart, the run stops after it and says so: restart, then run it again (every step is safe to run again). `-RestartFile <file>` records which step that was, and `-After <step>` carries on after it, as the page does. For tests: `-RestartAfter <step>` (act as though this step needed Windows to restart), `-UserFolders` (Your files' folders on this PC), `-Netsh` (a stand-in for netsh), `-WifiAdapter` (whether this PC has a Wi-Fi adapter) and `-BrowserState` (how Chrome and Edge look here).
 
 **Plan and safety:** it prints which plan it's using and how many items each step skipped. Before replacing a file it saves `<name>.pre-restore-<timestamp>`; extracting archives never overwrites files; each real run writes `%USERPROFILE%\restore-<timestamp>.log`. Some steps need the app launched once first (Windows Terminal, Stream Deck, SimHub, WoW, Docker Desktop); then click **I've opened it, finish it** on that to-do item on Hopover's page, or run the restore again.
 
-### Restore-Backup.ps1 (new Windows PC)
+#### Restore-Backup.ps1 (new Windows PC)
 
 Restores a Backup in one go, with one administrator prompt: what **Restore** on Hopover's page runs.
 
@@ -373,14 +433,14 @@ Restores a Backup in one go, with one administrator prompt: what **Restore** on 
 
 - **The password first.** It asks for the password of an encrypted Backup (or reads it from a pipe), and stops before anything else if the password is wrong or a newer Hopover made the Backup.
 - **Administrator rights, asked for once.** Windows asks as it starts, and the window with the rights (`Invoke-AdminSteps.ps1`) holds its two passes until each is due. It unpacks the Backup to `%LOCALAPPDATA%\Hopover\restore\<Backup name>` (or reuses that copy, as `Restore.ps1 -Backup` does), then runs `Restore.ps1` three times: `-Pass first` with administrator rights (the elevated steps but `app-data`), `-Pass user` as you (the normal steps), then `-Pass last` with administrator rights (`app-data` only: the app data under Program Files, now its apps are installed). Say No and only your own steps run.
-- **What's left for you to do** goes on the to-do list on Hopover's page, with the administrator steps when they didn't run, and the unpacked copy stays until you click **I'm done** there or tick the last item (see [Hopover.cmd](#hopovercmd-and-hopoverps1-both)). It prints the list too.
+- **What's left for you to do** goes on the to-do list on Hopover's page, with the administrator steps when they didn't run, and the unpacked copy stays until you click **I'm done** there or tick the last item (see [The to-do list](#the-to-do-list)). It prints the list too.
 - **Run it from a normal PowerShell.** From one opened as administrator it restores nothing, since your own steps would belong to Administrators.
-- **A step that needs Windows to restart** stops the Restore after it: it records where it stopped in its job's folder (`restart.json`), with the to-do list so far, and adds the RunOnce entry that starts `Hopover.cmd -Resume` as you sign in.
-- **Options:** `-Backup <file>` (required: a `.hopover.7z`, a split one's `.001`, or a renamed one), `-EventLog <file>` (also append progress events to that file, one JSON object per line; Hopover's page runs it this way). It takes no `-DataDir`: everything comes from the Backup. Hopover's page also runs it with `-OpenOnly` (its **Open**: the password checked and the Backup unpacked into its copy, then nothing restored and no administrator rights asked for), with `-FromCopy` (from the copy unpacked before, with no password: its **Restore** of the open Backup), and with `-FromCopy` and either `-After <pass>:<step>` with `-Carried <restart.json>` (carry on after a restart) or `-Only <step>` (finish a to-do item; `-Elevated` when its step ran with administrator rights).
+- **A step that needs Windows to restart** stops the Restore after it: it records where it stopped in its job's folder (`restart.json`), with the to-do list so far, and adds the RunOnce entry that starts `Hopover.cmd -Resume` as you sign in ([A restart in the middle](#a-restart-in-the-middle)).
+- **Options:** `-Backup <file>` (required: a `.hopover.7z`, a split one's `.001`, or a renamed one), `-Steps a,b` (only these steps in the pass that runs as you), `-EventLog <file>` (also append progress events to that file, one JSON object per line; Hopover's page runs it this way). It takes no `-DataDir`: everything comes from the Backup. Hopover's page also runs it with `-OpenOnly` (its **Open**: the password checked and the Backup unpacked into its copy, then nothing restored and no administrator rights asked for), with `-FromCopy` (from the copy unpacked before, with no password: its **Restore** of the open Backup), and with `-FromCopy` and either `-After <pass>:<step>` with `-Carried <restart.json>` (carry on after a restart) or `-Only <step>` (finish a to-do item; `-Elevated` when its step ran with administrator rights). For tests: `-AdminHelper` (a script run in place of the administrator helper, without asking for administrator rights), `-RunOnceKey` (the registry key for the RunOnce entry) and `-RestartAfter <step>` (act as though this step needed Windows to restart).
 
-## hopover.sh (Linux)
+### hopover.sh (Linux)
 
-Hopover's page on Linux, in your browser: the same page as `Hopover.cmd` on Windows, served by `linux/hopover_server.py` (Python 3.10+, standard library only). On Linux it has **Back up** and **Restore**, with no standalone restore plan view (Back up's **Customize…** changes the plan, and a Restore follows the plan the Backup carries: there is no **Open** to choose what comes back first, as on Windows) and no **Check I'm ready** yet. A file manager can't be counted on to run a script from a USB drive, so you start it by pasting one line into a terminal, with the path of the Hopover folder:
+Hopover's page on Linux, in your browser: the same page as `Hopover.cmd` on Windows, served by `linux/hopover_server.py` (Python 3.10+, standard library only). On Linux it has **Back up** and **Restore** ([Back up on Linux](#back-up-on-linux), [Restore on Linux](#restore-on-linux)), with no standalone restore plan view (Back up's **Customize…** changes the plan, and a Restore follows the plan the Backup carries: there is no **Open** to choose what comes back first, as on Windows) and no **Check I'm ready** yet.
 
 ```bash
 bash "/media/$USER/USB/Hopover/hopover.sh"
@@ -389,15 +449,15 @@ bash "/media/$USER/USB/Hopover/hopover.sh"
 - **Run it as your normal user,** not with sudo: it refuses to run under sudo, since what Hopover writes must belong to you.
 - **The sudo password, once.** It asks for it as it starts, and keeps it fresh while Hopover runs, so a long Restore never stops to ask again. Without it (you don't give it, or there's no sudo), Hopover carries on and never asks again: the steps that install apps fail, the restore says which, and your settings and files are still restored.
 - **What it needs.** It installs `python3`, `curl` and 7-Zip where they're missing, with the distro's package manager, and stops if `python3` is older than 3.10. `linux/bootstrap.sh` does this for both `hopover.sh` and `restore-linux.sh`.
-- **Back up** makes a Backup of this Linux PC, as Back up on Windows does: give it a name, the folder to save it in (**Choose…** opens the desktop's folder dialog, or the page browses the folders itself where there is none), and a password, and it runs `linux/backup_job.py` as a job. That lists your apps by their menu launchers (`linux/apps.py`), exports your developer settings (`linux/export_settings.py`), archives your dev folders, the repos' local files and Docker's named volumes (`linux/extras.py`), adds the data folder's Options, restore plan and notes, then packs it all into one encrypted `<name>.hopover.7z`. **What to back up** works as on Windows: the first time Back up opens it looks through this PC in the background (`linux/scan.py`, which archives nothing), then lists the groups it found (Apps, Settings, Developer tools) with their sizes, each one on or off; **Customize…** lists every item of the Linux restore's steps, to untick one by one or turn a whole step off (`linux/plan.py`). The Back up leaves out the dev folders, SSH keys and Docker volumes you turn off, and the restore skips everything you turn off. Each config file of the export has a **View** button, as on Windows; there is no **Preview restore** on Linux yet, and nothing to compare with this PC. Your files, Wi-Fi, browser bookmarks, printers and desktop settings aren't backed up on Linux yet, and there are no suggested places to save and no **Also save a copy to**. **Include passwords and keys**, ticked unless you untick it, adds the values of your secret environment variables, the originals of the files the export redacted, and your `~/.ssh`. It builds the Backup first in a folder of the job's that only you can read, and removes it when it's done. **Stop…** removes the part-written Backup too.
-- **Restore** lists the Backups it finds, newest first, with their dates and sizes: in the top folder and the `Hopover` folder of every mounted drive (`/media/<user>/<drive>`, `/media/<drive>`, `/run/media/<user>/<drive>`, `/mnt/<drive>`), in your Downloads folder (the one `XDG_DOWNLOAD_DIR` names, two folders deep), and in the Hopover folder and the one it is in. **Choose file…** opens the desktop's file dialog (`zenity`, or `kdialog` on KDE) for a Backup kept anywhere else, or renamed; where there is no dialog to show (neither is installed, there's no display, or the dialog fails to open), the page browses the folders itself, showing folders and 7-Zip files, with shortcuts to Home, Downloads and the mounted drives. Pick one, type its password and click **Restore**: it runs `linux/restore_job.py` as a job, which opens the Backup (a wrong password, or a Backup made by a newer Hopover, stops it before anything is unpacked), unpacks it to `~/.local/share/hopover/restore/<Backup name>` (or reuses that copy, as `restore-linux.sh --backup` does), then runs the [Linux restore](#linux-restore) against the copy, with the plan and the Options the Backup carries. Its sudo uses the password `hopover.sh` asked for, and never waits on a prompt.
-- **The to-do list.** What a Restore leaves for you (apps with no Linux version, apps that didn't install or aren't in the catalog, sign-ins, secrets to set from your password manager, MCP servers to add and Wi-Fi networks to join by hand, bookmarks to import, browser extensions to install again, printers to set up, config files set aside to merge by hand) stays on Hopover's start page, every time it opens, until you tick each item; restoring again keeps what you ticked. It is kept in `~/.local/state/hopover/todo.json` (under `$XDG_STATE_HOME` if set), with the jobs, and only you can read that folder. The list also shows the unpacked copy, which holds the Backup's files unencrypted: Hopover deletes it when you click **I'm done** or tick the last item, never while a Restore is running, and never a folder it didn't unpack.
+- **Back up** runs `linux/backup_job.py` as a job. That lists your apps by their menu launchers (`linux/apps.py`), exports your developer settings (`linux/export_settings.py`), archives your dev folders, the repos' local files and Docker's named volumes (`linux/extras.py`), adds the data folder's Options, restore plan and notes, then packs it all into one encrypted `<name>.hopover.7z`, built first in a folder of the job's that only you can read. Its look through this PC is `linux/scan.py`, and its **Customize…** lists the items of the Linux restore's steps from `linux/plan.py`.
+- **Restore** runs `linux/restore_job.py` as a job, which opens and unpacks the Backup, then runs the [Linux restore](#linux-restore) against the copy.
+- **The to-do list** is kept in `~/.local/state/hopover/todo.json` (under `$XDG_STATE_HOME` if set), with the jobs ([The to-do list](#the-to-do-list)).
 - **It runs in the background.** Closing the browser tab doesn't stop it, and opening the page again shows how it's going. Closing the terminal, or **Stop…** confirmed on the page, ends it, with everything it started.
 - **One Hopover at a time.** Starting it again while it runs opens the running one's page.
 - It's served on `http://127.0.0.1` only (from port 8765, or one of the next ten), and every request to its API needs a token that changes each run, in the address Hopover opens with `xdg-open`, not in the page. Hopover makes no network request of its own, except installing what it needs and, when it restores, your apps.
 - **Options:** `--port <n>`, `--no-browser` (`hopover.sh` passes them on to `linux/hopover_server.py`).
 
-## Linux restore
+### Linux restore
 
 `linux/restore-linux.sh` (a small bash bootstrap) runs `linux/restore_linux.py` (Python 3.10+, standard library only). **Restore** on Hopover's page runs the same `restore_linux.py` (see [hopover.sh](#hopoversh-linux)).
 
@@ -433,7 +493,7 @@ Package names are checked against the distro's repos before they're chosen, so a
 
 **Config files written for Windows.** Copied settings that refer to Windows paths or programs (`.ps1` hooks, `C:\` paths) are saved beside the target as `*.windows.*` for you to merge, rather than copied over a working Linux config. Instruction files (`CLAUDE.md`, `AGENTS.md`) are copied, with a note to review them.
 
-## Catalogs (contributions welcome)
+### Catalogs (contributions welcome)
 
 | File | Holds |
 | --- | --- |
@@ -452,28 +512,51 @@ powershell -File linux\tests\Test-LinuxRestore.ps1 -Install -Only <id>   # reall
 
 `Test-LinuxRestore.ps1` needs Docker Desktop and the network. It restores a small fixture Backup it makes with the Backup module, so each container also shows the bootstrap installing a 7-Zip that opens it; `-Backup <file>` restores one of yours instead, and `-DataDir <folder>` a data folder. Its containers run as root, so AUR installs are skipped there (AUR helpers refuse root), and Flatpak and systemd steps only print what they'd do.
 
-## What isn't covered
+### The data folder
 
-Secrets a Backup doesn't hold (from your password manager), sign-ins, mail stores, video editor projects, cloud-synced apps, and apps winget can't install. These are listed under "Not covered by the scripts" in [CHECKLIST.md](CHECKLIST.md) and in the "Still to do by hand" lists both restores print (and on the to-do list a Restore from Hopover's page leaves). Keep notes specific to your own PC in `NOTES.md` in your data folder; the restore page shows it.
+Nothing in the tool is specific to one person. Everything about *you* lives in a separate **data folder**, usually your own private companion repo checked out at `data\`. A Backup carries its own data folder, so you need one of your own only to run the scripts without a Backup, or to keep your settings exports in git.
 
-## Keeping it current
+| | What | Where |
+| --- | --- | --- |
+| **The tool** | Scripts, the restore page, catalogs of apps and their Linux equivalents | this repo (safe to share) |
+| **Your data** | `config.json`, the settings export, app list, restore plan, your notes | `data\` inside the tool: a standalone **private** companion repo (this repo ignores the whole folder), or any folder you point to |
+| **Your extras** | Your files (Desktop, Documents, Pictures, Music, Videos, Downloads), app data, browser bookmarks and extension lists, `.exe`/`.iso` files, `.env` and other local secret files, uncommitted work, Docker volumes, the Wi-Fi networks (`wifi.zip`, only in a Backup with passwords and keys), drivers | `<migrationRoot>` on a drive you won't wipe (an external drive is best) |
+| **Everything else** | Mail, folders a cloud service syncs (OneDrive, Dropbox, Google Drive)... | your cloud backup service |
 
-Rerun `Catalog-InstalledApps.ps1` and `Export-Settings.ps1` after installing apps or changing settings, then commit the data folder. `git diff` there shows what changed since the last snapshot. New apps and settings are restored by default; open `Show-RestorePlan.ps1` to untick any.
+Passwords and keys are never written to the data folder: they're redacted, and a leak scan checks the output. The extras do hold some (your local `.env` and secret files, and, when you include them, your `.ssh` folder and the Wi-Fi networks' keys), which is why they go on a drive you keep private, not into git. An encrypted Backup is the one place your passwords and keys go whole, so the restore can put them back (see [New-Backup.ps1](#new-backupps1-old-pc)).
 
-## License
+To set one up:
 
-Copyright (C) 2026 Jerry Holland
+1. Clone this repo, e.g. to `C:\dev\hopover`, or unzip the release zip there (see [Get Hopover](#get-hopover)).
+2. Create your data folder and config:
 
-Hopover is free software under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). You may use, change and share it, including commercially, as long as you keep this copyright notice and the license, and release anything you build from it, with its source, under the same license. That includes a modified version you let others use over a network.
+   ```powershell
+   mkdir data
+   copy config.example.json data\config.json
+   notepad data\config.json      # at least: migrationRoot (and wipedDrives, if you'll wipe more than the Windows drive)
+   ```
 
-## What's in the repo
+3. Optional but recommended: make the data folder its own private repo, so your exports survive the wipe without depending on a drive. Run its git commands from inside `data\`; the outer repo never sees it.
+
+   ```powershell
+   cd data; git init -b main; git add -A; git commit -m "Hopover data"
+   gh repo create hopover-private --private --source . --push
+   ```
+
+   On a new machine, clone it back into place: `gh repo clone hopover-private C:\dev\hopover\data`.
+
+To keep the data somewhere else, pass `-DataDir <folder>` to any script, or set the `HOPOVER_DATA` environment variable.
+
+### What's in the repo
 
 | Path | What |
 | --- | --- |
 | `Hopover.cmd`, `*.ps1` | Hopover's launcher, and the Windows scripts above |
 | `hopover.sh` | Hopover's launcher on Linux (see [hopover.sh](#hopoversh-linux)) |
-| `lib\Common.ps1` | Shared helpers (data folder, Options) |
-| `lib\Server.ps1`, `lib\Jobs.ps1` | The localhost page server, and the jobs (Back up and the scan before it, and Restore) it runs in the background with their progress events; a job's steps that need administrator rights run in `Invoke-AdminSteps.ps1`, behind one prompt |
+| `lib\Common.ps1` | Shared helpers: the data folder and Options, the groups, the repo helpers the settings export and the probe share (`Find-Repos`, `Get-RepoState`), Your files' folders (`Get-UserFolders`), the Wi-Fi networks (`Export-WifiNetworks`, `Add-WifiNetworks`), the printers list, user MCP servers, and the `Hopover Backups` folder Back up suggests in a synced folder, which Restore searches too (`Get-SyncedBackupFolder`, `Get-DropboxFolders`) |
+| `lib\Server.ps1`, `lib\Jobs.ps1` | The localhost page server, and the jobs it runs in the background with their progress events: Back up and the scan before it, Check I'm ready, Open and Restore; a job's steps that need administrator rights run in `Invoke-AdminSteps.ps1`, behind one prompt |
+| `lib\Ready.ps1` | The Ready check's rules, which `Test-WipeReady.ps1` and **Check I'm ready** share, and the view the page judges again as drives are marked wiped |
+| `lib\Probe.ps1` | The Windows system probe, the only way the Ready check reads this PC (drives, synced folders, the cloud backup service, repos, installer USBs), and Back up's suggested places to save (`Get-SavePlaces`) |
 | `lib\Picker.ps1` | Windows' own dialogs behind **Choose…** and **Choose file…** on Hopover's page, opened in front of the browser |
 | `lib\Todo.ps1` | The to-do list a Restore leaves on Hopover's page, with the unpacked copy it deletes on **I'm done** |
 | `lib\Backup.ps1`, `lib\7zip.json`, `lib\7zr-license.txt` | The Backup module (make, test, find and unpack Backups, check there's room for one, copy one to a second place and test it there, and leave Hopover and `START HERE.txt` beside it), the pinned 7-Zip it uses, and the licence notice for the `7zr.exe` the release zip carries beside them |
@@ -486,9 +569,21 @@ Hopover is free software under the [GNU Affero General Public License v3.0](LICE
 | `linux\` | `restore-linux.sh`, `restore_linux.py`, `backup.py` (the Backup module on Linux: find, test, unpack and make), `apps.py` (finds the apps on a Linux PC by their menu launchers, each with its catalog key; `python3 linux/apps.py` prints them), `export_settings.py` (the developer settings on a Linux PC, redacted as `Export-Settings.ps1` redacts them, and the secret environment variables your shell's startup files and `environment.d` files export, listed by name only: `python3 linux/export_settings.py --out <folder>`; `--secrets-dir <folder>` also keeps their values and the originals of the redacted files there), `extras.py` (a Linux PC's dev folders, the repos' local files and uncommitted changes, and Docker's named volumes, archived as `Backup-Extras.ps1` archives them, and your `.ssh` with `--include app-ssh`; `--list-only` lists them with their sizes; `--data <folder>` leaves out what that data folder's plan turns off), `hopover_server.py` (the page's server on Linux), `scan.py` (the look through this PC before a Back up: `python3 linux/scan.py --destination <folder>`), `plan.py` (the restore plan on Linux: a scan's items in the Linux restore's steps, the groups, and what a Back up leaves out), `backup_job.py` (a Back up from the page: `python3 linux/backup_job.py --destination <folder>` asks for its password twice), `restore_job.py` (a Restore from the page), `jobs.py` and `todo.py` (its jobs and to-do list), `bootstrap.sh` (what `hopover.sh` and `restore-linux.sh` share), and `tests\` |
 | `config.example.json` | Every option with its default; the starting point for `data\config.json` |
 | `CHECKLIST.md` | The step-by-step wipe and reinstall checklist |
+| `GLOSSARY.md` | The words Hopover uses, each with its meaning and the words to avoid |
 | `tests\` | Pester tests for the Windows scripts, `api-cases.json` (the page API's request and response cases, which every Hopover server must pass; `linux/tests/test_api.py` runs them on Linux), `Invoke-PowerShellChecks.ps1` (parse, lint, test), and `page\` (`node --test tests/page/` clicks through the Windows page in headless Microsoft Edge, against a scratch Hopover and a fixture Backup) |
+| `.github\` | CI and the release workflow, and `build-release-zip.sh`, which builds and checks the release zip (the tool as `git archive` gives it, with the pinned `7zr.exe` added) |
 | `pyproject.toml`, `uv.lock`, `PSScriptAnalyzerSettings.psd1` | Pinned lint and format tools for development (the tool itself needs none) |
 | `CHANGELOG.md`, `changelog.d\`, `VERSION` | Release notes, stamped when each change merges, and the release line |
 | `AGENTS.md`, `CLAUDE.md`, `docs\`, `scripts\`, `.agents\`, `.claude\` | Guidance, settings, decisions and scripts for coding agents working on this repo |
 | `LICENSE` | AGPL-3.0 |
 | `data\` | Your data folder, usually its own private repo (not part of this repo) |
+
+### Keeping it current
+
+Rerun `Catalog-InstalledApps.ps1` and `Export-Settings.ps1` after installing apps or changing settings, then commit the data folder. `git diff` there shows what changed since you last ran them. New apps and settings are restored by default; open `Show-RestorePlan.ps1` to untick any.
+
+## License
+
+Copyright (C) 2026 Jerry Holland
+
+Hopover is free software under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). You may use, change and share it, including commercially, as long as you keep this copyright notice and the license, and release anything you build from it, with its source, under the same license. That includes a modified version you let others use over a network.

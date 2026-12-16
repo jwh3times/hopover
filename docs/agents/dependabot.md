@@ -27,7 +27,7 @@ install step, and move by hand, together.
 
 `.github/workflows/ci.yml` runs four jobs, all required on `main`: `windows` (sets up uv, whose Python
 runs `linux/backup.py` in `tests/Backup.Tests.ps1`, installs the two modules, then `tests/Invoke-PowerShellChecks.ps1` in Windows PowerShell 5.1 and in PowerShell 7,
-then the page test, `node --test tests/page/`, in headless Edge on the Node in `.nvmrc`, uploading its screenshots with `actions/upload-artifact` on a failure),
+then the page test, `node --test tests/page/`, in headless Edge on the Node in `.nvmrc`, uploading its screenshots, page text and server side (`<name>-server`) with `actions/upload-artifact` on a failure),
 `linux` (the distro's `7zip` package, then `uv sync --frozen`, `ruff check`, `ruff format --check`, shellcheck, `bash -n` and
 `python -m unittest discover -s linux/tests` on Python 3.15 from `.python-version`, a release zip built and checked
 with `.github/build-release-zip.sh`, and the unit tests again on 3.10, the floor), `changelog`

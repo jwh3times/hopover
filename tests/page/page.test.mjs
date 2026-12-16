@@ -2,7 +2,9 @@
 // that Start-PageServer.ps1 starts with the API tests' stand-ins and a fixture Backup. Clicks only
 // by the text a user sees, and fails on any script error the page throws. On a failure it saves a
 // screenshot and the page's text to HOPOVER_PAGE_ARTIFACTS (default: hopover-page in the temp
-// folder). Windows only; skipped where there's no Edge, except in CI, where that fails.
+// folder), and the server's side in <name>-server there: GET /api/state as state.json, every
+// job's record and events, the copy markers, todo.json and the logs. Windows only; skipped where
+// there's no Edge, except in CI, where that fails.
 //   node --test tests/page/
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
