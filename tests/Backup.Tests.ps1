@@ -772,6 +772,9 @@ Describe 'Get-BackupSearchPlaces in the synced folders Back up suggests' {
         New-Item -ItemType Directory -Path (Join-Path $env:LOCALAPPDATA 'Dropbox'), $dropbox -Force | Out-Null
         $info = [ordered]@{ personal = [ordered]@{ path = $dropbox; host = 1 } } | ConvertTo-Json -Depth 3
         [IO.File]::WriteAllText((Join-Path $env:LOCALAPPDATA 'Dropbox\info.json'), $info)
+        # A damaged info.json in the other place Dropbox may keep it stops nothing.
+        New-Item -ItemType Directory -Path (Join-Path $env:APPDATA 'Dropbox') -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $env:APPDATA 'Dropbox\info.json'), '{ not json')
         $drives = @((New-SearchDrive 'C:\' 'Windows'), (New-SearchDrive 'Q:\' 'Google Drive'), (New-SearchDrive 'G:\' 'STICK' 'Removable'))
         try { $places = @(Get-BackupSearchPlaces -Drives $drives) } finally { $env:LOCALAPPDATA = $savedLocal; $env:APPDATA = $savedRoaming }
         function Get-Depth([string]$Path) { @($places | Where-Object { $_.Path.TrimEnd('\') -eq $Path.TrimEnd('\') } | ForEach-Object Depth) }
@@ -785,7 +788,7 @@ Describe 'Get-BackupSearchPlaces in the synced folders Back up suggests' {
         Get-Depth (Join-Path $dropbox 'Hopover Backups') | Should -Be @(1)
     }
 
-    It 'still looks at the root and the Hopover folder of every drive it is given, and nowhere else on them' {
+    It 'still looks at the root and the Hopover folder of every drive it is given, and in My Drive only on a Google Drive drive' {
         foreach ($root in 'C:\', 'Q:\', 'G:\') {
             Get-Depth $root | Should -Be @(0)
             Get-Depth ($root + 'Hopover') | Should -Be @(1)

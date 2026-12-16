@@ -578,14 +578,9 @@ function Get-BackupSearchPlaces([string]$StartedFrom, [object[]]$Drives = [IO.Dr
         & $add $root 0
         # Path text, not Join-Path: Windows PowerShell 5.1's refuses a drive that isn't there.
         & $add ($root.TrimEnd('\') + '\Hopover') 1
-        if ([string]$d.VolumeLabel -eq 'Google Drive') { & $add ($root.TrimEnd('\') + "\$GoogleMyDrive\$SyncedBackupFolder") 1 }
+        if ([string]$d.VolumeLabel -eq $GoogleDriveLabel) { & $add (Get-SyncedBackupFolder 'google-drive' $root) 1 }
     }
-    foreach ($base in @($env:LOCALAPPDATA, $env:APPDATA) | Where-Object { $_ }) {
-        $info = Read-JsonFile (Join-Path $base 'Dropbox\info.json')
-        foreach ($account in @($info.PSObject.Properties | Where-Object { $_.Value.path })) {
-            & $add (([string]$account.Value.path).TrimEnd('\') + "\$SyncedBackupFolder") 1
-        }
-    }
+    foreach ($p in @(Get-DropboxFolders)) { & $add (Get-SyncedBackupFolder 'dropbox' $p) 1 }
     # DoNotVerify: PowerShell 7's .NET returns nothing for these folders when they don't exist,
     # where 5.1's returns their path; Find-Backup skips a missing folder either way.
     & $add ([Environment]::GetFolderPath('Desktop', 'DoNotVerify')) 2

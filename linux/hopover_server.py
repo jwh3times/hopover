@@ -140,8 +140,8 @@ def download_folder(home):
 
 def search_places(started_from, root="/"):
     """Where Restore looks for Backups without the user browsing, each with how many folders down,
-    as lib/Backup.ps1's Get-BackupSearchPlaces does on Windows: each mounted drive's top folder and
-    its Hopover folder, the Downloads folder, and Hopover's own folder and the one it is in
+    as lib/Backup.ps1's Get-BackupSearchPlaces does on Windows (which also looks in the synced
+    folders' Hopover Backups folders): each mounted drive's top folder and its Hopover folder, the Downloads folder, and Hopover's own folder and the one it is in
     (Hopover is written beside a Backup)."""
     home = Path(os.path.expanduser("~"))
     started = Path(started_from)

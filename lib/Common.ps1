@@ -245,10 +245,26 @@ function Get-StepGroup([string]$Step) {
     return $null
 }
 
-# The folder Back up suggests in a synced folder, which Restore searches too; and the folder of
-# Google Drive's drive it goes in, since Google Drive refuses a folder at the drive's top level.
+# The folder Back up suggests in a synced folder, which Restore searches too; Google Drive's drive,
+# known by its label, refuses a folder at its top level, so there it goes in My Drive.
 $SyncedBackupFolder = 'Hopover Backups'
+$GoogleDriveLabel = 'Google Drive'
 $GoogleMyDrive = 'My Drive'
+function Get-SyncedBackupFolder([string]$Service, [string]$Path) {
+    # Path text, not Join-Path: Windows PowerShell 5.1's refuses a drive that isn't there.
+    $folder = $Path.TrimEnd('\')
+    if ($Service -eq 'google-drive' -and $folder -match '^[A-Za-z]:$') { $folder += "\$GoogleMyDrive" }
+    return "$folder\$SyncedBackupFolder"
+}
+
+# Each Dropbox account's folder, from Dropbox's own info.json in LOCALAPPDATA or APPDATA. A file that
+# isn't JSON gives none, so a damaged one never stops the probe or Restore's search.
+function Get-DropboxFolders {
+    foreach ($base in @($env:LOCALAPPDATA, $env:APPDATA) | Where-Object { $_ }) {
+        try { $info = Read-JsonFile (Join-Path $base 'Dropbox\info.json') } catch { continue }
+        foreach ($account in @($info.PSObject.Properties | Where-Object { $_.Value.path })) { [string]$account.Value.path }
+    }
+}
 
 # Your files (GLOSSARY.md): the user's own folders, in the order the page shows them, each with
 # where this account keeps it. Windows tracks them as Known Folders, which follow a move to another
