@@ -159,7 +159,7 @@ Describe 'Get-SavePlaces' {
 
     It 'lists removable drives, then synced folders, then the other internal drives, each with its free space' {
         $places = @(Get-SavePlaces -Probe $Probe -Options @{})
-        @($places | ForEach-Object path) | Should -Be @('G:\', 'H:\', 'C:\Users\someone\OneDrive\Hopover Backups', 'Q:\Hopover Backups', 'D:\', 'S:\')
+        @($places | ForEach-Object path) | Should -Be @('G:\', 'H:\', 'C:\Users\someone\OneDrive\Hopover Backups', 'Q:\My Drive\Hopover Backups', 'D:\', 'S:\')
         @($places | ForEach-Object kind) | Should -Be @('removable', 'removable', 'synced', 'synced', 'drive', 'drive')
         $places[0].label | Should -Be 'STICK'
         $places[0].freeBytes | Should -Be ([long]30GB)
@@ -168,6 +168,9 @@ Describe 'Get-SavePlaces' {
         $places[2].freeBytes | Should -Be ([long]80GB) -Because 'a synced folder fills the drive it is on before it uploads'
         $places[2].fileSystem | Should -Be 'NTFS'
         $places[3].freeBytes | Should -Be ([long]15GB)
+        $places[3].fileSystem | Should -Be 'FAT32'
+        $places[3].label | Should -Be 'My Drive' -Because 'Google Drive refuses a folder beside My Drive, at its drive''s top level'
+        $places[2].label | Should -Be 'OneDrive'
         $places[4].label | Should -Be 'Data'
     }
 
