@@ -534,8 +534,9 @@ Describe 'Passwords and keys from this PC' {
         Set-Content -LiteralPath (Join-Path $p 'dev\notes.txt') -Value 'not a secret' -Encoding ASCII
         $repo = Join-Path $p 'dev\proj'
         git -C $repo init -q 2>$null | Out-Null
-        Set-Content -LiteralPath (Join-Path $repo '.gitignore') -Value '.env' -Encoding ASCII
-        Set-Content -LiteralPath (Join-Path $repo '.env') -Value "API_KEY=$($Planted.dotenv)" -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $repo '.gitignore') -Value '.env*' -Encoding ASCII
+        $localName = '.env.' + [char]0x65E5 + [char]0x672C
+        Set-Content -LiteralPath (Join-Path $repo $localName) -Value "API_KEY=$($Planted.dotenv)" -Encoding ASCII
         $envFile = Join-Path $p 'environment.json'
         Set-Content -LiteralPath $envFile -Encoding ASCII -Value (ConvertTo-Json -Depth 4 -InputObject ([ordered]@{
             User = [ordered]@{ HOPOVER_API_TOKEN = $Planted.env; EDITOR = 'notepad'; Path = 'C:\Tools' }; Machine = [ordered]@{} }))
@@ -580,7 +581,9 @@ Describe 'Passwords and keys from this PC' {
             foreach ($zip in @(Get-ChildItem -LiteralPath $copy -Recurse -File -Filter *.zip)) {
                 $into = "$($zip.FullName).contents"
                 New-Item -ItemType Directory -Path $into | Out-Null
-                & (Join-Path $env:SystemRoot 'System32\tar.exe') -x -f $zip.FullName -C $into
+                # tar can skip a planted value solely because its file name isn't ASCII.
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                [IO.Compression.ZipFile]::ExtractToDirectory($zip.FullName, $into)
             }
             $texts = @(Get-ChildItem -LiteralPath $copy -Recurse -File -Force | Where-Object Extension -NE '.zip' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) })
             return @(foreach ($k in @($Values.Keys)) { if (@($texts | Where-Object { $_.Contains($Values[$k]) }).Count) { $k } })

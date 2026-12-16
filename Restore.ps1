@@ -307,9 +307,13 @@ function Get-ExtrasItems {
 # archive as "listed": a dry run of one previews restoring those too, and a real run never would.
 $ArchivedStatus = if ($DryRun) { @('ok', 'PARTIAL', 'listed') } else { @('ok', 'PARTIAL') }
 
-# Extracts an extras archive without overwriting existing files (-k).
-function Expand-Extra([string]$Zip, [string]$Into) {
+# File lists use the same Unicode ZIP reader as Your files. Keep tar for whole folders and patches.
+function Expand-Extra([string]$Zip, [string]$Into, [switch]$FileList) {
     return (Invoke-Change "extract $(Split-Path -Leaf $Zip) -> $Into" {
+        if ($FileList) {
+            [void](Expand-FolderZip $Zip $Into)
+            return
+        }
         & $Tar -x -k -f $Zip -C $Into 2>&1 | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] -and $_.ToString() -notmatch 'File exists|Already exists' } |
             Select-Object -First 3 | ForEach-Object { Write-Host "    tar: $_" -ForegroundColor Yellow }
     })
@@ -566,7 +570,7 @@ $StepList = @(
             continue
         }
         if (-not $DryRun) { New-Item -ItemType Directory -Path $DevRoot -Force -ErrorAction SilentlyContinue | Out-Null }
-        if (Expand-Extra $zip $DevRoot) { $n++ }
+        if (Expand-Extra $zip $DevRoot -FileList) { $n++ }
     }
     "restored $n archive(s)" } }
 
@@ -713,7 +717,7 @@ $StepList = @(
         $into   = if ($i.Kind -eq 'folder') { Split-Path -Parent $target } else { $target }
         if ($into -match '^[A-Za-z]:$') { $into += '\' }
         if (-not (Test-Path -LiteralPath $into)) { $waiting += "$($i.Name) (needs $into)"; $waitingNames += $i.Name; continue }
-        if (Expand-Extra (Join-Path $Extras $i.File) $into) { $done += $i.Name }
+        if (Expand-Extra (Join-Path $Extras $i.File) $into -FileList:($i.Kind -eq 'files')) { $done += $i.Name }
     }
     if ($waiting.Count) {
         Add-Todo 'todo-app-data-waiting' @{ items = @($waitingNames); elevated = $IsAdmin } "App data waiting on the app or drive: $($waiting -join ', '). Install it (or open it once), then restore again." -Finish
