@@ -107,7 +107,8 @@ one that released nothing.
   a field or the service account's access to the Hopover vault is missing. One that fails at
   "Build the site for the latest release" with "No SITE_URL variable" needs the site's address
   in the `site` environment's `SITE_URL`. One that fails at "Deploy to Cloudflare Workers" with
-  an authentication error has a token without Account > Workers Scripts > Edit.
+  an authentication error has a token without Account > Workers Scripts > Edit, or without
+  Zone > Workers Routes > Edit on `hopover.dev`, which the Custom Domains need.
 - **The stamp commit runs no workflow.** Its `[skip ci]` keeps CI and `Release` off it, so its
   CodeQL analysis is the only run it shows. The website deploys from the release run's `site` job,
   never from a push of its own.

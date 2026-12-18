@@ -97,7 +97,13 @@ test('the Worker serves the folder the workflow builds, as static assets only', 
     .split('\n').filter((line) => !/^\s*\/\//.test(line)).join('\n'));
   assert.equal(path.resolve(import.meta.dirname, config.assets.directory), path.join(import.meta.dirname, 'dist'));
   assert.equal(config.main, undefined, 'assets only: no Worker script');
-  assert.equal(config.workers_dev, true);
+  assert.equal(config.workers_dev, false, "workers.dev is off: the account's subdomain is personal");
+  assert.equal(config.preview_urls, false);
+  const domains = config.routes.filter((r) => r.custom_domain).map((r) => r.pattern);
+  assert.deepEqual(domains, ['hopover.dev', 'www.hopover.dev']);
+  assert.ok(config.routes.every((r) => r.custom_domain), 'only Custom Domains, no routes in front of another origin');
+  const readme = fs.readFileSync(path.join(import.meta.dirname, '..', 'README.md'), 'utf8');
+  assert.match(readme, /\[Hopover's website\]\(https:\/\/hopover\.dev\)/, "the README's Get Hopover links to the Worker's domain");
   const workflow = fs.readFileSync(path.join(import.meta.dirname, '..', '.github', 'workflows', 'site.yml'), 'utf8');
   assert.match(workflow, /node site\/build\.mjs [^\n]*--out site\/dist\b/);
   assert.match(workflow, /command: deploy --config site\/wrangler\.jsonc\b/);

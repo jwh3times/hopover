@@ -1,13 +1,14 @@
 name: Website
 
 # Builds the website in site/ for the latest GitHub Release and deploys it to Cloudflare Workers, as
-# a Worker that serves only static assets (site/wrangler.jsonc).
+# a Worker that serves only static assets (site/wrangler.jsonc) on hopover.dev and www.hopover.dev.
 # release.yml calls it after each release, so the Download button always fetches the newest
 # hopover-<version>.zip (Releases made with GITHUB_TOKEN start no other workflow, so a `release`
 # trigger here would never fire); run it by hand to redeploy without a release.
 #
 # Its secrets live in 1Password's Hopover vault, item "Cloudflare deploy": `credential` (an API
-# token with Account > Workers Scripts > Edit) and `account id`. The job reads them with
+# token with Account > Workers Scripts > Edit, and Zone > Workers Routes > Edit on hopover.dev for
+# the Custom Domains) and `account id`. The job reads them with
 # 1password/load-secrets-action and a service account whose token, OP_SERVICE_ACCOUNT_TOKEN, is the
 # one secret in the `site` environment, which only main can deploy to. Without that token the job
 # says so and deploys nothing, as in a fork. The site's own address, for its canonical and
