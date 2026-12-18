@@ -1,18 +1,17 @@
 name: Website
 
-# Builds the website in site/ for the latest GitHub Release and deploys it to Cloudflare Pages.
+# Builds the website in site/ for the latest GitHub Release and deploys it to Cloudflare Workers, as
+# a Worker that serves only static assets (site/wrangler.jsonc).
 # release.yml calls it after each release, so the Download button always fetches the newest
 # hopover-<version>.zip (Releases made with GITHUB_TOKEN start no other workflow, so a `release`
 # trigger here would never fire); run it by hand to redeploy without a release.
 #
-# Its secrets live in 1Password's Hopover vault, item "Cloudflare Pages deploy": `credential` (an
-# API token with Account > Cloudflare Pages > Edit) and `account id`. The job reads them with
+# Its secrets live in 1Password's Hopover vault, item "Cloudflare deploy": `credential` (an API
+# token with Account > Workers Scripts > Edit) and `account id`. The job reads them with
 # 1password/load-secrets-action and a service account whose token, OP_SERVICE_ACCOUNT_TOKEN, is the
 # one secret in the `site` environment, which only main can deploy to. Without that token the job
-# says so and deploys nothing, as in a fork. The Pages project is the
-# CLOUDFLARE_PAGES_PROJECT variable (default `hopover`), made on the first deploy when it isn't there,
-# and the site's own address, for its canonical and link-preview URLs, is the SITE_URL variable
-# (default https://<project>.pages.dev).
+# says so and deploys nothing, as in a fork. The site's own address, for its canonical and
+# link-preview URLs, is the `site` environment's SITE_URL variable, which the build needs.
 
 on:
   workflow_call:
@@ -32,9 +31,6 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      deployments: write # GitHub Deployments for each Pages deploy
-    env:
-      PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'hopover' }}
     steps:
       - name: Check for the 1Password service account
         id: secrets
@@ -55,8 +51,8 @@ jobs:
         uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          CLOUDFLARE_API_TOKEN: op://Hopover/Cloudflare Pages deploy/credential
-          CLOUDFLARE_ACCOUNT_ID: op://Hopover/Cloudflare Pages deploy/account id
+          CLOUDFLARE_API_TOKEN: op://Hopover/Cloudflare deploy/credential
+          CLOUDFLARE_ACCOUNT_ID: op://Hopover/Cloudflare deploy/account id
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.secrets.outputs.ready == 'true'
@@ -74,36 +70,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SITE_URL: ${{ vars.SITE_URL }}
         run: |
+          if [ -z "$SITE_URL" ]; then
+            echo "::error::No SITE_URL variable in the site environment: set it to the site's address."
+            exit 1
+          fi
           gh release view --repo "$GITHUB_REPOSITORY" --json tagName,publishedAt,url,assets > "$RUNNER_TEMP/release.json"
-          node site/build.mjs --release "$RUNNER_TEMP/release.json" --out "$RUNNER_TEMP/site" \
-            --site-url "${SITE_URL:-https://${PROJECT}.pages.dev}" | tee -a "$GITHUB_STEP_SUMMARY"
+          node site/build.mjs --release "$RUNNER_TEMP/release.json" --out site/dist \
+            --site-url "$SITE_URL" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # Pages refuses a deploy to a project that isn't there, so the first deploy makes it, with
-      # main as its production branch.
-      - name: Make the Pages project if it isn't there
-        if: steps.secrets.outputs.ready == 'true'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ steps.op.outputs.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ steps.op.outputs.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          api="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects"
-          status=$(curl -sS -o "$RUNNER_TEMP/project.json" -w '%{http_code}' \
-            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "${api}/${PROJECT}")
-          case "$status" in
-            200) echo "Pages project ${PROJECT} is there." ;;
-            404)
-              curl -sSf -o /dev/null -X POST -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
-                -H 'Content-Type: application/json' \
-                --data "{\"name\":\"${PROJECT}\",\"production_branch\":\"main\"}" "$api"
-              echo "Made Pages project ${PROJECT}." | tee -a "$GITHUB_STEP_SUMMARY" ;;
-            *) echo "::error::Cloudflare answered ${status} for Pages project ${PROJECT}."; exit 1 ;;
-          esac
-
-      - name: Deploy to Cloudflare Pages
+      - name: Deploy to Cloudflare Workers
+        id: deploy
         if: steps.secrets.outputs.ready == 'true'
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           apiToken: ${{ steps.op.outputs.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ steps.op.outputs.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy ${{ runner.temp }}/site --project-name=${{ env.PROJECT }} --branch=main --commit-dirty=true
-          gitHubToken: ${{ github.token }}
+          command: deploy --config site/wrangler.jsonc
+
+      - name: Say where it deployed
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          DEPLOYED: ${{ steps.deploy.outputs.deployment-url }}
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: echo "Deployed to ${DEPLOYED:-the Worker} for ${SITE_URL}." | tee -a "$GITHUB_STEP_SUMMARY"

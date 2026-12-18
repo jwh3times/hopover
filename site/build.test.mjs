@@ -62,16 +62,45 @@ test('builds the real page with the release in it and every local file it links 
     const css = fs.readFileSync(path.join(out, 'style.css'), 'utf8');
     for (const [, ref] of css.matchAll(/url\("(\/[^"]+)"\)/g)) assert.ok(fs.existsSync(path.join(out, ref.slice(1))), `${ref} is in the built site`);
     for (const f of ['_headers', 'site.webmanifest', 'fonts/OFL-DMSans.txt', 'fonts/OFL-DMMono.txt']) assert.ok(fs.existsSync(path.join(out, f)), f);
-    for (const f of ['build.mjs', 'build.test.mjs', 'partials']) assert.ok(!fs.existsSync(path.join(out, f)), `${f} stays out of the site`);
+    for (const f of ['build.mjs', 'build.test.mjs', 'partials', 'wrangler.jsonc']) assert.ok(!fs.existsSync(path.join(out, f)), `${f} stays out of the site`);
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
   }
 });
 
-test('refuses a site URL that is not https', () => {
+test('refuses a site URL that is missing or not https', () => {
   const out = path.join(os.tmpdir(), `hopover-site-never-${process.pid}`);
   assert.throws(() => build({ release: release(), out, siteUrl: 'http://hopover.example' }), /not an https:\/\//);
+  assert.throws(() => build({ release: release(), out }), /site URL is required/);
+  assert.throws(() => build({ release: release(), out, siteUrl: '' }), /site URL is required/);
   assert.ok(!fs.existsSync(out), 'nothing is built');
+});
+
+// The Worker serves site/dist: the workflow builds there, inside site/, so a second build must not
+// copy the first one into itself.
+test('builds into dist inside the site folder, again and again', () => {
+  const src = scratch();
+  try {
+    fs.cpSync(import.meta.dirname, src, { recursive: true, filter: (f) => path.basename(f) !== 'dist' });
+    const out = path.join(src, 'dist');
+    build({ release: release(), out, siteUrl: 'https://hopover.example', src });
+    build({ release: release(), out, siteUrl: 'https://hopover.example', src });
+    assert.ok(fs.existsSync(path.join(out, 'index.html')));
+    assert.ok(!fs.existsSync(path.join(out, 'dist')), 'the build folder is not copied into itself');
+  } finally {
+    fs.rmSync(src, { recursive: true, force: true });
+  }
+});
+
+test('the Worker serves the folder the workflow builds, as static assets only', () => {
+  const config = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'wrangler.jsonc'), 'utf8')
+    .split('\n').filter((line) => !/^\s*\/\//.test(line)).join('\n'));
+  assert.equal(path.resolve(import.meta.dirname, config.assets.directory), path.join(import.meta.dirname, 'dist'));
+  assert.equal(config.main, undefined, 'assets only: no Worker script');
+  assert.equal(config.workers_dev, true);
+  const workflow = fs.readFileSync(path.join(import.meta.dirname, '..', '.github', 'workflows', 'site.yml'), 'utf8');
+  assert.match(workflow, /node site\/build\.mjs [^\n]*--out site\/dist\b/);
+  assert.match(workflow, /command: deploy --config site\/wrangler\.jsonc\b/);
 });
 
 // The mark's one source is ui/favicon.svg; the site keeps its own copies of it.

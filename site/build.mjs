@@ -1,12 +1,15 @@
-// Builds the Hopover website into a folder Cloudflare Pages serves as it is.
+// Builds the Hopover website into a folder that a Cloudflare Worker serves as static assets.
 //
 //   gh release view --repo jwh3times/hopover --json tagName,publishedAt,url,assets > release.json
-//   node site/build.mjs --release release.json --out dist [--site-url https://hopover.pages.dev]
+//   node site/build.mjs --release release.json --out site/dist --site-url https://<the site's address>
 //
+// The site's address goes in its canonical and link-preview URLs. It has no default: a wrong one
+// sends a shared link's preview to another site.
 // The page (site/index.html) is a template: {{name}} placeholders take the latest release's version,
 // its zip's address and size, and the release date, so the Download button fetches the zip itself
 // with no script on the page and no call to GitHub's API. {{> name}} inlines site/partials/<name>.svg.
-// Everything else in site/ is copied beside it, except this script, its tests and the partials.
+// Everything else in site/ is copied beside it, except this script, its tests, the partials, the
+// Worker's config and the build folder.
 // The build fails rather than publish a page with a placeholder left in it.
 
 import fs from 'node:fs';
@@ -15,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO = 'https://github.com/jwh3times/hopover';
-const SKIP = new Set(['build.mjs', 'build.test.mjs', 'index.html', 'partials']);
+const SKIP = new Set(['build.mjs', 'build.test.mjs', 'index.html', 'partials', 'wrangler.jsonc', 'dist']);
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
   'October', 'November', 'December'];
 
@@ -62,7 +65,8 @@ export function render(template, values, partials = {}) {
   return page;
 }
 
-export function build({ release, out, siteUrl = 'https://hopover.pages.dev', src = HERE }) {
+export function build({ release, out, siteUrl, src = HERE }) {
+  if (!siteUrl) throw new Error('the site URL is required: the address the site is served at');
   if (!/^https:\/\/[a-z0-9.-]+(\/[^\s"'<>]*)?$/i.test(siteUrl)) throw new Error(`site URL ${siteUrl} is not an https:// address`);
   const values = { ...readRelease(release), siteUrl: siteUrl.replace(/\/$/, ''), repoUrl: REPO, year: new Date().getUTCFullYear() };
   const partialsDir = path.join(src, 'partials');
@@ -82,10 +86,10 @@ export function build({ release, out, siteUrl = 'https://hopover.pages.dev', src
 function args(argv) {
   const a = {};
   for (let i = 0; i < argv.length; i += 2) {
-    if (!argv[i].startsWith('--') || argv[i + 1] === undefined) throw new Error(`usage: node site/build.mjs --release <release.json> --out <folder> [--site-url <url>]`);
+    if (!argv[i].startsWith('--') || argv[i + 1] === undefined) throw new Error(`usage: node site/build.mjs --release <release.json> --out <folder> --site-url <url>`);
     a[argv[i].slice(2)] = argv[i + 1];
   }
-  if (!a.release || !a.out) throw new Error('--release and --out are required');
+  if (!a.release || !a.out || !a['site-url']) throw new Error('--release, --out and --site-url are required');
   return a;
 }
 
@@ -93,7 +97,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     const a = args(process.argv.slice(2));
     const release = JSON.parse(fs.readFileSync(a.release, 'utf8'));
-    const v = build({ release, out: a.out, siteUrl: a['site-url'] || undefined });
+    const v = build({ release, out: a.out, siteUrl: a['site-url'] });
     console.log(`Built the site for Hopover ${v.version} (${v.zipName}, ${v.zipSize}, ${v.date}) in ${a.out}`);
   } catch (e) {
     console.error(`site/build.mjs: ${e.message}`);
