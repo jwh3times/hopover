@@ -12,8 +12,8 @@ name) 112 px.
 
 - [`ui/favicon.svg`](../../ui/favicon.svg) is the mark's one source for the app: the page carries it
   inline as its favicon and in its header, and `ui/icons/Render-Icons.ps1` renders the PNG set and
-  `favicon.ico` from it (`tests/Icons.Tests.ps1` holds all three to it). In a dark theme the tile
-  turns Sky and the hare Midnight.
+  `favicon.ico` from it (`tests/Icons.Tests.ps1` holds the page's two copies to it and checks the
+  renders' sizes). In a dark theme the tile turns Sky and the hare Midnight.
 - [`identity/`](identity/) holds the lockups and the mark on its own, each in four settings:
   `primary` (pale surfaces), `reverse` (dark surfaces), `ink` (one colour) and `white` (on Leap).
   Use `mark-primary.svg` for avatars.
@@ -40,7 +40,7 @@ control, and `--border` for decorative lines only.
 
 The app stays offline on system fonts (Segoe UI, Cascadia Mono) at a 1.45 line height. Campaigns and
 the website use DM Sans and DM Mono. Space by 4, 8, 12, 16, 24 or 32 px; round controls by 6 px and
-panels by 12 px.
+panels by 12 px (the page's cards, forms, groups, tables and dialogs; its message boxes take 8 px).
 
 [`interface/`](interface/) holds 16 line icons on a 24 px grid with rounded 1.9 px strokes, drawn in
 `currentColor`. Pair each with visible text, hide it from screen readers (`aria-hidden="true"`), keep
@@ -56,4 +56,5 @@ passwords or sign-ins carried over. A Backup made on Linux covers less than one 
 so where it matters.
 
 [`campaign/`](campaign/) also has the README banner, the social card (link previews) and the GitHub
-preview (the repository's social preview image, uploaded in its settings).
+preview (the image for the repository's social preview, which is set in GitHub's repository
+settings, not from a file here).

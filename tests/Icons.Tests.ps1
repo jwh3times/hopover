@@ -1,6 +1,6 @@
 # Pester 6 tests for the Hopover mark: ui\favicon.svg is its one source, the page carries it inline
-# (its Content-Security-Policy allows only data: images), and ui\icons\Render-Icons.ps1 renders
-# the PNG set and favicon.ico from it.
+# as its favicon (its Content-Security-Policy allows only data: images) and in its header, and
+# ui\icons\Render-Icons.ps1 renders the PNG set and favicon.ico from it.
 
 BeforeAll {
     $root = Split-Path -Parent $PSScriptRoot

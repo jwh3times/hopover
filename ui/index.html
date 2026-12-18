@@ -74,7 +74,7 @@ main h2 { font-size: 20px; margin: 0; font-weight: 600; }
 .toolbar input[type=search] { flex: 1; min-width: 180px; max-width: 360px; padding: 6px 10px; border: 1px solid var(--muted); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
 .toolbar label { color: var(--muted); display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 
-.group { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; margin: 12px 0; overflow: hidden; }
+.group { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; margin: 12px 0; overflow: hidden; }
 .group.off { opacity: .55; }
 .group-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .group-head h4 { margin: 0; font-size: 13.5px; font-weight: 600; flex: 1; }
@@ -104,7 +104,7 @@ main h2 { font-size: 20px; margin: 0; font-weight: 600; }
 .home h3 .hint { color: var(--muted); font-weight: 400; font-size: 13px; }
 .empty { color: var(--faint); padding: 10px 12px; }
 
-table.summary { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+table.summary { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 table.summary th, table.summary td { text-align: left; padding: 7px 10px; border-top: 1px solid var(--border); vertical-align: top; }
 table.summary th { border-top: 0; font-size: 12px; color: var(--muted); font-weight: 600; background: var(--hover); }
 table.summary td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -116,7 +116,7 @@ table.summary tr.link:hover td { background: var(--hover); }
 .steps-help ol { margin: 6px 0; padding-left: 22px; }
 
 .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 20; display: flex; align-items: center; justify-content: center; padding: 16px; }
-.modal { background: var(--panel); border-radius: 10px; box-shadow: var(--shadow); width: min(1100px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
+.modal { background: var(--panel); border-radius: 12px; box-shadow: var(--shadow); width: min(1100px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
 .modal-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
 .modal-head h3 { margin: 0; font-size: 14.5px; flex: 1; overflow-wrap: anywhere; }
 .modal-body { overflow: auto; padding: 14px 18px; }
@@ -138,13 +138,13 @@ table.summary tr.link:hover td { background: var(--hover); }
 .home { max-width: 860px; margin: 0 auto; padding: 28px 24px 60px; }
 .home h2 { font-size: 22px; margin: 0 0 4px; font-weight: 600; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin: 18px 0; }
-.card { display: flex; flex-direction: column; justify-content: flex-start; text-align: left; background: var(--panel); border: 1px solid var(--muted); border-radius: 10px; padding: 16px 18px; cursor: pointer; }
+.card { display: flex; flex-direction: column; justify-content: flex-start; text-align: left; background: var(--panel); border: 1px solid var(--muted); border-radius: 12px; padding: 16px 18px; cursor: pointer; }
 .card:hover { border-color: var(--accent); }
 .card svg.icon { display: block; width: 28px; height: 28px; color: var(--accent); margin-bottom: 10px; }
 .card strong { display: block; font-size: 17px; margin-bottom: 6px; }
 .card span { color: var(--muted); }
 .home .btn.primary { min-height: 44px; padding: 8px 18px; }
-.form { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
+.form { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 16px 0; }
 .field { margin: 0 0 16px; }
 .field > label { display: block; font-weight: 600; margin-bottom: 4px; }
 .field .hint { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
