@@ -22,6 +22,16 @@ Describe 'The page''s favicon' {
         $page.Contains("<link rel=`"icon`" type=`"image/svg+xml`" href=`"data:image/svg+xml,$inline`">") | Should -BeTrue -Because 'the page carries the source as it is, one line, # escaped'
     }
 
+    It 'is the mark the header shows, tile corner and hare' {
+        $page = Get-Content -LiteralPath (Join-Path $root 'ui\index.html') -Raw
+        $page -match '<svg class="logo"[^>]*><rect [^>]*rx="([^"]+)"/><path [^>]*\bd="([^"]+)"/></svg>' | Should -BeTrue -Because 'the header carries the mark as an inline svg.logo'
+        $corner, $hare = $Matches[1], $Matches[2]
+        $source -match "<rect class='t'[^>]*rx='([^']+)'" | Should -BeTrue
+        $corner | Should -Be $Matches[1]
+        $source -match "<path class='f'[^>]*\bd='([^']+)'" | Should -BeTrue
+        $hare | Should -Be $Matches[1]
+    }
+
     It 'has a source that needs no escaping but #' {
         $source | Should -Not -Match '["%]' -Because 'a double quote would end the href, and a % would start an escape'
         $source | Should -Match 'prefers-color-scheme:dark' -Because 'the mark switches with the theme'

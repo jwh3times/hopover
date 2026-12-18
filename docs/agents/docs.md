@@ -39,6 +39,13 @@
   `VERSION` file.
 - `GLOSSARY.md`: the project's language, one tight definition per term with the words to avoid,
   and no implementation detail. Update when a term is settled or renamed while designing a change.
+- `docs/brand/README.md`: the brand in short (the mark, the colours, type and spacing, the line
+  icons, the words) and where each lives in the repository, beside the kit's own files (the guide
+  PDF, the identity and interface SVGs, the tokens and the campaign images). Update when the mark
+  (`ui/favicon.svg`), the page's colour variables or `ICONS` in `ui/index.html` change, or a
+  campaign image is replaced.
+- `docs/brand/campaign/copy.md`: the brand kit's campaign copy and editorial notes, as the kit
+  wrote them. `frozen`: a new kit replaces it whole.
 - `docs/adr/*.md`: architecture decision records, one decision each with the reason it was made.
   When to add one, its format, and what to do when the code moves on from one follow the shared
   `domain-modeling` skill's `.agents/skills/domain-modeling/ADR-FORMAT.md`. The `status:` front
