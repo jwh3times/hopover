@@ -36,6 +36,7 @@
 - Repo root: `node scripts/lint-agent-neutrality.mjs`.
 - Repo root: `node scripts/check-docs.mjs`.
 - Repo root: `node --test "scripts/*.test.mjs"`, only when `scripts/` changed.
+- Repo root: `node --test site/`, only when `site/` changed (the website builds for a release).
 
 The PowerShell entries need Windows for 5.1, and PSScriptAnalyzer 1.25.0 and Pester 6.2.0
 installed in each edition (`tests/Invoke-PowerShellChecks.ps1`). CI runs every entry: the `windows`

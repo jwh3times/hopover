@@ -166,3 +166,7 @@ jobs:
 
       - name: Script tests
         run: node --test "scripts/*.test.mjs"
+
+      # The website builds for a release, with every file it links to, and no placeholder left.
+      - name: Website tests
+        run: node --test site/

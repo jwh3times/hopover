@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hopover: fresh install, familiar PC</title>
+<meta name="description" content="Back up your Windows PC’s apps, settings and files, check the Backup before you wipe, and restore onto a fresh Windows or Linux install. Free and open source.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#254feb">
+<link rel="canonical" href="{{siteUrl}}/">
+<link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/img/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="preload" href="/fonts/dm-sans-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Hopover">
+<meta property="og:title" content="Fresh install. Familiar PC.">
+<meta property="og:description" content="Back up your setup, check your Backup before you wipe, then restore on a fresh Windows or Linux install.">
+<meta property="og:url" content="{{siteUrl}}/">
+<meta property="og:image" content="{{siteUrl}}/img/social-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Hopover. Fresh install. Familiar PC. A folder, app tiles and a settings gear arc between two desktop computers above a portable drive.">
+<meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="/" aria-label="Hopover home">{{> lockup}}</a>
+    <nav aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#linux">Moving to Linux</a>
+      <a href="#get">Get started</a>
+      <a href="{{repoUrl}}">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <h1>Fresh install.<br><span class="accent">Familiar PC.</span></h1>
+        <p class="lead">Bring your setup to a fresh install of Windows or Linux. Hopover lets you choose what to save, check that your Backup opens and review what will come back on the new install.</p>
+        <div class="actions">
+          <a class="button primary" href="{{zipUrl}}">{{> icon-restore}}<span>Download Hopover {{version}}</span></a>
+          <a class="button" href="{{repoUrl}}/blob/HEAD/CHECKLIST.md">Read the reinstall checklist</a>
+        </div>
+        <p class="fineprint">For Windows 10 and 11, and Linux with apt, dnf or pacman. One {{zipSize}} zip, released <time datetime="{{isoDate}}">{{date}}</time>. Free and open source. <a href="{{releaseUrl}}">What’s new</a></p>
+      </div>
+      <div class="art">
+        <img src="/img/hopover-studio.jpg" width="960" height="960" alt="A folder, app tiles and a settings gear arc between two desktop computers above a portable drive.">
+      </div>
+    </div>
+  </section>
+
+  <section id="how" class="band">
+    <div class="wrap">
+      <h2>Three steps, one page</h2>
+      <p class="section-lead">Hopover runs in your browser, on your own PC. Everything happens behind three buttons.</p>
+      <ol class="steps">
+        <li class="card">
+          {{> icon-back-up}}
+          <h3>Back up</h3>
+          <p>On the old PC, choose what to keep: apps, your files, settings, games and developer tools, each with its size. Hopover saves them in one encrypted Backup on a drive you’ll keep, and can save a tested second copy to your cloud folder.</p>
+        </li>
+        <li class="card">
+          {{> icon-ready}}
+          <h3>Check I’m ready</h3>
+          <p>Before you wipe, Hopover opens every copy of your Backup with your password and checks it isn’t on the drive you’re about to erase. It shows a result for each check, and says <strong>Ready to wipe</strong> only when every one passes.</p>
+        </li>
+        <li class="card">
+          {{> icon-restore}}
+          <h3>Restore</h3>
+          <p>On the new install, Hopover finds your Backup, lets you review what comes back, then installs your apps and puts your settings and files in place. What only you can do waits on a to-do list.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="wrap split">
+    <div>
+      <h2>Before you erase a drive</h2>
+      <p>A Backup on the drive you’re about to wipe won’t help you later. Choose <strong>Check I’m ready</strong> to test your copies with your password and see what needs attention.</p>
+      <p class="muted">A single pass never means the whole PC is ready: each copy, each drive and each thing to confirm gets its own result.</p>
+    </div>
+    <ul class="results" aria-label="Example results">
+      <li class="result passed">{{> icon-passed}}<strong>Copy opened</strong><span>The password worked on the USB copy.</span></li>
+      <li class="result review">{{> icon-warning}}<strong>Review the plan</strong><span>Some apps have no Linux match.</span></li>
+      <li class="result blocked">{{> icon-blocked}}<strong>Stop here</strong><span>Move a copy off the drive you plan to wipe.</span></li>
+    </ul>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <h2>What comes with you</h2>
+      <p class="section-lead">From a Windows PC. Turn off anything you’d rather leave behind.</p>
+      <ul class="features">
+        <li>{{> icon-apps}}<div><h3>Apps</h3><p>Reinstalled from winget on Windows, or from the closest Linux package.</p></div></li>
+        <li>{{> icon-folder}}<div><h3>Your files</h3><p>Documents, Desktop, Pictures and the rest, back in their places. Synced folders can stay in the cloud.</p></div></li>
+        <li>{{> icon-settings}}<div><h3>Settings</h3><p>Windows and app settings, browser bookmarks and extension lists, and Wi-Fi networks. Printers go on your to-do list.</p></div></li>
+        <li>{{> icon-games}}<div><h3>Games</h3><p>Game settings and add-ons Hopover knows, and Steam’s userdata if you include it, each with its size.</p></div></li>
+        <li>{{> icon-developer}}<div><h3>Developer setup</h3><p>Git, VS Code, your repos’ local files, Docker volumes and SSH keys.</p></div></li>
+        <li>{{> icon-lock}}<div><h3>Passwords and keys</h3><p>Only inside the encrypted Backup, and only if you include them.</p></div></li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="linux" class="wrap split">
+    <div>
+      <h2>Switching from Windows to Linux?</h2>
+      <p>Hopover looks for packages that match your Windows apps. Review the matches and alternatives before you install.</p>
+      <p class="muted">It restores onto Ubuntu, Debian, Linux Mint, Pop!_OS, Fedora, Arch, CachyOS and other apt, dnf or pacman distros. Apps with no Linux version are listed with alternatives, so you can choose.</p>
+    </div>
+    <div class="panel">
+      <h3>Backing up a Linux PC</h3>
+      <p>Hopover backs up a Linux PC from the same page: its apps, their settings and your developer setup. That covers less than a Backup from Windows, and Check I’m ready isn’t on Linux yet.</p>
+    </div>
+  </section>
+
+  <section id="get" class="band">
+    <div class="wrap">
+      <h2>Get started</h2>
+      <div class="get">
+        <div class="panel">
+          <h3>{{> icon-pc}}On Windows</h3>
+          <ol>
+            <li><a href="{{zipUrl}}">Download {{zipName}}</a> and unzip it.</li>
+            <li>Double-click <code>Hopover.cmd</code>. Hopover opens in your browser. Nothing to install: Windows PowerShell, which runs it, is built in.</li>
+            <li>Click <strong>Back up</strong>.</li>
+          </ol>
+        </div>
+        <div class="panel">
+          <h3>{{> icon-drive}}On Linux</h3>
+          <ol>
+            <li><a href="{{zipUrl}}">Download {{zipName}}</a> and unzip it.</li>
+            <li>Open a terminal and paste one line, with the path of the Hopover folder:
+              <pre><code>bash "/media/$USER/USB/Hopover/hopover.sh"</code></pre>
+              Run it as yourself, not with sudo. It asks for your password once and opens Hopover in your browser.</li>
+          </ol>
+        </div>
+      </div>
+      <p class="muted center">On the new PC, Hopover is already beside your Backup, with a <code>START HERE.txt</code>, so the restore can start from that drive with no network.</p>
+    </div>
+  </section>
+
+  <section class="wrap split">
+    <div>
+      <h2>Yours, on your PC</h2>
+      <ul class="plain">
+        <li>No account, and nothing sent anywhere: Hopover’s page is served only to your PC, behind a token that changes every run.</li>
+        <li>Your Backup is one file, encrypted with your password. Write the password down somewhere else: a forgotten one can’t be recovered.</li>
+        <li>Free and open source, under the GNU AGPL.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>What it won’t do</h2>
+      <ul class="plain">
+        <li>It isn’t a disk image: it brings back your apps, settings and files onto a clean install.</li>
+        <li>It doesn’t carry sign-ins, saved sessions or browser cookies. You sign in again.</li>
+        <li>Not every app has a Linux version. Hopover tells you which, and what to try instead.</li>
+        <li>macOS and Windows on ARM aren’t supported yet.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="cta">
+    <div class="wrap">
+      <h2>Before your next reinstall</h2>
+      <a class="button primary" href="{{zipUrl}}">{{> icon-restore}}<span>Download Hopover {{version}}</span></a>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-row">
+    <a class="brand small" href="/" aria-label="Hopover home">{{> lockup}}</a>
+    <nav aria-label="Footer">
+      <a href="{{repoUrl}}">Source on GitHub</a>
+      <a href="{{repoUrl}}/releases">All releases</a>
+      <a href="{{repoUrl}}/blob/HEAD/CHECKLIST.md">Reinstall checklist</a>
+      <a href="{{repoUrl}}/blob/HEAD/LICENSE">Licence (AGPL-3.0)</a>
+    </nav>
+    <p class="muted">Set in DM Sans and DM Mono, under the <a href="/fonts/OFL-DMSans.txt">SIL Open Font License</a>.</p>
+  </div>
+</footer>
+</body>
+</html>

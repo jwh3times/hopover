@@ -73,7 +73,7 @@ problems = []
 for want in ("lib/7zr.exe", "lib/7zr-license.txt", "lib/7zip.json", "lib/Backup.ps1", "Hopover.cmd", "hopover.sh"):
     if top + want not in names:
         problems.append("missing " + top + want)
-left_out = (".agents/", ".claude/", ".github/", "docs/", "tests/", "linux/tests/", "scripts/",
+left_out = (".agents/", ".claude/", ".github/", "docs/", "tests/", "linux/tests/", "scripts/", "site/",
             "changelog.d/", "AGENTS.md", "CLAUDE.md", ".gitattributes", ".gitignore")
 for name in names:
     if not name.startswith(top):

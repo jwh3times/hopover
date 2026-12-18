@@ -570,6 +570,7 @@ To keep the data somewhere else, pass `-DataDir <folder>` to any script, or set 
 | `config.example.json` | Every option with its default; the starting point for `data\config.json` |
 | `CHECKLIST.md` | The step-by-step wipe and reinstall checklist |
 | `GLOSSARY.md` | The words Hopover uses, each with its meaning and the words to avoid |
+| `site\` | The website that offers the latest release's zip, built by `site/build.mjs` for each release and deployed to Cloudflare Pages by `.github/workflows/site.yml` |
 | `tests\` | Pester tests for the Windows scripts, `api-cases.json` (the page API's request and response cases, which every Hopover server must pass; `linux/tests/test_api.py` runs them on Linux), `Invoke-PowerShellChecks.ps1` (parse, lint, test), and `page\` (`node --test tests/page/` clicks through the Windows page in headless Microsoft Edge, against a scratch Hopover and a fixture Backup) |
 | `.github\` | CI and the release workflow, and `build-release-zip.sh`, which builds and checks the release zip (the tool as `git archive` gives it, with the pinned `7zr.exe` added) |
 | `pyproject.toml`, `uv.lock`, `PSScriptAnalyzerSettings.psd1` | Pinned lint and format tools for development (the tool itself needs none) |
