@@ -1,4 +1,4 @@
-# Cloudflare Pages response headers. The page runs no script and loads nothing from elsewhere.
+# Response headers for the Worker's static assets. The page runs no script and loads nothing from elsewhere.
 /*
   Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff

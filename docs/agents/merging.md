@@ -83,7 +83,7 @@ as the release App's bot, tags the merge commit, creates the GitHub Release and 
 Confirm with
 `git tag --points-at <merge commit>`: the tag is on the merge, not on `main`'s new tip. Its `site`
 job (`Website`, `.github/workflows/site.yml`) then builds the website from `main`'s `site/` for the
-newest Release and deploys it to Cloudflare Pages; it runs after every `tag` that succeeds, even
+newest Release and deploys it as a Cloudflare Worker; it runs after every `tag` that succeeds, even
 one that released nothing.
 
 - **A run that ends "main moved during this run" is not a failure**: the run queued behind it
@@ -103,8 +103,12 @@ one that released nothing.
   newest Release. A `site` job that ends with the notice "No OP_SERVICE_ACCOUNT_TOKEN in the site
   environment" passed and deployed nothing: the `site` environment lacks the 1Password service
   account's token. One that fails at "Load the Cloudflare token from 1Password" reached 1Password
-  and could not read `op://Hopover/Cloudflare Pages deploy/credential` or `account id`: the item,
-  a field or the service account's access to the Hopover vault is missing.
+  and could not read `op://Hopover/Cloudflare deploy/credential` or `account id`: the item,
+  a field or the service account's access to the Hopover vault is missing. One that fails at
+  "Build the site for the latest release" with "No SITE_URL variable" needs the site's address
+  in the `site` environment's `SITE_URL`. One that fails at "Deploy to Cloudflare Workers" with
+  an authentication error has a token without Account > Workers Scripts > Edit, or without
+  Zone > Workers Routes > Edit on `hopover.dev`, which the Custom Domains need.
 - **The stamp commit runs no workflow.** Its `[skip ci]` keeps CI and `Release` off it, so its
   CodeQL analysis is the only run it shows. The website deploys from the release run's `site` job,
   never from a push of its own.
@@ -116,4 +120,4 @@ one that released nothing.
 ## Deploys
 
 none: a merge starts only the release workflow's own run, whose jobs cover the tag, the GitHub
-Release and its zip (`tag`) and the website's deploy to Cloudflare Pages (`site`).
+Release and its zip (`tag`) and the website's deploy to its Cloudflare Worker (`site`).
