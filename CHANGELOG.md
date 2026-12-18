@@ -14,6 +14,13 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.26.8] - 2026-12-18
+
+### Changed
+
+- The website's deploy reads its Cloudflare token and account ID from 1Password's Hopover vault,
+  through a service account, instead of keeping them as GitHub secrets.
+
 ## [0.26.7] - 2026-12-18
 
 ### Added
