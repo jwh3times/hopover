@@ -100,9 +100,11 @@ one that released nothing.
 - **A run whose `site` job fails has still released.** The tag, the stamp commit and the Release
   are out; only the website still offers the previous zip. Fix the cause, then re-run the failed
   job, or run `Website` by hand (`gh workflow run site.yml --ref main`), which deploys for the
-  newest Release. A `site` job that ends with the notice "No CLOUDFLARE_API_TOKEN or
-  CLOUDFLARE_ACCOUNT_ID in the site environment" passed and deployed nothing: the `site`
-  environment lacks its secrets.
+  newest Release. A `site` job that ends with the notice "No OP_SERVICE_ACCOUNT_TOKEN in the site
+  environment" passed and deployed nothing: the `site` environment lacks the 1Password service
+  account's token. One that fails at "Load the Cloudflare token from 1Password" reached 1Password
+  and could not read `op://Hopover/Cloudflare Pages deploy/credential` or `account id`: the item,
+  a field or the service account's access to the Hopover vault is missing.
 - **The stamp commit runs no workflow.** Its `[skip ci]` keeps CI and `Release` off it, so its
   CodeQL analysis is the only run it shows. The website deploys from the release run's `site` job,
   never from a push of its own.

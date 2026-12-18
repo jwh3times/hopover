@@ -34,7 +34,8 @@ with `.github/build-release-zip.sh`, and the unit tests again on 3.10, the floor
 (`node scripts/check-changelog.mjs`) and `agents` (the repository scripts, and the website's build tests, `node --test site/`, on the Node in `.nvmrc`).
 `release.yml` runs on a push to `main` and stamps, tags and releases each merge, then calls
 `site.yml`, which builds the website in `site/` (`site/build.mjs`, on the Node in `.nvmrc`) and
-deploys it to Cloudflare Pages with `cloudflare/wrangler-action`. No pull request runs `site.yml`,
+deploys it to Cloudflare Pages with `cloudflare/wrangler-action`, reading the Cloudflare token from
+1Password with `1password/load-secrets-action`. No pull request runs `site.yml`,
 so a bump to an action it uses first runs in the release after its merge (the `agents` job's
 `node --test site/` tests only the build).
 
@@ -80,7 +81,10 @@ so a bump to an action it uses first runs in the release after its merge (the `a
   `ref: main`, `token`), `actions/setup-node` (`node-version-file: .nvmrc`),
   `actions/upload-artifact` (`name`, `path`, `if-no-files-found: ignore`), `astral-sh/setup-uv`
   (none: uv reads `.python-version`), `actions/create-github-app-token` (`client-id`,
-  `private-key`, `permission-contents: write`) and `cloudflare/wrangler-action` (`apiToken`,
+  `private-key`, `permission-contents: write`), `cloudflare/wrangler-action` (`apiToken`,
   `accountId`, `command`, `gitHubToken`; its `command` runs `pages deploy` with
   `--project-name`, `--branch` and `--commit-dirty`, so a major that moves Wrangler's own major
-  can also break that command).
+  can also break that command) and `1password/load-secrets-action` (no `with:` inputs: its `env`
+  carries `OP_SERVICE_ACCOUNT_TOKEN` and the `op://` references, and its outputs, one per
+  reference's variable name, carry the values; a major that changes outputs to environment
+  variables by default breaks the deploy).
