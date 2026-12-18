@@ -31,8 +31,12 @@ then the page test, `node --test tests/page/`, in headless Edge on the Node in `
 `linux` (the distro's `7zip` package, then `uv sync --frozen`, `ruff check`, `ruff format --check`, shellcheck, `bash -n` and
 `python -m unittest discover -s linux/tests` on Python 3.15 from `.python-version`, a release zip built and checked
 with `.github/build-release-zip.sh`, and the unit tests again on 3.10, the floor), `changelog`
-(`node scripts/check-changelog.mjs`) and `agents` (the repository scripts on the Node in `.nvmrc`).
-`release.yml` runs on a push to `main` and stamps, tags and releases each merge.
+(`node scripts/check-changelog.mjs`) and `agents` (the repository scripts, and the website's build tests, `node --test site/`, on the Node in `.nvmrc`).
+`release.yml` runs on a push to `main` and stamps, tags and releases each merge, then calls
+`site.yml`, which builds the website in `site/` (`site/build.mjs`, on the Node in `.nvmrc`) and
+deploys it to Cloudflare Pages with `cloudflare/wrangler-action`. No pull request runs `site.yml`,
+so a bump to an action it uses first runs in the release after its merge (the `agents` job's
+`node --test site/` tests only the build).
 
 ## Review triggers
 
@@ -53,7 +57,7 @@ with `.github/build-release-zip.sh`, and the unit tests again on 3.10, the floor
   `target-version = "py310"`, the ignores with their reasons).
 - The Python in `linux/` (`restore_linux.py`, `hopover_server.py` and the modules beside them), `linux/tests/`, and
   the shell scripts: `hopover.sh`, `linux/restore-linux.sh`, `linux/bootstrap.sh`, `linux/tests/check-hopover-sh.sh` and `.github/build-release-zip.sh`.
-- The `with:` inputs in `ci.yml` and `release.yml`.
+- The `with:` inputs in `ci.yml`, `release.yml` and `site.yml`.
 
 ## Grounding facts
 
@@ -75,5 +79,8 @@ with `.github/build-release-zip.sh`, and the unit tests again on 3.10, the floor
   reaches a `with:` input; name the step. The inputs in use: `actions/checkout` (`fetch-depth: 0`,
   `ref: main`, `token`), `actions/setup-node` (`node-version-file: .nvmrc`),
   `actions/upload-artifact` (`name`, `path`, `if-no-files-found: ignore`), `astral-sh/setup-uv`
-  (none: uv reads `.python-version`) and `actions/create-github-app-token` (`client-id`,
-  `private-key`, `permission-contents: write`).
+  (none: uv reads `.python-version`), `actions/create-github-app-token` (`client-id`,
+  `private-key`, `permission-contents: write`) and `cloudflare/wrangler-action` (`apiToken`,
+  `accountId`, `command`, `gitHubToken`; its `command` runs `pages deploy` with
+  `--project-name`, `--branch` and `--commit-dirty`, so a major that moves Wrangler's own major
+  can also break that command).

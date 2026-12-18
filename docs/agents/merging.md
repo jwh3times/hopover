@@ -46,7 +46,7 @@ section of its own, and a merge that conflicts means the branch needs `main` fir
   `gh pr view` nor GraphQL says why. Query the PR's head ref:
   `gh api "repos/jwh3times/hopover/code-scanning/alerts?ref=refs/pull/<N>/head&state=open"`. A job
   with no `permissions:` of its own, in a workflow with no top-level block, raises
-  `actions/missing-workflow-permissions`; both workflows set one, so a new workflow needs it too.
+  `actions/missing-workflow-permissions`; every workflow sets one, so a new workflow needs it too.
 - **CodeQL judges data by its key's name, test fixtures included.** A Python test fixture that
   read a list from a JSON key named `SecretNames` and wrote it back to a file raised a high
   `py/clear-text-storage-sensitive-data` alert, though the values were only variable names, and
@@ -81,10 +81,13 @@ merge, `--limit 1` can return the previous one. Its `tag` job stamps the merge's
 `7zr.exe` the tag's `lib/7zip.json` pins (`.github/build-release-zip.sh`), pushes the stamp commit
 as the release App's bot, tags the merge commit, creates the GitHub Release and attaches the zip.
 Confirm with
-`git tag --points-at <merge commit>`: the tag is on the merge, not on `main`'s new tip.
+`git tag --points-at <merge commit>`: the tag is on the merge, not on `main`'s new tip. Its `site`
+job (`Website`, `.github/workflows/site.yml`) then builds the website from `main`'s `site/` for the
+newest Release and deploys it to Cloudflare Pages; it runs after every `tag` that succeeds, even
+one that released nothing.
 
 - **A run that ends "main moved during this run" is not a failure**: the run queued behind it
-  releases both merges. Any other failed run leaves its merges untagged until a later run succeeds,
+  releases both merges. Any other failed `tag` job leaves its merges untagged until a later run succeeds,
   so re-run it once the cause is fixed.
 - **A run that fails building the zip has pushed nothing.** A `build-release-zip:` error, such as a
   downloaded `7zr.exe` whose SHA-256 isn't the pinned one, stops the run before any tag or stamp
@@ -94,8 +97,15 @@ Confirm with
   on this repository is gone. A stamp push rejected with `GH013` means a rule the App cannot
   bypass now applies to `main`: `main`'s protection lives only in rulesets, with the App as the
   `Main branch rules` bypass actor.
+- **A run whose `site` job fails has still released.** The tag, the stamp commit and the Release
+  are out; only the website still offers the previous zip. Fix the cause, then re-run the failed
+  job, or run `Website` by hand (`gh workflow run site.yml --ref main`), which deploys for the
+  newest Release. A `site` job that ends with the notice "No CLOUDFLARE_API_TOKEN or
+  CLOUDFLARE_ACCOUNT_ID in the site environment" passed and deployed nothing: the `site`
+  environment lacks its secrets.
 - **The stamp commit runs no workflow.** Its `[skip ci]` keeps CI and `Release` off it, so its
-  CodeQL analysis is the only run it shows. Nothing deploys from `main`.
+  CodeQL analysis is the only run it shows. The website deploys from the release run's `site` job,
+  never from a push of its own.
 
 ## Release workflow
 
@@ -103,5 +113,5 @@ Confirm with
 
 ## Deploys
 
-none: nothing deploys from `main`; the release workflow's own run (the tag, the GitHub Release
-and its zip) is what a merge starts.
+none: a merge starts only the release workflow's own run, whose jobs cover the tag, the GitHub
+Release and its zip (`tag`) and the website's deploy to Cloudflare Pages (`site`).
