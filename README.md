@@ -1,6 +1,8 @@
 # Hopover
 
-**Hop your setup over to a fresh install.** Hopover makes one Backup of a Windows PC's apps, settings and files before you reinstall, then puts them back with as little hand work as possible:
+![Hopover. Fresh install. Familiar PC.](docs/brand/campaign/readme-banner.png)
+
+**Fresh install. Familiar PC.** Hopover makes one Backup of a Windows PC's apps, settings and files before you reinstall, then puts them back with as little hand work as possible:
 
 - **onto a fresh Windows install**, or
 - **onto Linux** (Ubuntu, Debian, Linux Mint, Pop!_OS, Fedora, Arch, CachyOS and other apt, dnf or pacman distros), translating your Windows apps into the closest Linux packages.
@@ -564,7 +566,8 @@ To keep the data somewhere else, pass `-DataDir <folder>` to any script, or set 
 | `lib\Plan.ps1` | The restore plan: every item a restore would put back, with its size and group, the groups found and turning them off, what a Back up leaves out and how big the rest is, and the plan's part of the page API that both page servers share |
 | `lib\version.txt` | A placeholder that `git archive` fills with the tag, so a release zip records its version in each Backup's `hopover.json` (a clone asks `git describe` instead; the `Hopover` folder beside a Backup has the version written in) |
 | `ui\index.html` | The page `Hopover.ps1`, `Show-RestorePlan.ps1` and, on Linux, `linux/hopover_server.py` serve |
-| `ui\favicon.svg`, `ui\icons\` | The Hopover mark, which the page carries inline as its favicon, and the PNG set and `favicon.ico` rendered from it |
+| `ui\favicon.svg`, `ui\icons\` | The Hopover mark (the hare), which the page carries inline as its favicon and in its header, and the PNG set and `favicon.ico` rendered from it |
+| `docs\brand\` | The brand: its guide, the mark's lockups, the line icons, the colour tokens and the campaign images and copy ([docs/brand/README.md](docs/brand/README.md)) |
 | `catalog\` | App-data locations, the groups of a Backup, and the Linux translation tables |
 | `linux\` | `restore-linux.sh`, `restore_linux.py`, `backup.py` (the Backup module on Linux: find, test, unpack and make), `apps.py` (finds the apps on a Linux PC by their menu launchers, each with its catalog key; `python3 linux/apps.py` prints them), `export_settings.py` (the developer settings on a Linux PC, redacted as `Export-Settings.ps1` redacts them, and the secret environment variables your shell's startup files and `environment.d` files export, listed by name only: `python3 linux/export_settings.py --out <folder>`; `--secrets-dir <folder>` also keeps their values and the originals of the redacted files there), `extras.py` (a Linux PC's dev folders, the repos' local files and uncommitted changes, and Docker's named volumes, archived as `Backup-Extras.ps1` archives them, and your `.ssh` with `--include app-ssh`; `--list-only` lists them with their sizes; `--data <folder>` leaves out what that data folder's plan turns off), `hopover_server.py` (the page's server on Linux), `scan.py` (the look through this PC before a Back up: `python3 linux/scan.py --destination <folder>`), `plan.py` (the restore plan on Linux: a scan's items in the Linux restore's steps, the groups, and what a Back up leaves out), `backup_job.py` (a Back up from the page: `python3 linux/backup_job.py --destination <folder>` asks for its password twice), `restore_job.py` (a Restore from the page), `jobs.py` and `todo.py` (its jobs and to-do list), `bootstrap.sh` (what `hopover.sh` and `restore-linux.sh` share), and `tests\` |
 | `config.example.json` | Every option with its default; the starting point for `data\config.json` |

@@ -1,6 +1,6 @@
 # Pester 6 tests for the Hopover mark: ui\favicon.svg is its one source, the page carries it inline
-# (its Content-Security-Policy allows only data: images), and ui\icons\Render-Icons.ps1 renders
-# the PNG set and favicon.ico from it.
+# as its favicon (its Content-Security-Policy allows only data: images) and in its header, and
+# ui\icons\Render-Icons.ps1 renders the PNG set and favicon.ico from it.
 
 BeforeAll {
     $root = Split-Path -Parent $PSScriptRoot
@@ -20,6 +20,16 @@ Describe 'The page''s favicon' {
         $page = Get-Content -LiteralPath (Join-Path $root 'ui\index.html') -Raw
         $inline = (($source -replace '>\s+<', '><').Trim()).Replace('#', '%23')
         $page.Contains("<link rel=`"icon`" type=`"image/svg+xml`" href=`"data:image/svg+xml,$inline`">") | Should -BeTrue -Because 'the page carries the source as it is, one line, # escaped'
+    }
+
+    It 'is the mark the header shows, tile corner and hare' {
+        $page = Get-Content -LiteralPath (Join-Path $root 'ui\index.html') -Raw
+        $page -match '<svg class="logo"[^>]*><rect [^>]*rx="([^"]+)"/><path [^>]*\bd="([^"]+)"/></svg>' | Should -BeTrue -Because 'the header carries the mark as an inline svg.logo'
+        $corner, $hare = $Matches[1], $Matches[2]
+        $source -match "<rect class='t'[^>]*rx='([^']+)'" | Should -BeTrue
+        $corner | Should -Be $Matches[1]
+        $source -match "<path class='f'[^>]*\bd='([^']+)'" | Should -BeTrue
+        $hare | Should -Be $Matches[1]
     }
 
     It 'has a source that needs no escaping but #' {
