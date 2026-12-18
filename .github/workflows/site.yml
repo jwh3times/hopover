@@ -5,9 +5,11 @@ name: Website
 # hopover-<version>.zip (Releases made with GITHUB_TOKEN start no other workflow, so a `release`
 # trigger here would never fire); run it by hand to redeploy without a release.
 #
-# Its secrets live in the `site` environment, which only main can deploy to: CLOUDFLARE_API_TOKEN
-# (an API token with Account > Cloudflare Pages > Edit) and CLOUDFLARE_ACCOUNT_ID. Without the
-# token the job says so and deploys nothing, as in a fork. The Pages project is the
+# Its secrets live in 1Password's Hopover vault, item "Cloudflare Pages deploy": `credential` (an
+# API token with Account > Cloudflare Pages > Edit) and `account id`. The job reads them with
+# 1password/load-secrets-action and a service account whose token, OP_SERVICE_ACCOUNT_TOKEN, is the
+# one secret in the `site` environment, which only main can deploy to. Without that token the job
+# says so and deploys nothing, as in a fork. The Pages project is the
 # CLOUDFLARE_PAGES_PROJECT variable (default `hopover`), made on the first deploy when it isn't there,
 # and the site's own address, for its canonical and link-preview URLs, is the SITE_URL variable
 # (default https://<project>.pages.dev).
@@ -32,19 +34,29 @@ jobs:
       contents: read
       deployments: write # GitHub Deployments for each Pages deploy
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'hopover' }}
     steps:
-      - name: Check the Cloudflare secrets
+      - name: Check for the 1Password service account
         id: secrets
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::notice::No CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID in the site environment; the website is not deployed."
+          if [ -z "$OP_SERVICE_ACCOUNT_TOKEN" ]; then
+            echo "::notice::No OP_SERVICE_ACCOUNT_TOKEN in the site environment; the website is not deployed."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
+
+      # The values come back as masked step outputs, so only the steps that name them see them.
+      - name: Load the Cloudflare token from 1Password
+        id: op
+        if: steps.secrets.outputs.ready == 'true'
+        uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          CLOUDFLARE_API_TOKEN: op://Hopover/Cloudflare Pages deploy/credential
+          CLOUDFLARE_ACCOUNT_ID: op://Hopover/Cloudflare Pages deploy/account id
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.secrets.outputs.ready == 'true'
@@ -70,6 +82,9 @@ jobs:
       # main as its production branch.
       - name: Make the Pages project if it isn't there
         if: steps.secrets.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ steps.op.outputs.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ steps.op.outputs.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           api="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects"
           status=$(curl -sS -o "$RUNNER_TEMP/project.json" -w '%{http_code}' \
@@ -88,7 +103,7 @@ jobs:
         if: steps.secrets.outputs.ready == 'true'
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          apiToken: ${{ steps.op.outputs.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ steps.op.outputs.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy ${{ runner.temp }}/site --project-name=${{ env.PROJECT }} --branch=main --commit-dirty=true
           gitHubToken: ${{ github.token }}

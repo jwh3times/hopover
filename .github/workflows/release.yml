@@ -127,7 +127,7 @@ jobs:
           done < "$RUNNER_TEMP/tags.txt"
 
   # The website offers the newest Release's zip, so it is rebuilt and deployed after each run
-  # (site.yml; it deploys nothing until the `site` environment has its Cloudflare secrets).
+  # (site.yml; it deploys nothing until the `site` environment has its 1Password service account).
   site:
     name: Website
     needs: tag
