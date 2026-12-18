@@ -4,7 +4,7 @@ name: Release
 # v<major>.<minor>.<build> (`Scheme: stamp-on-tag`, docs/adr/0001-stamp-changelog-on-tag.md), then
 # creates a GitHub Release with the tool attached as hopover-<version>.zip, built by
 # .github/build-release-zip.sh with the pinned 7zr.exe in lib/, so a PC with no network yet can
-# open a Backup. Nothing deploys: people clone the repository or download that zip.
+# open a Backup. People clone the repository or download that zip, from the website `site` deploys.
 #
 # `tag` runs `scripts/stamp-changelog.mjs`, which walks main's first-parent history back to the
 # newest three-part tag and, for each untagged merge, oldest first, builds its dated CHANGELOG.md
@@ -19,6 +19,8 @@ name: Release
 # and its private key the RELEASE_APP_PRIVATE_KEY secret, both in the `release` environment, which
 # only main can deploy to, so no other branch's workflow can mint a token that bypasses its
 # ruleset. `[skip ci]` keeps the stamp commit from starting CI or this workflow.
+#
+# `site` then deploys the website for the newest Release (site.yml).
 
 on:
   push:
@@ -123,3 +125,14 @@ jobs:
               --notes-file "$RUNNER_TEMP/notes/${tag}.md"
             echo "- \`${tag}\` on \`${sha}\`" >> "$GITHUB_STEP_SUMMARY"
           done < "$RUNNER_TEMP/tags.txt"
+
+  # The website offers the newest Release's zip, so it is rebuilt and deployed after each run
+  # (site.yml; it deploys nothing until the `site` environment has its Cloudflare secrets).
+  site:
+    name: Website
+    needs: tag
+    permissions:
+      contents: read
+      deployments: write
+    uses: ./.github/workflows/site.yml
+    secrets: inherit

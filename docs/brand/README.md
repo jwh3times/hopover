@@ -14,6 +14,9 @@ name) 112 px.
   inline as its favicon and in its header, and `ui/icons/Render-Icons.ps1` renders the PNG set and
   `favicon.ico` from it (`tests/Icons.Tests.ps1` holds the page's two copies to it and checks the
   renders' sizes). In a dark theme the tile turns Sky and the hare Midnight.
+- The website keeps its own copies in [`site/img/`](../../site/img/) (its favicon, and the app's
+  renders) and its lockup in [`site/partials/lockup.svg`](../../site/partials/lockup.svg);
+  `site/build.test.mjs` holds them to `ui/favicon.svg`.
 - [`identity/`](identity/) holds the lockups and the mark on its own, each in four settings:
   `primary` (pale surfaces), `reverse` (dark surfaces), `ink` (one colour) and `white` (on Leap).
   Use `mark-primary.svg` for avatars.

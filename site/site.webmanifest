@@ -1,0 +1,11 @@
+{
+  "name": "Hopover",
+  "short_name": "Hopover",
+  "theme_color": "#254feb",
+  "background_color": "#f5f7fc",
+  "icons": [
+    { "src": "/img/hopover-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/img/hopover-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/img/maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

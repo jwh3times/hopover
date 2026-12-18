@@ -25,6 +25,7 @@
 /linux/tests                  export-ignore
 /pyproject.toml               export-ignore
 /scripts                      export-ignore
+/site                         export-ignore
 /skills-lock.json             export-ignore
 /tests                        export-ignore
 /ui/icons/Render-Icons.ps1    export-ignore

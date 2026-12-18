@@ -36,12 +36,13 @@
 - Repo root: `node scripts/lint-agent-neutrality.mjs`.
 - Repo root: `node scripts/check-docs.mjs`.
 - Repo root: `node --test "scripts/*.test.mjs"`, only when `scripts/` changed.
+- Repo root: `node --test site/`, only when `site/` changed (the website builds for a release).
 
 The PowerShell entries need Windows for 5.1, and PSScriptAnalyzer 1.25.0 and Pester 6.2.0
 installed in each edition (`tests/Invoke-PowerShellChecks.ps1`). CI runs every entry: the `windows`
 job the two PowerShell ones and then the page test (on the Node in `.nvmrc`, uploading its
 screenshots, page text and server side as the `hopover-page` artifact on a failure), the `linux` job the uv, ruff, shellcheck and unittest ones, and the
-`agents` job the repo-root scripts on every run, the script tests included. The `changelog` job runs
+`agents` job the repo-root scripts on every run, the script tests and the website tests included. The `changelog` job runs
 the `Changelog check` on every pull request, Dependabot's included. The one CI-only check is the
 `linux` job's `Release zip` step, which builds and checks a release zip from the commit with
 `.github/build-release-zip.sh` (it downloads the pinned `7zr.exe`).

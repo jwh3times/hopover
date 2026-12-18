@@ -13,7 +13,8 @@
   `linux/plan.py`), the scan (`Measure-Backup.ps1`, `Backup-Extras.ps1 -ListOnly`,
   `linux/scan.py`), what a Back up captures of the browsers (`lib/Browsers.ps1`), what the release
   zip holds (`.github/build-release-zip.sh`: getting Hopover, and the `Hopover` folder beside a
-  Backup), or what the page does (`ui/index.html`, the page API in `tests/api-cases.json`, the
+  Backup), where the website is built and deployed (`site/`, `.github/workflows/site.yml`: its
+  file-table entry, and where "Get Hopover" sends people), or what the page does (`ui/index.html`, the page API in `tests/api-cases.json`, the
   jobs in `lib/Jobs.ps1`, Back up's suggested places to save in `Get-SavePlaces` in
   `lib/Probe.ps1`, a Restore in `Restore-Backup.ps1`, the to-do list in `lib/Todo.ps1`, Check I'm
   ready's view in `lib/Ready.ps1` and its job in `Test-WipeReady.ps1`, the Windows dialogs in
@@ -62,7 +63,8 @@
   changes, or the `main` ruleset's required checks do (`open-pr.md` lists them).
 - `docs/agents/merging.md`: previewing a branch's release, then from open PR to tagged release.
   Update when a merge or release lesson is learned that no check enforces, or `release.yml`,
-  `.github/build-release-zip.sh` or the walk and dry run of `scripts/stamp-changelog.mjs` change.
+  `site.yml` (the website's deploy, which the release run calls), `.github/build-release-zip.sh`
+  or the walk and dry run of `scripts/stamp-changelog.mjs` change.
 - `docs/agents/dependabot.md`: what reviewing a Dependabot pull request takes here, read by the
   `dependabot` skill. Update when `.github/dependabot.yml`, `pyproject.toml`'s dev group, a
   workflow's toolchain pins or install steps, the pinned PowerShell modules or the pinned 7-Zip
