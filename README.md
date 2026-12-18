@@ -13,7 +13,7 @@ macOS and Windows on ARM aren't supported yet; the layout (`linux\` beside the W
 
 ## Get Hopover
 
-Download `hopover-<version>.zip` from the latest [release](https://github.com/jwh3times/hopover/releases/latest). It carries the 7-Zip that opens a Backup on Windows (`lib\7zr.exe`, with its licence notice), so a Windows PC with no network yet can open one. (To work on Hopover itself, clone it instead: see [For developers](#for-developers).)
+Download `hopover-<version>.zip` from [Hopover's website](https://hopover-7m8.pages.dev), or from the latest [release](https://github.com/jwh3times/hopover/releases/latest). It carries the 7-Zip that opens a Backup on Windows (`lib\7zr.exe`, with its licence notice), so a Windows PC with no network yet can open one. (To work on Hopover itself, clone it instead: see [For developers](#for-developers).)
 
 - **On Windows**, unzip it (for example to `C:\dev\hopover`) and double-click **`Hopover.cmd`**. It opens Hopover's page in your browser, and needs nothing installed: Windows PowerShell 5.1, which runs it, is built in.
 - **On Linux**, unzip it, open a terminal and paste one line, with the path of the Hopover folder:
