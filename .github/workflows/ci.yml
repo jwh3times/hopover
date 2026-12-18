@@ -170,3 +170,7 @@ jobs:
       # The website builds for a release, with every file it links to, and no placeholder left.
       - name: Website tests
         run: node --test site/
+
+      # The release App's key goes into 1Password whole, and reads back as create-github-app-token needs.
+      - name: Release key script tests
+        run: node --test .github/

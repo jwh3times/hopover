@@ -37,6 +37,8 @@
 - Repo root: `node scripts/check-docs.mjs`.
 - Repo root: `node --test "scripts/*.test.mjs"`, only when `scripts/` changed.
 - Repo root: `node --test site/`, only when `site/` changed (the website builds for a release).
+- Repo root: `node --test .github/`, only when `.github/release-app-key*.mjs` changed (the release
+  App key script).
 
 The PowerShell entries need Windows for 5.1, and PSScriptAnalyzer 1.25.0 and Pester 6.2.0
 installed in each edition (`tests/Invoke-PowerShellChecks.ps1`). CI runs every entry: the `windows`

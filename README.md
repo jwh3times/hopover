@@ -575,7 +575,7 @@ To keep the data somewhere else, pass `-DataDir <folder>` to any script, or set 
 | `GLOSSARY.md` | The words Hopover uses, each with its meaning and the words to avoid |
 | `site\` | The website that offers the latest release's zip, built by `site/build.mjs` for each release and deployed to Cloudflare Pages by `.github/workflows/site.yml` |
 | `tests\` | Pester tests for the Windows scripts, `api-cases.json` (the page API's request and response cases, which every Hopover server must pass; `linux/tests/test_api.py` runs them on Linux), `Invoke-PowerShellChecks.ps1` (parse, lint, test), and `page\` (`node --test tests/page/` clicks through the Windows page in headless Microsoft Edge, against a scratch Hopover and a fixture Backup) |
-| `.github\` | CI, the release workflow and the website's (`site.yml`, which the release workflow runs after each release), and `build-release-zip.sh`, which builds and checks the release zip (the tool as `git archive` gives it, with the pinned `7zr.exe` added) |
+| `.github\` | CI, the release workflow and the website's (`site.yml`, which the release workflow runs after each release), `build-release-zip.sh`, which builds and checks the release zip (the tool as `git archive` gives it, with the pinned `7zr.exe` added), and `release-app-key.mjs`, which stores the release App's key in 1Password and checks it |
 | `pyproject.toml`, `uv.lock`, `PSScriptAnalyzerSettings.psd1` | Pinned lint and format tools for development (the tool itself needs none) |
 | `CHANGELOG.md`, `changelog.d\`, `VERSION` | Release notes, stamped when each change merges, and the release line |
 | `AGENTS.md`, `CLAUDE.md`, `docs\`, `scripts\`, `.agents\`, `.claude\` | Guidance, settings, decisions and scripts for coding agents working on this repo |
