@@ -7,5 +7,8 @@ __pycache__/
 # The 7zr.exe the release zip carries (lib/7zip.json pins it): never committed.
 /lib/7zr.exe
 
+# The website as built for the Worker (node site/build.mjs --out site/dist).
+/site/dist/
+
 # The module cache Windows PowerShell 5.1 can leave in the folder it was started from.
 /Microsoft/

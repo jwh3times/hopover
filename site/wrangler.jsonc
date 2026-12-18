@@ -1,0 +1,22 @@
+// The website as a Cloudflare Worker that serves only static assets: no script runs on Cloudflare.
+// .github/workflows/site.yml builds the site into site/dist (`node site/build.mjs --out site/dist`)
+// and deploys it with `wrangler deploy --config site/wrangler.jsonc`. Workers reads dist/_headers,
+// as Pages did, and doesn't serve it.
+//
+// It is served on hopover.dev and www.hopover.dev, Custom Domains on the account's hopover.dev zone,
+// which Cloudflare gives DNS records and certificates. workers.dev stays off: the account's
+// workers.dev subdomain is personal.
+{
+  "name": "hopover",
+  "compatibility_date": "2026-12-18",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "hopover.dev", "custom_domain": true },
+    { "pattern": "www.hopover.dev", "custom_domain": true }
+  ],
+  "assets": {
+    "directory": "./dist/",
+    "html_handling": "auto-trailing-slash"
+  }
+}

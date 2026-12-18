@@ -13,7 +13,7 @@ macOS and Windows on ARM aren't supported yet; the layout (`linux\` beside the W
 
 ## Get Hopover
 
-Download `hopover-<version>.zip` from the latest [release](https://github.com/jwh3times/hopover/releases/latest). It carries the 7-Zip that opens a Backup on Windows (`lib\7zr.exe`, with its licence notice), so a Windows PC with no network yet can open one. (To work on Hopover itself, clone it instead: see [For developers](#for-developers).)
+Download `hopover-<version>.zip` from [Hopover's website](https://hopover.dev), or from the latest [release](https://github.com/jwh3times/hopover/releases/latest). It carries the 7-Zip that opens a Backup on Windows (`lib\7zr.exe`, with its licence notice), so a Windows PC with no network yet can open one. (To work on Hopover itself, clone it instead: see [For developers](#for-developers).)
 
 - **On Windows**, unzip it (for example to `C:\dev\hopover`) and double-click **`Hopover.cmd`**. It opens Hopover's page in your browser, and needs nothing installed: Windows PowerShell 5.1, which runs it, is built in.
 - **On Linux**, unzip it, open a terminal and paste one line, with the path of the Hopover folder:
@@ -573,7 +573,7 @@ To keep the data somewhere else, pass `-DataDir <folder>` to any script, or set 
 | `config.example.json` | Every option with its default; the starting point for `data\config.json` |
 | `CHECKLIST.md` | The step-by-step wipe and reinstall checklist |
 | `GLOSSARY.md` | The words Hopover uses, each with its meaning and the words to avoid |
-| `site\` | The website that offers the latest release's zip, built by `site/build.mjs` for each release and deployed to Cloudflare Pages by `.github/workflows/site.yml` |
+| `site\` | The website that offers the latest release's zip, built by `site/build.mjs` for each release and deployed to [hopover.dev](https://hopover.dev) as a Cloudflare Worker (static assets only, `site/wrangler.jsonc`) by `.github/workflows/site.yml` |
 | `tests\` | Pester tests for the Windows scripts, `api-cases.json` (the page API's request and response cases, which every Hopover server must pass; `linux/tests/test_api.py` runs them on Linux), `Invoke-PowerShellChecks.ps1` (parse, lint, test), and `page\` (`node --test tests/page/` clicks through the Windows page in headless Microsoft Edge, against a scratch Hopover and a fixture Backup) |
 | `.github\` | CI, the release workflow and the website's (`site.yml`, which the release workflow runs after each release), `build-release-zip.sh`, which builds and checks the release zip (the tool as `git archive` gives it, with the pinned `7zr.exe` added), and `release-app-key.mjs`, which stores the release App's key in 1Password and checks it |
 | `pyproject.toml`, `uv.lock`, `PSScriptAnalyzerSettings.psd1` | Pinned lint and format tools for development (the tool itself needs none) |
