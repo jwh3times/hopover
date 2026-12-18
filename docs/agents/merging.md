@@ -93,10 +93,14 @@ one that released nothing.
   downloaded `7zr.exe` whose SHA-256 isn't the pinned one, stops the run before any tag or stamp
   commit is pushed, so nothing is published.
 - **A release App token that fails to mint** means the `RELEASE_APP_CLIENT_ID` variable, the
-  `RELEASE_APP_PRIVATE_KEY` secret (both in the `release` environment) or the App's installation
-  on this repository is gone. A stamp push rejected with `GH013` means a rule the App cannot
-  bypass now applies to `main`: `main`'s protection lives only in rulesets, with the App as the
-  `Main branch rules` bypass actor.
+  key at `op://Hopover/Release App/credential`, or the App's installation on this repository is
+  gone. A failed **Load the release App's key from 1Password** step means the `release`
+  environment's `OP_SERVICE_ACCOUNT_TOKEN` or that item is missing, or the service account cannot
+  read the Hopover vault. `node .github/release-app-key.mjs check`, run where `op` can read the
+  vault, says whether the stored key signs in as the App; a new key is stored with its `store`.
+  Either failure stops the run before anything is pushed. A stamp push rejected with `GH013` means
+  a rule the App cannot bypass now applies to `main`: `main`'s protection lives only in rulesets,
+  with the App as the `Main branch rules` bypass actor.
 - **A run whose `site` job fails has still released.** The tag, the stamp commit and the Release
   are out; only the website still offers the previous zip. Fix the cause, then re-run the failed
   job, or run `Website` by hand (`gh workflow run site.yml --ref main`), which deploys for the

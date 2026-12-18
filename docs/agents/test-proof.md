@@ -85,6 +85,9 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
 - Repo root: `site/build.test.mjs`, node's runner. All of it: `node --test site/`; one test:
   `node --test --test-name-pattern="<name>" site/build.test.mjs`. Worktree: none (no
   dependencies; it builds the real `site/` into a temporary folder).
+- Repo root: `.github/release-app-key.test.mjs`, node's runner. All of it: `node --test .github/`;
+  one test: `node --test --test-name-pattern="<name>" .github/release-app-key.test.mjs`. Worktree:
+  none (no dependencies; it makes its own RSA key and never calls `op` or GitHub).
 - Repo root: `tests/page/page.test.mjs`, node's runner, Windows only. All of it:
   `node --test tests/page/`; one test: `node --test --test-name-pattern="<name>" tests/page/page.test.mjs`
   (the pattern is a regular expression on the test's name). A test run alone still runs the

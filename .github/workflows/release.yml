@@ -16,9 +16,11 @@ name: Release
 #
 # The push uses a token from the release GitHub App, the main ruleset's one bypass actor:
 # `GITHUB_TOKEN` cannot bypass a ruleset. The App's client ID is the RELEASE_APP_CLIENT_ID variable
-# and its private key the RELEASE_APP_PRIVATE_KEY secret, both in the `release` environment, which
-# only main can deploy to, so no other branch's workflow can mint a token that bypasses its
-# ruleset. `[skip ci]` keeps the stamp commit from starting CI or this workflow.
+# of the `release` environment, and its private key is in 1Password, op://Hopover/Release App/credential,
+# read through the service account whose token is that environment's one secret,
+# OP_SERVICE_ACCOUNT_TOKEN. Only main can deploy to the environment, so no other branch's workflow
+# can mint a token that bypasses its ruleset. `[skip ci]` keeps the stamp commit from starting CI
+# or this workflow.
 #
 # `site` then deploys the website for the newest Release (site.yml).
 
@@ -44,12 +46,21 @@ jobs:
       group: release-tag
       cancel-in-progress: false
     steps:
+      # The key is one line in the vault, its line breaks written as \n, which
+      # create-github-app-token turns back into line breaks (.github/release-app-key.mjs).
+      - name: Load the release App's key from 1Password
+        id: op
+        uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          RELEASE_APP_PRIVATE_KEY: op://Hopover/Release App/credential
+
       - name: Create release App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          private-key: ${{ steps.op.outputs.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
