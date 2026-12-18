@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { appJwt, fromOneLine, itemJson, oneLine, REFERENCE } from './release-app-key.mjs';
 
-// A GitHub App key is PKCS#1 RSA; a small one keeps the test quick.
-const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 1024 });
+// A GitHub App key is PKCS#1 RSA, 2048 bits, as GitHub generates it.
+const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const pem = privateKey.export({ type: 'pkcs1', format: 'pem' });
 
 test('writes the key on one line that create-github-app-token reads back whole', () => {
