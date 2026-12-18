@@ -4,22 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hopover</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><style>.t{fill:%232b63d9}.f{fill:%23fff}.s{fill:none;stroke:%23fff}@media (prefers-color-scheme:dark){.t{fill:%236b9bff}.f{fill:%230e0f14}.s{stroke:%230e0f14}}</style><rect class='t' width='32' height='32' rx='7'/><circle class='f' cx='7' cy='23' r='3' opacity='.5'/><path class='s' d='M7.5 18C9 9 22 8 24.5 16.5' stroke-width='3.2' stroke-linecap='round'/><circle class='f' cx='25' cy='23' r='4.2'/></svg>">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><style>.t{fill:%23254feb}.f{fill:%23fff}@media (prefers-color-scheme:dark){.t{fill:%238fafff}.f{fill:%23101c37}}</style><rect class='t' width='32' height='32' rx='7.36'/><path class='f' transform='scale(.32)' fill-rule='evenodd' d='M14 20Q40 14 59 34Q73 32 81 45L90 58Q86 67 68 67L58 81H20L48 58Q22 59 10 41Q26 38 46 45Q23 34 14 20ZM67 48a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0'/></svg>">
 <style>
 :root {
-  --bg: #f6f6f4; --panel: #ffffff; --text: #1c1c1e; --muted: #6a6a70; --faint: #9a9aa0;
-  --border: #e2e2de; --hover: #f0f0ec; --active: #e8eefb; --accent: #2b63d9; --accent-text: #ffffff;
-  --code: #f1f1ee; --same: #2f7a4d; --same-bg: #e6f3eb; --differs: #9a5b00; --differs-bg: #fbf0dc;
-  --new: #2b63d9; --new-bg: #e6edfb; --waiting: #75757b; --waiting-bg: #ececea; --danger: #b3261e;
-  --shadow: 0 8px 30px rgba(0,0,0,.12);
+  /* The Hopover palette: Leap (#254feb) leads, Midnight (#101c37) for text, Ice (#eaf0ff) for selection. */
+  --bg: #f5f7fc; --panel: #ffffff; --text: #101c37; --muted: #52607a; --faint: #62708a;
+  --border: #dbe2f0; --hover: #eef2fc; --active: #eaf0ff; --accent: #254feb; --accent-text: #ffffff;
+  --code: #f0f3f9; --same: #176342; --same-bg: #e3f5eb; --differs: #864900; --differs-bg: #fff0da;
+  --new: #2148ce; --new-bg: #eaf0ff; --waiting: #52607a; --waiting-bg: #eff2f7; --danger: #b42326;
+  --danger-bg: #ffebec; --shadow: 0 8px 30px #0819381f;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #141416; --panel: #1c1c1f; --text: #ececee; --muted: #a0a0a8; --faint: #6e6e76;
-    --border: #2e2e33; --hover: #25252a; --active: #1f2a44; --accent: #6b9bff; --accent-text: #0d1424;
-    --code: #24242a; --same: #7ccf9c; --same-bg: #1b2e23; --differs: #f0b65a; --differs-bg: #33280f;
-    --new: #8fb2ff; --new-bg: #1c2742; --waiting: #a0a0a8; --waiting-bg: #2a2a2f; --danger: #ff8a80;
-    --shadow: 0 8px 30px rgba(0,0,0,.5);
+    --bg: #0b1223; --panel: #121e36; --text: #f4f7ff; --muted: #b4c2de; --faint: #9cabc8;
+    --border: #334260; --hover: #1c2c4c; --active: #203766; --accent: #8fafff; --accent-text: #101c37;
+    --code: #1c2942; --same: #86e4b4; --same-bg: #123929; --differs: #ffce80; --differs-bg: #422e13;
+    --new: #aac5ff; --new-bg: #203766; --waiting: #c3cde0; --waiting-bg: #293550; --danger: #ffaba9;
+    --danger-bg: #4c2029; --shadow: 0 8px 30px rgba(0,0,0,.5);
   }
 }
 * { box-sizing: border-box; }
@@ -32,8 +33,16 @@ a { color: var(--accent); }
 header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border); }
 header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+/* The Hopover mark (ui\favicon.svg's tile and hare), in the theme's accent. */
+header .logo { width: 24px; height: 24px; flex: none; margin-right: -4px; }
+.logo rect { fill: var(--accent); }
+.logo path { fill: var(--accent-text); }
+/* The brand's line icons: 24 px grid, 1.9 px rounded strokes, in the label's colour. */
+svg.icon { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 header .meta { color: var(--muted); font-size: 12.5px; flex: 1; min-width: 200px; }
-.btn { border: 1px solid var(--border); background: var(--panel); border-radius: 6px; padding: 5px 12px; cursor: pointer; white-space: nowrap; }
+/* Controls are outlined in --muted (--border is for decorative lines), with a 3 px focus ring. */
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.btn { border: 1px solid var(--muted); background: var(--panel); border-radius: 6px; padding: 5px 12px; cursor: pointer; white-space: nowrap; }
 .btn:hover { background: var(--hover); }
 .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .btn.primary:hover { filter: brightness(1.08); }
@@ -62,10 +71,10 @@ main h2 { font-size: 20px; margin: 0; font-weight: 600; }
 .views { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
 .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; font-weight: 600; }
 .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 14px 0 6px; }
-.toolbar input[type=search] { flex: 1; min-width: 180px; max-width: 360px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
+.toolbar input[type=search] { flex: 1; min-width: 180px; max-width: 360px; padding: 6px 10px; border: 1px solid var(--muted); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
 .toolbar label { color: var(--muted); display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 
-.group { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; margin: 12px 0; overflow: hidden; }
+.group { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; margin: 12px 0; overflow: hidden; }
 .group.off { opacity: .55; }
 .group-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .group-head h4 { margin: 0; font-size: 13.5px; font-weight: 600; flex: 1; }
@@ -95,7 +104,7 @@ main h2 { font-size: 20px; margin: 0; font-weight: 600; }
 .home h3 .hint { color: var(--muted); font-weight: 400; font-size: 13px; }
 .empty { color: var(--faint); padding: 10px 12px; }
 
-table.summary { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+table.summary { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 table.summary th, table.summary td { text-align: left; padding: 7px 10px; border-top: 1px solid var(--border); vertical-align: top; }
 table.summary th { border-top: 0; font-size: 12px; color: var(--muted); font-weight: 600; background: var(--hover); }
 table.summary td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -107,7 +116,7 @@ table.summary tr.link:hover td { background: var(--hover); }
 .steps-help ol { margin: 6px 0; padding-left: 22px; }
 
 .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 20; display: flex; align-items: center; justify-content: center; padding: 16px; }
-.modal { background: var(--panel); border-radius: 10px; box-shadow: var(--shadow); width: min(1100px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
+.modal { background: var(--panel); border-radius: 12px; box-shadow: var(--shadow); width: min(1100px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
 .modal-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
 .modal-head h3 { margin: 0; font-size: 14.5px; flex: 1; overflow-wrap: anywhere; }
 .modal-body { overflow: auto; padding: 14px 18px; }
@@ -122,23 +131,25 @@ table.summary tr.link:hover td { background: var(--hover); }
 .md ul, .md ol { padding-left: 22px; }
 
 .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 8px; box-shadow: var(--shadow); z-index: 30; max-width: calc(100% - 32px); }
-.toast.err { background: var(--danger); color: #fff; }
+.toast.err { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger); }
 .loading { padding: 40px; color: var(--muted); text-align: center; }
 
 /* home: Back up, Check I'm ready, Restore */
 .home { max-width: 860px; margin: 0 auto; padding: 28px 24px 60px; }
 .home h2 { font-size: 22px; margin: 0 0 4px; font-weight: 600; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin: 18px 0; }
-.card { text-align: left; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; cursor: pointer; }
+.card { display: flex; flex-direction: column; justify-content: flex-start; text-align: left; background: var(--panel); border: 1px solid var(--muted); border-radius: 12px; padding: 16px 18px; cursor: pointer; }
 .card:hover { border-color: var(--accent); }
+.card svg.icon { display: block; width: 28px; height: 28px; color: var(--accent); margin-bottom: 10px; }
 .card strong { display: block; font-size: 17px; margin-bottom: 6px; }
 .card span { color: var(--muted); }
-.form { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
+.home .btn.primary { min-height: 44px; padding: 8px 18px; }
+.form { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 16px 0; }
 .field { margin: 0 0 16px; }
 .field > label { display: block; font-weight: 600; margin-bottom: 4px; }
 .field .hint { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
 .field > label.tick { display: inline-flex; gap: 6px; align-items: center; font-weight: 400; margin-bottom: 0; cursor: pointer; }
-.field input[type=text], .field input[type=password] { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+.field input[type=text], .field input[type=password] { width: 100%; padding: 7px 10px; border: 1px solid var(--muted); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 /* The hidden attribute hides an element whatever its display, flex rows included. */
 [hidden] { display: none !important; }
@@ -147,7 +158,7 @@ table.summary tr.link:hover td { background: var(--hover); }
 .places .btn small { display: block; color: var(--muted); font-size: 11.5px; }
 .row input[type=text], .row input[type=password] { flex: 1; min-width: 160px; }
 .warn { background: var(--differs-bg); color: var(--differs); border-radius: 8px; padding: 9px 12px; margin: 10px 0; }
-.error { background: var(--danger); color: #fff; border-radius: 8px; padding: 9px 12px; margin: 10px 0; }
+.error { background: var(--danger-bg); color: var(--danger); border-radius: 8px; padding: 9px 12px; margin: 10px 0; }
 .ok-box { background: var(--same-bg); color: var(--same); border-radius: 8px; padding: 9px 12px; margin: 10px 0; overflow-wrap: anywhere; }
 .bar { height: 10px; background: var(--hover); border-radius: 5px; overflow: hidden; margin: 14px 0; }
 .bar > div { height: 100%; background: var(--accent); transition: width .4s; }
@@ -167,6 +178,7 @@ table.summary tr.link:hover td { background: var(--hover); }
 </head>
 <body>
 <header>
+  <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.36"/><path transform="scale(.32)" fill-rule="evenodd" d="M14 20Q40 14 59 34Q73 32 81 45L90 58Q86 67 68 67L58 81H20L48 58Q22 59 10 41Q26 38 46 45Q23 34 14 20ZM67 48a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0"/></svg>
   <h1 id="heading">Restore plan</h1>
   <div class="meta" id="meta">Loading…</div>
   <span class="dirty plan-only" id="dirty" hidden>Unsaved changes</span>
@@ -218,6 +230,24 @@ function el(tag, attrs, ...kids) {
   }
   for (const kid of kids.flat()) if (kid != null && kid !== false) e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   return e;
+}
+// The brand's line icons (24 px grid), each a path drawn in its label's colour. Decorative: the
+// label beside it says what it is.
+const ICONS = {
+  'back-up': 'M12 16V3m-5 5 5-5 5 5M3 14v5q0 2 2 2h14q2 0 2-2v-5',
+  ready: 'M12 2 3.5 5v6q0 7 8.5 11 8.5-4 8.5-11V5Z M8 12l3 3 5-6',
+  restore: 'M12 3v13m-5-5 5 5 5-5M3 14v5q0 2 2 2h14q2 0 2-2v-5'
+};
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return svg;
 }
 // Customize, the groups and Preview restore plan over the latest scan, or, while OPEN names the
 // open Backup ({ name, path }), over its unpacked copy (over=backup).
@@ -1135,7 +1165,7 @@ function renderHome(...kids) { document.getElementById('homeView').replaceChildr
 
 function renderHomeStart(note) {
   const last = H && H.lastJob;
-  const card = (title, text, onclick) => el('button', { class: 'card', onclick }, el('strong', {}, title), el('span', {}, text));
+  const card = (glyph, title, text, onclick) => el('button', { class: 'card', onclick }, icon(glyph), el('strong', {}, title), el('span', {}, text));
   // On Linux the page backs up and restores; Check I'm ready comes later (#33).
   const linux = onLinux();
   renderHome(
@@ -1143,10 +1173,10 @@ function renderHomeStart(note) {
     el('div', { class: 'sub' }, linux ? 'Moving to a new PC, or reinstalling this one: back up first, then restore on the new install. A Backup made on Windows restores here too.'
       : 'Moving to a new PC, or reinstalling this one: back up first, check you are ready, then restore on the new install.'),
     el('div', { class: 'cards' },
-      card('Back up', linux ? 'Save this PC\'s apps, their settings and your developer setup into one encrypted file that you keep somewhere safe.'
+      card('back-up', 'Back up', linux ? 'Save this PC\'s apps, their settings and your developer setup into one encrypted file that you keep somewhere safe.'
         : 'Save this PC\'s apps, settings and files into one encrypted file that you keep somewhere safe.', () => renderBackupForm()),
-      linux ? null : card('Check I\'m ready', 'Before you wipe this PC: make sure the Backup is good and somewhere the wipe won\'t reach.', () => renderReady()),
-      card('Restore', 'Put a Backup onto this PC: apps, settings and files.', () => renderRestoreForm())),
+      linux ? null : card('ready', 'Check I\'m ready', 'Before you wipe this PC: make sure the Backup is good and somewhere the wipe won\'t reach.', () => renderReady()),
+      card('restore', 'Restore', 'Put a Backup onto this PC: apps, settings and files.', () => renderRestoreForm())),
     note ? el('div', { class: 'note' }, note) : null,
     H && H.restart ? el('div', { class: 'warn' }, t('restart-waiting-note', H.restart),
       el('div', { class: 'buttons' },

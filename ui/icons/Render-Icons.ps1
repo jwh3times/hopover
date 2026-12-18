@@ -41,12 +41,13 @@ if (-not $EdgePath -or -not (Test-Path -LiteralPath $EdgePath)) { throw 'Microso
 $svg = ((Get-Content -LiteralPath $source -Raw) -replace '>\s+<', '><').Trim()
 $tileAnchor = "(<rect class='t'[^>]*/>)"
 if ($svg -notmatch $tileAnchor) { throw "ui\favicon.svg has no <rect class='t' .../> tile." }
-if ($svg -notmatch "rx='7'") { throw "ui\favicon.svg's tile has no rx='7'." }
+$tileCorner = "rx='[0-9.]+'"
+if ($svg -notmatch $tileCorner) { throw "ui\favicon.svg's tile has no rx='...'." }
 
 function Get-FullBleedSvg([string]$Svg, [double]$Scale) {
     # A square tile, and the mark shrunk about the centre so the platform's mask can't clip it.
     $s = $Scale.ToString([Globalization.CultureInfo]::InvariantCulture)
-    $Svg = $Svg -replace "rx='7'", "rx='0'"
+    $Svg = $Svg -replace $tileCorner, "rx='0'"
     $Svg = $Svg -replace $tileAnchor, "`$1<g transform='translate(16 16) scale($s) translate(-16 -16)'>"
     $Svg -replace '</svg>$', '</g></svg>'
 }
@@ -55,10 +56,10 @@ $icons = @(
     @{ Name = 'favicon-16.png'; Size = 16; Svg = $svg }
     @{ Name = 'favicon-32.png'; Size = 32; Svg = $svg }
     @{ Name = 'favicon-48.png'; Size = 48; Svg = $svg }
-    @{ Name = 'apple-touch-icon.png'; Size = 180; Svg = (Get-FullBleedSvg $svg 0.86) }
+    @{ Name = 'apple-touch-icon.png'; Size = 180; Svg = (Get-FullBleedSvg $svg 0.9) }
     @{ Name = 'icon-192.png'; Size = 192; Svg = $svg }
     @{ Name = 'icon-512.png'; Size = 512; Svg = $svg }
-    @{ Name = 'icon-maskable-512.png'; Size = 512; Svg = (Get-FullBleedSvg $svg 0.72) }
+    @{ Name = 'icon-maskable-512.png'; Size = 512; Svg = (Get-FullBleedSvg $svg 0.78) }
 )
 
 $work = Join-Path ([IO.Path]::GetTempPath()) "hopover-icons-$PID"

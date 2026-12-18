@@ -73,3 +73,43 @@ test('refuses a site URL that is not https', () => {
   assert.throws(() => build({ release: release(), out, siteUrl: 'http://hopover.example' }), /not an https:\/\//);
   assert.ok(!fs.existsSync(out), 'nothing is built');
 });
+
+// The mark's one source is ui/favicon.svg; the site keeps its own copies of it.
+const repoFile = (f) => path.join(import.meta.dirname, '..', f);
+const svgOf = (f) => fs.readFileSync(repoFile(f), 'utf8');
+const hare = (svg, cls) => {
+  const m = svg.match(new RegExp(`<path${cls ? `[^>]*class=['"]${cls}['"]` : ''}[^>]*\\sd=['"]([^'"]+)['"]`));
+  assert.ok(m, `a hare path${cls ? ` of class ${cls}` : ''}`);
+  return m[1].match(/[A-Za-z]|-?\d*\.?\d+/g);
+};
+const corner = (svg) => {
+  const m = svg.match(/<rect[^>]*\swidth=['"]([\d.]+)['"][^>]*\srx=['"]([\d.]+)['"]/);
+  assert.ok(m, 'a tile with a width and a corner');
+  return Number(m[2]) / Number(m[1]);
+};
+const colours = (svg) =>
+  [...svg.matchAll(/#([0-9a-f]{6}|[0-9a-f]{3})\b/gi)]
+    .map(([, h]) => (h.length === 3 ? [...h].map((c) => c + c).join('') : h).toLowerCase())
+    .sort();
+
+test("the site's mark is ui/favicon.svg's: hare, tile corner and colours", () => {
+  const source = svgOf('ui/favicon.svg');
+  for (const [file, cls] of [['site/img/favicon.svg', ''], ['site/partials/lockup.svg', 'hare']]) {
+    const copy = svgOf(file);
+    assert.deepEqual(hare(copy, cls), hare(source, 'f'), `${file}'s hare`);
+    assert.equal(corner(copy).toFixed(4), corner(source).toFixed(4), `${file}'s tile corner`);
+  }
+  assert.deepEqual(colours(svgOf('site/img/favicon.svg')), colours(source), 'favicon colours, light and dark');
+});
+
+test("the site's icon renders are ui/icons'", () => {
+  for (const [site, ui] of [
+    ['favicon.ico', 'favicon.ico'],
+    ['apple-touch-icon.png', 'apple-touch-icon.png'],
+    ['hopover-192.png', 'icon-192.png'],
+    ['hopover-512.png', 'icon-512.png'],
+    ['maskable.png', 'icon-maskable-512.png']
+  ]) {
+    assert.ok(fs.readFileSync(repoFile(`site/img/${site}`)).equals(fs.readFileSync(repoFile(`ui/icons/${ui}`))), `site/img/${site} is ui/icons/${ui}`);
+  }
+});
