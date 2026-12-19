@@ -93,7 +93,7 @@ function Get-OptionsPath {
 # _comment keys are skipped at both levels. restore_linux.py's load_options follows the same rule.
 function Merge-OptionsFile($Options, [string]$File) {
     if (-not (Test-Path -LiteralPath $File)) { return $false }
-    $user = ConvertTo-PlainHashtable (Get-Content -LiteralPath $File -Raw | ConvertFrom-Json)
+    $user = ConvertTo-PlainHashtable (Read-JsonFile $File)
     foreach ($k in @($user.Keys)) {
         if ($k.StartsWith('$') -or $k.StartsWith('_')) { continue }
         if ($Options[$k] -is [System.Collections.IDictionary] -and $user[$k] -is [System.Collections.IDictionary]) {
@@ -166,6 +166,12 @@ function Assert-ConfigValue($Config, [string]$Name, [string]$Why) {
 function Read-JsonFile([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
     return ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).ProviderPath) | ConvertFrom-Json)
+}
+# A text file Hopover wrote ($Utf8, as Export-Settings.ps1's PATH and extension lists), as its
+# lines, read as UTF-8 for the same reason as Read-JsonFile; no lines when it isn't there.
+function Read-TextLines([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
+    return [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Path).ProviderPath)
 }
 # PS 5.1 returns a top-level JSON array as one object; this always yields the elements.
 function Read-JsonList([string]$Path) { $p = Read-JsonFile $Path; if ($null -eq $p) { return @() }; return @($p | ForEach-Object { $_ }) }

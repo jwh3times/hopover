@@ -5,7 +5,7 @@
 
 # The pinned 7-Zip: lib\7zip.json (version, url, sha256).
 function Get-SevenZipPin {
-    return Get-Content -LiteralPath (Join-Path $PSScriptRoot '7zip.json') -Raw | ConvertFrom-Json
+    return Read-JsonFile (Join-Path $PSScriptRoot '7zip.json')
 }
 
 # The path of a 7zr.exe whose SHA-256 matches the pin: the one the release zip carries beside
@@ -243,7 +243,7 @@ function Resolve-CatalogKey([string]$Id, $Catalog, [int]$Hops = 0) {
 # The apps in a staging data folder (its winget export and Chocolatey list), each with its
 # catalog key when the catalog knows it.
 function Get-BackupApps([string]$DataDir) {
-    $catalog = Get-Content -LiteralPath (Join-Path $ToolRoot 'catalog\linux-packages.json') -Raw | ConvertFrom-Json
+    $catalog = Read-JsonFile (Join-Path $ToolRoot 'catalog\linux-packages.json')
     $ids = @()
     $w = Read-JsonFile (Join-Path $DataDir 'winget-packages.json')
     foreach ($src in @($w.Sources)) { foreach ($p in @($src.Packages)) { if ($p.PackageIdentifier) { $ids += , @('winget', $p.PackageIdentifier) } } }

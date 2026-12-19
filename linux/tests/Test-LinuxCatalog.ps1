@@ -14,8 +14,8 @@ param([switch]$Offline)
 
 $ErrorActionPreference = 'Continue'
 $tool = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$pk = Get-Content (Join-Path $tool 'catalog\linux-packages.json') -Raw | ConvertFrom-Json
-$rp = Get-Content (Join-Path $tool 'catalog\linux-repos.json') -Raw | ConvertFrom-Json
+$pk = [IO.File]::ReadAllText((Join-Path $tool 'catalog\linux-packages.json')) | ConvertFrom-Json
+$rp = [IO.File]::ReadAllText((Join-Path $tool 'catalog\linux-repos.json')) | ConvertFrom-Json
 $problems = New-Object System.Collections.Generic.List[string]
 $kinds = 'repo', 'script', 'aur', 'distro', 'flatpak', 'deb', 'rpm', 'appimage', 'tarball'
 $keys = @($pk.packages.PSObject.Properties.Name)
