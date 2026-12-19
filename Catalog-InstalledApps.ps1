@@ -188,7 +188,7 @@ if (-not $SkipWinget) {
             Sort-Object -Unique
 
         if ($wingetExit -eq 0 -and (Test-Path $WingetFile)) {
-            $wingetJson = Get-Content $WingetFile -Raw | ConvertFrom-Json
+            $wingetJson = Read-JsonFile $WingetFile
             $wingetPackages = foreach ($src in $wingetJson.Sources) {
                 foreach ($pkg in $src.Packages) {
                     [PSCustomObject]@{

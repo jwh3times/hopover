@@ -52,3 +52,16 @@ Describe 'Ending a job that stopped part-way' {
         $copy | Should -Exist
     }
 }
+
+Describe 'Read-Job' {
+    It 'reads a Backup path with non-ASCII characters as Hopover.ps1 wrote it, in Windows PowerShell 5.1 too' {
+        # Hopover.ps1 writes job.json as UTF-8 with no BOM, which 5.1's Get-Content reads as ANSI;
+        # Get-OpenBackup matches this path against the copy's marker.
+        $backup = 'E:\Caf' + [char]0x00E9 + [char]0x2019 + 's Backups\Laptop.hopover.7z'
+        $dir = Join-Path $TestDrive (New-JobId)
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $job = [ordered]@{ id = (Split-Path -Leaf $dir); kind = 'open'; started = (Get-Date).ToString('o'); name = 'Laptop'; backup = $backup }
+        [IO.File]::WriteAllText((Join-Path $dir 'job.json'), (ConvertTo-Json -InputObject $job), $Utf8)
+        (Read-Job $dir).backup | Should -BeExactly $backup
+    }
+}

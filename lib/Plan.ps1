@@ -151,7 +151,7 @@ function Get-EnvGroups([string]$Scope) {
         New-PlanItem -Key $p.Name -Label $p.Name -Detail ([string]$p.Value) -Status $st
     }
     $current = @(([Environment]::GetEnvironmentVariable('Path', $Scope)) -split ';' | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\').ToLower() })
-    $paths = foreach ($e in @(Get-Content -LiteralPath (Join-Path $S "windows\path-$lower.txt") -ErrorAction SilentlyContinue | Where-Object { $_ })) {
+    $paths = foreach ($e in @(Read-TextLines (Join-Path $S "windows\path-$lower.txt") | Where-Object { $_ })) {
         $st = if ($current -contains $e.TrimEnd('\').ToLower()) { 'same' } else { 'new' }
         New-PlanItem -Key $e -Label $e -Detail '' -Status $st
     }
@@ -290,7 +290,7 @@ $PlanBuilders = @{
         $user = Join-Path $env:APPDATA 'Code\User'
         $files = @(Get-FileItems 'vscode' $user @('settings.json', 'keybindings.json', 'mcp.json', 'tasks.json')) +
                  @(Get-FileItems 'vscode\snippets' (Join-Path $user 'snippets')) + @(Get-FileItems 'vscode\prompts' (Join-Path $user 'prompts'))
-        $listed = @(Get-Content -LiteralPath (Join-Path $S 'vscode\extensions.txt') -ErrorAction SilentlyContinue | Where-Object { $_ })
+        $listed = @(Read-TextLines (Join-Path $S 'vscode\extensions.txt') | Where-Object { $_ })
         $have = $null
         if ($listed.Count -and (Test-Tool code)) { $have = @(code --list-extensions 2>$null) }
         $ext = foreach ($e in $listed) {
