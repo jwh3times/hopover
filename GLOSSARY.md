@@ -27,7 +27,7 @@ A third-party service such as Backblaze or OneDrive that keeps copies of files o
 _Avoid_: backup (without "cloud")
 
 **Companion repo**:
-An optional private git repository holding the redacted settings of each Backup, so a developer can see what changed between Backups. It is never needed to restore.
+An optional private git repository a developer keeps their data folder in, committing its redacted settings exports by hand to see what changed over time. Hopover never commits or pushes to it, and it is never needed to restore.
 _Avoid_: data repo, private repo, data folder
 
 **Your files**:
