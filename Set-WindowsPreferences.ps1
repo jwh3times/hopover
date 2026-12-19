@@ -176,7 +176,7 @@ if ($Export) {
 # ---------------------------------------------------------------------------
 $jsonPath = Join-Path $Dir 'preferences.json'
 if (-not (Test-Path -LiteralPath $jsonPath)) { throw "No preferences.json in $Dir. Run -Export on the old PC first." }
-$data = Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json
+$data = Read-JsonFile $jsonPath
 
 $applied = 0; $same = 0; $planned = 0; $skipped = New-Object System.Collections.Generic.List[string]; $failed = New-Object System.Collections.Generic.List[string]
 

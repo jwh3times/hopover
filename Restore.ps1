@@ -399,7 +399,7 @@ $StepList = @(
     if (-not (Test-Path -LiteralPath $file)) { return "skipped: no $file (run Catalog-InstalledApps.ps1 on the old PC)" }
     if ($PlanSkip['winget'] -and $PlanSkip['winget'].Count) {
         # winget import takes a file, so write a copy without the skipped apps.
-        $w = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+        $w = Read-JsonFile $file
         $kept = 0
         foreach ($src in @($w.Sources)) {
             $src.Packages = @(@($src.Packages) | Where-Object { Test-Planned 'winget' $_.PackageIdentifier })

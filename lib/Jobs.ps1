@@ -86,7 +86,7 @@ function Read-JobEvents([string]$Path, [int]$Since = 0) {
 # What a job was asked to do (kind, name, destination, started), or $null when that record can't
 # be read.
 function Read-Job([string]$Dir) {
-    try { $job = Get-Content -LiteralPath (Join-Path $Dir 'job.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return $null }
+    try { $job = Read-JsonFile (Join-Path $Dir 'job.json') } catch { return $null }
     if ($job -isnot [System.Management.Automation.PSCustomObject] -or $job.id -notmatch $JobIdPattern) { return $null }
     return $job
 }

@@ -93,7 +93,7 @@ function Get-OptionsPath {
 # _comment keys are skipped at both levels. restore_linux.py's load_options follows the same rule.
 function Merge-OptionsFile($Options, [string]$File) {
     if (-not (Test-Path -LiteralPath $File)) { return $false }
-    $user = ConvertTo-PlainHashtable (Get-Content -LiteralPath $File -Raw | ConvertFrom-Json)
+    $user = ConvertTo-PlainHashtable (Read-JsonFile $File)
     foreach ($k in @($user.Keys)) {
         if ($k.StartsWith('$') -or $k.StartsWith('_')) { continue }
         if ($Options[$k] -is [System.Collections.IDictionary] -and $user[$k] -is [System.Collections.IDictionary]) {

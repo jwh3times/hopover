@@ -21,6 +21,19 @@ Describe 'Read-JsonFile' {
         [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject @{ name = $phone }), $Utf8)
         (Read-JsonFile $file).name | Should -Be $phone
     }
+
+    It 'is how every script reads JSON: none pipes Get-Content with no encoding into ConvertFrom-Json' {
+        # Windows PowerShell 5.1's Get-Content reads a file with no BOM in the ANSI code page.
+        $root = Split-Path -Parent $PSScriptRoot
+        $files = @(git -C $root ls-files -- '*.ps1' | Where-Object { $_ -notlike 'tests/*' })
+        $files.Count | Should -BeGreaterThan 0
+        $found = foreach ($f in $files) {
+            Select-String -LiteralPath (Join-Path $root $f) -Pattern 'Get-Content\b[^|\r\n]*\|\s*ConvertFrom-Json' |
+                Where-Object { $_.Line -notmatch 'Get-Content\b[^|\r\n]*-Encoding' } |
+                ForEach-Object { "${f}:$($_.LineNumber)" }
+        }
+        @($found) | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Split-List' {
@@ -91,6 +104,13 @@ Describe 'Get-Options' {
         $env:HOPOVER_OPTIONS = $users
         Get-OptionsPath | Should -Be $users
         (Get-Options $dir)['devRoot'] | Should -Be 'D:\work'
+    }
+
+    It 'reads back a non-ASCII path Set-OptionsValue wrote, in Windows PowerShell 5.1 too' {
+        # Set-OptionsValue writes UTF-8 with no BOM, which 5.1's Get-Content reads as ANSI.
+        $folder = 'D:\Caf' + [char]0x00E9 + [char]0x2019 + 's Backups'
+        Set-OptionsValue 'devRoot' $folder
+        (Get-Options $dir)['devRoot'] | Should -BeExactly $folder
     }
 
     It 'falls back to USERPROFILE\AppData\Local when LOCALAPPDATA is unset' {
