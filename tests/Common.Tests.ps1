@@ -21,17 +21,86 @@ Describe 'Read-JsonFile' {
         [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject @{ name = $phone }), $Utf8)
         (Read-JsonFile $file).name | Should -Be $phone
     }
+}
 
-    It 'is how every script reads JSON: none pipes Get-Content with no encoding into ConvertFrom-Json' {
-        # Windows PowerShell 5.1's Get-Content reads a file with no BOM in the ANSI code page.
+Describe 'Reading JSON without Read-JsonFile' {
+    BeforeAll {
+        # Windows PowerShell 5.1's Get-Content reads a file with no BOM in the ANSI code page unless
+        # it is told -Encoding UTF8, so JSON Hopover wrote comes back garbled. The lines of $Path
+        # where Get-Content without it feeds ConvertFrom-Json: through a pipe, on one line or
+        # several, or as its argument. The parser finds them however the statement is laid out.
+        function Find-AnsiJsonRead([string]$Path) {
+            $tokens = $null; $errors = $null
+            $ast = [Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
+            $reads = $ast.FindAll({
+                    param($n)
+                    $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in 'Get-Content', 'gc', 'cat', 'type'
+                }, $true)
+            foreach ($read in $reads) {
+                if (-not (Test-Utf8Read $read) -and (Test-FeedsJson $read)) { $read.Extent.StartLineNumber }
+            }
+        }
+        function Test-Utf8Read($Command) {
+            $elements = $Command.CommandElements
+            for ($i = 1; $i -lt $elements.Count; $i++) {
+                $e = $elements[$i]
+                if ($e -isnot [Management.Automation.Language.CommandParameterAst] -or $e.ParameterName -ne 'Encoding') { continue }
+                $value = if ($e.Argument) { $e.Argument } elseif ($i + 1 -lt $elements.Count) { $elements[$i + 1] } else { $null }
+                return ($value -is [Management.Automation.Language.StringConstantExpressionAst] -and $value.Value -match '^utf8')
+            }
+            return $false
+        }
+        # Whether what $Command reads reaches ConvertFrom-Json: a later element of a pipeline it
+        # sits in, or a ConvertFrom-Json it is an argument of.
+        function Test-FeedsJson($Command) {
+            $node = $Command
+            while ($node.Parent) {
+                $parent = $node.Parent
+                if ($parent -is [Management.Automation.Language.CommandAst] -and $parent.GetCommandName() -eq 'ConvertFrom-Json') { return $true }
+                if ($parent -is [Management.Automation.Language.PipelineAst]) {
+                    $after = $false
+                    foreach ($element in $parent.PipelineElements) {
+                        if ([object]::ReferenceEquals($element, $node)) { $after = $true; continue }
+                        if ($after -and $element -is [Management.Automation.Language.CommandAst] -and $element.GetCommandName() -eq 'ConvertFrom-Json') { return $true }
+                    }
+                }
+                $node = $parent
+            }
+            return $false
+        }
+        function Test-Snippet([string]$Code) {
+            $file = Join-Path $TestDrive "$([guid]::NewGuid().ToString('N')).ps1"
+            [IO.File]::WriteAllText($file, $Code, $Utf8)
+            @(Find-AnsiJsonRead $file)
+        }
+    }
+
+    It 'finds Get-Content feeding ConvertFrom-Json as <Form>' -ForEach @(
+        @{ Form = 'a pipe'; Code = 'Get-Content -LiteralPath $f -Raw | ConvertFrom-Json' }
+        @{ Form = 'a pipe that wraps onto the next line'; Code = "Get-Content -LiteralPath `$f -Raw |`r`n    ConvertFrom-Json" }
+        @{ Form = 'a pipe from parentheses'; Code = '(Get-Content -LiteralPath $f -Raw) | ConvertFrom-Json' }
+        @{ Form = 'its argument'; Code = 'ConvertFrom-Json (Get-Content -LiteralPath $f -Raw)' }
+        @{ Form = 'its -InputObject'; Code = 'ConvertFrom-Json -InputObject (Get-Content -LiteralPath $f -Raw)' }
+        @{ Form = 'a pipe, read with -Encoding Default'; Code = 'Get-Content -LiteralPath $f -Raw -Encoding Default | ConvertFrom-Json' }
+        @{ Form = 'a pipe, through an alias'; Code = 'gc $f -Raw | ConvertFrom-Json' }
+    ) {
+        Test-Snippet "`$f = 'x.json'`r`n$Code" | Should -Be @(2)
+    }
+
+    It 'passes <Form>' -ForEach @(
+        @{ Form = 'Get-Content -Encoding UTF8 into ConvertFrom-Json'; Code = 'Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json' }
+        @{ Form = 'Get-Content -Encoding:UTF8 into ConvertFrom-Json'; Code = 'Get-Content -LiteralPath $f -Raw -Encoding:UTF8 | ConvertFrom-Json' }
+        @{ Form = 'Read-JsonFile'; Code = 'Read-JsonFile $f' }
+        @{ Form = 'Get-Content that reads no JSON'; Code = 'Get-Content -LiteralPath $f | Where-Object { $_ }' }
+    ) {
+        Test-Snippet "`$f = 'x.json'`r`n$Code" | Should -BeNullOrEmpty
+    }
+
+    It 'is in no script outside tests' {
         $root = Split-Path -Parent $PSScriptRoot
         $files = @(git -C $root ls-files -- '*.ps1' | Where-Object { $_ -notlike 'tests/*' })
         $files.Count | Should -BeGreaterThan 0
-        $found = foreach ($f in $files) {
-            Select-String -LiteralPath (Join-Path $root $f) -Pattern 'Get-Content\b[^|\r\n]*\|\s*ConvertFrom-Json' |
-                Where-Object { $_.Line -notmatch 'Get-Content\b[^|\r\n]*-Encoding' } |
-                ForEach-Object { "${f}:$($_.LineNumber)" }
-        }
+        $found = foreach ($f in $files) { Find-AnsiJsonRead (Join-Path $root $f) | ForEach-Object { "${f}:$_" } }
         @($found) | Should -BeNullOrEmpty
     }
 }
