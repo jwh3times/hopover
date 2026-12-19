@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.26.11] - 2026-12-18
+
+### Changed
+
+- `GLOSSARY.md` now describes the companion repo as a private git repository a developer keeps their data folder in and commits to by hand. Hopover never commits or pushes to it: the plan for a Back up to do so is dropped.
+
 ## [0.26.10] - 2026-12-18
 
 ### Changed
