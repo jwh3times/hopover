@@ -207,6 +207,33 @@ Describe 'Turning a group off' {
     }
 }
 
+Describe 'The PATH lists' {
+    BeforeAll {
+        # The restore runs only its own prompt's steps, and CI's runners are elevated.
+        $Scope = if (Test-IsAdmin) { 'Machine' } else { 'User' }
+        $Step = "env-$($Scope.ToLower())"
+        # A PATH entry whose folder name isn't ASCII, in a PATH list as Export-Settings.ps1's
+        # Write-Out writes it: UTF-8 with no BOM, which Windows PowerShell 5.1's Get-Content reads
+        # in the ANSI code page.
+        $Entry = 'C:\HopoverTest\Jos' + [char]0x00E9 + [char]0x2019 + 's tools'
+        $pc = New-FixturePc
+        New-Item -ItemType Directory -Path (Join-Path $pc.Data 'settings\windows') | Out-Null
+        [IO.File]::WriteAllText((Join-Path $pc.Data "settings\windows\$Step.json"), '{ "Variables": {} }', $Utf8)
+        [IO.File]::WriteAllText((Join-Path $pc.Data "settings\windows\path-$($Scope.ToLower()).txt"), "$Entry`r`n", $Utf8)
+    }
+
+    It 'lists a PATH entry with non-ASCII characters as it was saved, in Windows PowerShell 5.1 too' {
+        $item = Find-PlanItem (Get-FixtureCatalog $pc) $Step $Entry
+        $item.label | Should -BeExactly $Entry
+        $item.status | Should -Be 'new'
+    }
+
+    It 'adds back a PATH entry with non-ASCII characters as it was saved, in Windows PowerShell 5.1 too' {
+        $out = & $Restore -DryRun -Steps $Step -DataDir $pc.Data -MigrationRoot $pc.Root -DevRoot $pc.Dev -IgnorePlan *>&1 | Out-String
+        $out | Should -Match ([regex]::Escape("would: append 1 $Scope PATH entr(ies): $Entry"))
+    }
+}
+
 Describe 'A Back up leaves out what the plan turns off' {
     BeforeAll {
         # Two app-data folders of the user's own (appData.custom), one standing in for the SSH

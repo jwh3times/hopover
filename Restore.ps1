@@ -638,7 +638,7 @@ $StepList = @(
     $sn = Copy-ConfigDir (Join-Path $S 'vscode\snippets') (Join-Path $user 'snippets')
     $pr = Copy-ConfigDir (Join-Path $S 'vscode\prompts')  (Join-Path $user 'prompts')
     if (-not (Test-Tool code)) { return (($res -join '; ') + '; extensions waiting on VS Code (winget step)') }
-    $want = @(Get-Content -LiteralPath (Join-Path $S 'vscode\extensions.txt') -ErrorAction SilentlyContinue | Where-Object { $_ -and (Test-Planned 'vscode-extensions' $_) })
+    $want = @(Read-TextLines (Join-Path $S 'vscode\extensions.txt') | Where-Object { $_ -and (Test-Planned 'vscode-extensions' $_) })
     $have = @(code --list-extensions 2>$null)
     $todo = @($want | Where-Object { $have -notcontains $_ })
     foreach ($e in $todo) { [void](Invoke-Change "code --install-extension $e" { code --install-extension $e --force 2>&1 | Out-Null }) }
@@ -762,7 +762,7 @@ function Restore-Env([string]$Scope) {
         if (Invoke-Change "set $Scope env $($prop.Name)" { [Environment]::SetEnvironmentVariable($prop.Name, [string]$prop.Value, $Scope) }) { $set++ }
     }
     # PATH: keep the new PC's entries, append the old ones it lacks.
-    $saved = @(Get-Content -LiteralPath (Join-Path $S "windows\path-$lower.txt") -ErrorAction SilentlyContinue | Where-Object { $_ -and (Test-Planned "path-$lower" $_) })
+    $saved = @(Read-TextLines (Join-Path $S "windows\path-$lower.txt") | Where-Object { $_ -and (Test-Planned "path-$lower" $_) })
     $current = @(([Environment]::GetEnvironmentVariable('Path', $Scope)) -split ';' | Where-Object { $_ })
     $norm = @($current | ForEach-Object { $_.TrimEnd('\').ToLower() })
     $add = @($saved | Where-Object { $norm -notcontains $_.TrimEnd('\').ToLower() })
