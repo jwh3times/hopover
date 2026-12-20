@@ -65,10 +65,12 @@ Only you can do these: no check can see them.
 
 1. Install updates. On Arch or CachyOS, install `paru` or `yay` first if you want AUR packages (CachyOS ships paru). On Arch, enable `[multilib]` in `/etc/pacman.conf` if you'll use Steam.
 2. Mount the drive with your Backup, and paste `bash "<Hopover folder>/hopover.sh"` into a terminal as your normal user (the `Hopover` folder beside the Backup, or the release zip, unzipped). Type your sudo password once when it asks.
-3. On the page, click **Restore**, pick the Backup (or **Choose file…**), type its password, and leave the terminal open until it's done.
-4. Work through the to-do list on Hopover's start page, ticking each item as you go: what has no Linux version (with alternatives), sign-ins, Wi-Fi networks to join by hand, bookmarks to import, extensions to install again, printers to set up again, and config files set aside as `*.windows.*` to merge.
-5. Click **I'm done** once the restore is finished, which deletes the unpacked copy, then log out and back in so PATH, secret environment variables and group changes (docker) apply.
-6. Games: launch Steam once and enable Proton; install Battle.net, the EA app and others through Lutris, and Epic/GOG games through Heroic. Copy game settings and addons from the Backup's extras into the Wine prefix if you want them.
+3. On the page, click **Restore**, pick the Backup (or **Choose file…**), type its password and click **Open**.
+4. Turn off any group you don't want back or use **Customize…** to untick individual items. **Back to Restore** saves your choices.
+5. Click **Restore** and leave the terminal open until it's done.
+6. Work through the to-do list on Hopover's start page, ticking each item as you go: what has no Linux version (with alternatives), sign-ins, Wi-Fi networks to join by hand, bookmarks to import, extensions to install again, printers to set up again, and config files set aside as `*.windows.*` to merge.
+7. Click **I'm done** once the restore is finished, which deletes the unpacked copy, then log out and back in so PATH, secret environment variables and group changes (docker) apply.
+8. Games: launch Steam once and enable Proton; install Battle.net, the EA app and others through Lutris, and Epic/GOG games through Heroic. Copy game settings and addons from the Backup's extras into the Wine prefix if you want them.
 
 ## Cloud backup on the new install
 
@@ -113,5 +115,5 @@ The same order, with the scripts (see the [README](README.md#for-developers) for
 | `Test-WipeReady.ps1` | old PC | The Ready check for a Backup: exits 0 only when a copy survives the wipe and every copy that survives opens with its password, it was made in the last day, your files are backed up somewhere, and every repo is pushed. |
 | `Restore.ps1` | new Windows | Does the scriptable setup. Run it once elevated and once normally; every step is safe to rerun. |
 | `Restore-Backup.ps1` | new Windows | Restores a Backup in one go, with one administrator prompt: runs `Restore.ps1` elevated, then normally, then elevated again for app data under Program Files. Hopover's **Restore** runs it for you. |
-| `hopover.sh` | Linux | Paste `bash "<Hopover folder>/hopover.sh"` into a terminal: Hopover's page in your browser, with **Back up** and **Restore** on Linux. It asks for your sudo password once, restores a Backup it finds (or one you choose) with `restore_linux.py`, and keeps the to-do list it leaves. **Back up** there shows the groups it found on this Linux PC to turn off, and **Customize…** every item, then makes a Backup with `linux/backup_job.py`, leaving out the dev folders, SSH keys and Docker volumes the plan turns off. |
+| `hopover.sh` | Linux | Paste `bash "<Hopover folder>/hopover.sh"` into a terminal: Hopover's page in your browser, with **Back up** and **Restore** on Linux. It asks for your sudo password once, lets you choose what comes back from a Backup, restores it with `restore_linux.py`, and keeps the to-do list it leaves. **Back up** there shows the groups it found on this Linux PC to turn off, and **Customize…** every item, then makes a Backup with `linux/backup_job.py`, leaving out the dev folders, SSH keys and Docker volumes the plan turns off. |
 | `linux/restore-linux.sh` | Linux | Adds your Wi-Fi networks, installs Linux equivalents of your apps, puts back Your files and browser bookmarks, puts your printers on the to-do list, and restores dev config, repos and extras. |
