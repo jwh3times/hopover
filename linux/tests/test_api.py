@@ -78,7 +78,15 @@ def make_fixture_backup(folder):
     (stage / "data" / "settings" / "dev" / "gitconfig").write_text(
         "[user]\n\tname = Fixture User\n", encoding="utf-8"
     )
+    (stage / "data" / "restore-plan.json").write_text(
+        json.dumps({"SkipSteps": [], "Skip": {"extras": ["files-pictures"]}}), encoding="utf-8"
+    )
     items = []
+    for folder_name in ("Documents", "Pictures"):
+        name = "files-" + folder_name.lower()
+        with zipfile.ZipFile(stage / "extras" / f"{name}.zip", "w") as z:
+            z.writestr("keepsake.txt", "fixture contents")
+        items.append({"Name": name, "File": f"{name}.zip", "Folder": folder_name, "Status": "ok"})
     for name, to in (
         ("app-fixture", "%LOCALAPPDATA%\\FixtureApp"),
         ("app-waiting", "%LOCALAPPDATA%\\NotInstalled\\Data"),
@@ -299,6 +307,7 @@ class ApiCases(ServerTest):
         server = self.start_server(profile, waits, stub)
         values = {
             "destination": profile.out,
+            "home": profile.home,
             "missing": profile.dir / "nowhere",
             "data": profile.data,
             "backups": profile.backups,
@@ -308,6 +317,8 @@ class ApiCases(ServerTest):
             "os": "linux",
         }
         for n, raw in enumerate(case["steps"], 1):
+            if raw.get("os") and "linux" not in raw["os"]:
+                continue
             if raw.get("restart"):
                 self.stop_server(server)
                 server = self.start_server(profile, waits, stub)
@@ -396,6 +407,178 @@ class ServerOwnTests(ServerTest):
             ),
         )
         return job
+
+    def open_fixture(self, server):
+        path = server.profile.backups / "Fixture PC.hopover.7z"
+        response = self.api(
+            server, "POST", "/api/restore/open", {"path": str(path), "password": PASSWORD}
+        )
+        self.assertEqual(response.status, 200, response.text)
+        job = response.json["job"]["id"]
+        done = self.wait_job(server, job, lambda r: r["job"]["status"] != "running")
+        self.assertEqual(done["job"]["status"], "finished", done)
+        return path, server.profile.share / "hopover" / "restore" / "Fixture PC"
+
+    def test_interrupted_open_removes_only_its_own_incomplete_copy_on_restart(self):
+        profile = self.new_profile()
+        for index, name in enumerate(("Partial", "Complete", "Unrelated")):
+            path = str(profile.backups / (name + backup.SUFFIX))
+            job_id = f"20261201-101010-00000{index}"
+            job = profile.state / "hopover/jobs" / job_id
+            job.mkdir(parents=True)
+            (job / "job.json").write_text(
+                json.dumps({"id": job_id, "kind": "open", "backup": path})
+            )
+            copy = profile.share / "hopover/restore" / name
+            copy.mkdir(parents=True)
+            marker = {
+                "from": path if name != "Unrelated" else "other",
+                "complete": name == "Complete",
+            }
+            (copy / backup.MARKER).write_text(json.dumps(marker))
+        server = self.start_server(profile)
+        self.assertIsNone(self.api(server, "GET", "/api/state").json["openBackup"])
+        root = profile.share / "hopover/restore"
+        self.assertFalse((root / "Partial").exists())
+        self.assertTrue((root / "Complete").exists())
+        self.assertTrue((root / "Unrelated").exists())
+
+    def test_stop_during_open_removes_the_partial_copy(self):
+        profile = self.new_profile()
+        # Let 7-Zip check the password, then hold extraction after the marker is written.
+        wrapper = profile.dir / "7z"
+        wrapper.write_text(
+            f'#!/bin/sh\ncase " $* " in *" -o"*) exec sleep 60;; esac\nexec "{SEVEN_ZIP}" "$@"\n'
+        )
+        wrapper.chmod(0o700)
+        profile.env["PATH"] = f"{profile.dir}:{profile.env['PATH']}"
+        server = self.start_server(profile)
+        body = {"path": str(profile.backups / "Fixture PC.hopover.7z"), "password": PASSWORD}
+        result = self.api(server, "POST", "/api/restore/open", body)
+        self.assertEqual(result.status, 200, result.text)
+        job = result.json["job"]["id"]
+        copy = profile.share / "hopover/restore/Fixture PC"
+        self.wait_job(
+            server,
+            job,
+            lambda r: (copy / backup.MARKER).exists() or r["job"]["status"] != "running",
+        )
+        self.assertTrue((copy / backup.MARKER).exists())
+        self.assertEqual(self.api(server, "GET", "/api/data?over=backup").status, 409)
+        self.assertEqual(self.api(server, "POST", "/api/restore/finish").status, 409)
+        stopped = self.api(server, "POST", f"/api/jobs/{job}/stop", {"confirm": True})
+        self.assertEqual(stopped.json["job"]["status"], "stopped")
+        self.assertFalse(copy.exists())
+        self.assertIsNone(self.api(server, "GET", "/api/state").json["openBackup"])
+
+    def test_original_plan_survives_open_and_unplugging_the_backup(self):
+        profile = self.new_profile()
+        server = self.start_server(profile)
+        path, _ = self.open_fixture(server)
+        path.unlink()
+        body = {"path": str(path), "steps": ["your-files"]}
+        result = self.api(server, "POST", "/api/restore", body)
+        self.assertEqual(result.status, 200, result.text)
+        job = result.json["job"]["id"]
+        done = self.wait_job(server, job, lambda r: r["job"]["status"] != "running")
+        self.assertEqual(done["job"]["status"], "finished", done)
+        self.assertFalse((profile.home / "Pictures/keepsake.txt").exists())
+        self.assertEqual((profile.home / "Documents/keepsake.txt").read_text(), "fixture contents")
+        self.assertIsNone(self.api(server, "GET", "/api/state").json["openBackup"])
+
+    def test_open_catalog_lists_only_restorable_items_and_keeps_views_inside_the_copy(self):
+        server = self.start_server(self.new_profile())
+        _, copy = self.open_fixture(server)
+        data = copy / "data"
+        (data / "winget-packages.json").write_text(
+            json.dumps({"Sources": [{"Packages": [{"PackageIdentifier": "Mozilla.Firefox"}]}]})
+        )
+        manifest = copy / "extras/manifest.json"
+        saved = json.loads(manifest.read_text())
+        saved["Items"][0]["Subfolders"] = [
+            {"Key": "documents/Work"},
+            {"Key": "documents/Gone", "LeftOut": True},
+        ]
+        saved["Items"].extend(
+            [
+                {
+                    "Name": "wifi",
+                    "Status": "ok",
+                    "File": "wifi.zip",
+                    "Networks": [{"Name": "Office"}],
+                },
+                {
+                    "Name": "browsers",
+                    "Status": "ok",
+                    "File": "browsers.zip",
+                    "Profiles": [{"Key": "chrome/Default"}],
+                },
+                {"Name": "dev-outside", "Status": "ok", "File": "../outside.zip"},
+            ]
+        )
+        manifest.write_text(json.dumps(saved))
+        with zipfile.ZipFile(copy / "outside.zip", "w") as z:
+            z.writestr("hidden.txt", "private")
+        (data / "link").symlink_to(manifest)
+        for route in ("archive?name=dev-outside", "archive?name=missing", "file?path=link"):
+            self.assertEqual(self.api(server, "GET", f"/api/{route}&over=backup").status, 404)
+        catalog = self.api(server, "GET", "/api/data?over=backup").json
+        keys = {
+            i["key"]
+            for step in catalog["steps"]
+            for group in step["groups"]
+            for i in group["items"]
+        }
+        self.assertTrue(
+            {"Mozilla.Firefox", "documents/Work", "Office", "chrome/Default"} <= keys, keys
+        )
+        self.assertFalse({"documents/Gone", "app-fixture", "dev-outside"} & keys)
+
+    def test_restart_rejects_an_open_copy_marked_for_a_different_backup(self):
+        profile = self.new_profile()
+        server = self.start_server(profile)
+        _, copy = self.open_fixture(server)
+        self.stop_server(server)
+        (copy / backup.MARKER).write_text(json.dumps({"from": "another", "complete": True}))
+        server = self.start_server(profile)
+        self.assertIsNone(self.api(server, "GET", "/api/state").json["openBackup"])
+        self.assertEqual(self.api(server, "GET", "/api/data?over=backup").status, 404)
+
+    def test_open_requires_a_complete_copy_with_its_own_data_and_plan(self):
+        server = self.start_server(self.new_profile())
+        _, copy = self.open_fixture(server)
+        marker = copy / backup.MARKER
+        original = marker.read_text()
+        marker.write_text(json.dumps(dict(json.loads(original), complete=False)))
+        self.assertIsNone(self.api(server, "GET", "/api/state").json["openBackup"])
+        marker.write_text(original)
+        for part in ("data", "extras", "data/restore-plan.json", "extras/manifest.json"):
+            with self.subTest(part=part):
+                item = copy / part
+                moved = item.rename(copy.parent / item.name)
+                item.symlink_to(moved)
+                try:
+                    response = self.api(server, "GET", "/api/data?over=backup")
+                    self.assertEqual(response.status, 404)
+                finally:
+                    item.unlink()
+                    moved.rename(item)
+        self.assertEqual(self.api(server, "GET", "/api/data?over=backup").status, 200)
+
+    def test_opening_the_same_backup_on_another_drive_records_the_new_path(self):
+        profile = self.new_profile()
+        server = self.start_server(profile)
+        path, _ = self.open_fixture(server)
+        other = profile.backups / "old" / path.name
+        shutil.copy(path, other)
+        body = {"path": str(other), "password": PASSWORD}
+        job = self.api(server, "POST", "/api/restore/open", body).json["job"]["id"]
+        done = self.wait_job(server, job, lambda r: r["job"]["status"] != "running")
+        self.assertEqual(done["job"]["status"], "finished", done)
+        self.assertEqual(
+            self.api(server, "GET", "/api/state").json["openBackup"],
+            {"path": str(other), "name": "Fixture PC"},
+        )
 
     def test_keeps_its_token_out_of_the_page_which_another_user_could_fetch(self):
         server = self.start_server(self.new_profile())

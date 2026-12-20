@@ -14,6 +14,8 @@ to-do item.
 
 Options:
     --backup          the Backup: <name>.hopover.7z, a split one's .001, or a renamed one
+    --open-only       stop after unpacking so the page can edit the copy's plan
+    --from-copy       restore the open copy without opening the original again
     --steps a,b       only these steps of restore_linux.py (for tests)
     --event-log       append progress events to this job event log (linux/jobs.py)
     --restore-script  for tests: a script run in place of restore_linux.py, with its parameters
@@ -43,6 +45,9 @@ def _stopped(signum, frame):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Restore a Backup onto this Linux install in one go.")
     ap.add_argument("--backup", required=True)
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--open-only", action="store_true")
+    mode.add_argument("--from-copy", action="store_true")
     ap.add_argument("--steps", default="")
     ap.add_argument("--event-log")
     ap.add_argument("--restore-script", default=str(HERE / "restore_linux.py"))
@@ -74,13 +79,33 @@ def restore(args, event):
         else Path(tempfile.mkdtemp(prefix="hopover-restore-"))
     )
     # Each part is an equal share of the progress: opening, unpacking, and the restore.
-    total, done = 3, 0
+    total, done = (2 if args.open_only else 3), 0
 
     def progress():
         nonlocal done
         done += 1
         event("percent", percent=100 * done // total)
 
+    if args.from_copy:
+        copy = todo.open_copy(path)
+        if copy is None:
+            event("job-finished", ok=False, code="backup-not-open")
+            return 1
+        total = 1
+    else:
+        copy = unpack(path, name, event, progress)
+        if copy is None:
+            return 1
+        if args.open_only:
+            event(
+                "job-finished", ok=True, code="backup-opened", details={"name": name, "path": path}
+            )
+            return 0
+
+    return run_steps(args, event, progress, work, path, name, copy)
+
+
+def unpack(path, name, event, progress):
     password = backup.read_password(f"Password for {name}")
     print(f"== Restore: opening {path}", flush=True)
     event("step-started", step="open")
@@ -89,7 +114,7 @@ def restore(args, event):
     except backup.BackupError as e:
         event("step-finished", step="open", ok=False)
         event("job-finished", ok=False, code="restore-failed", details={"reason": str(e)})
-        return 1
+        return None
     checked = backup.read_manifest(path, password, seven_zip)
     if checked.result != "ok":
         print(f"{checked.message} Nothing was restored.", file=sys.stderr)
@@ -100,7 +125,7 @@ def restore(args, event):
             code=f"backup-{checked.result}",
             details={"name": name, "path": path},
         )
-        return 1
+        return None
     event("step-finished", step="open", ok=True)
     progress()
 
@@ -111,13 +136,24 @@ def restore(args, event):
         f"  {'already unpacked in' if unpacked.reused else 'unpacked to'} {unpacked.folder}",
         flush=True,
     )
+    # The same Backup on another drive has the same identity. Record the path just opened.
+    if unpacked.reused and not (Path(unpacked.folder) / backup.MARKER).is_symlink():
+        marker = backup.read_marker(unpacked.folder)
+        if marker and marker.get("from") != path:
+            backup.write_marker(unpacked.folder, {**marker, "from": path})
     todo.save_restore_todo(path, unpacked.folder, None)
+    if todo.open_copy(path) is None:
+        event("step-finished", step="unpack", ok=False)
+        event("job-finished", ok=False, code="backup-not-open")
+        return None
     event("step-finished", step="unpack", ok=True)
     progress()
+    return Path(unpacked.folder)
 
+
+def run_steps(args, event, progress, work, path, name, copy):
     # restore_linux.py against the copy, as a data folder plus its extras, in this job's process
     # group: what it asks sudo for, sudo gives from the password hopover.sh asked for once.
-    copy = Path(unpacked.folder)
     todo_file = work / "todo-linux.json"
     cmd = [sys.executable, args.restore_script, "--data", str(copy / "data"), "--extras", str(copy)]
     cmd += ["--todo-file", str(todo_file)]
@@ -139,10 +175,10 @@ def restore(args, event):
         items = json.loads(todo_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         items = []
-    listed = todo.save_restore_todo(path, unpacked.folder, items if isinstance(items, list) else [])
+    listed = todo.save_restore_todo(path, str(copy), items if isinstance(items, list) else [])
     print(f"Restored from {name}.", flush=True)
     print(
-        f"The unpacked copy in {unpacked.folder} holds the Backup's files unencrypted. Hopover "
+        f"The unpacked copy in {copy} holds the Backup's files unencrypted. Hopover "
         "deletes it when you click I'm done, or tick the last to-do item.",
         flush=True,
     )
@@ -150,7 +186,7 @@ def restore(args, event):
         "job-finished",
         ok=True,
         code="restore-made",
-        details={"name": name, "copy": unpacked.folder, "todo": len(listed["items"])},
+        details={"name": name, "copy": str(copy), "todo": len(listed["items"])},
     )
     return 0
 

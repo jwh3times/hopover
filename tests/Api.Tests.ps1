@@ -207,6 +207,7 @@ BeforeAll {
         try {
             $n = 0
             foreach ($raw in @($Case.steps)) {
+                if ($raw.os -and @($raw.os) -notcontains 'windows') { continue }
                 $n++
                 if ($raw.restart) {
                     Stop-Server $server

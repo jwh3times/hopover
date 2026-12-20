@@ -759,7 +759,7 @@ const MSG = {
   'group-developer-tools': () => 'Developer tools',
   'group-apps-text': () => 'The apps installed here, to install again on the new PC.',
   'group-your-files-text': () => 'Desktop, Documents, Pictures, Music, Videos and Downloads.',
-  'group-settings-text': () => onLinux() ? 'Your secret environment variables, kept with your passwords and keys.' : 'Windows\' settings, and your apps\' own settings and data.',
+  'group-settings-text': () => onLinux() ? (OPEN ? 'Wi-Fi, browser bookmarks and extension lists, printers and secret environment variables.' : 'Your secret environment variables, kept with your passwords and keys.') : 'Windows\' settings, and your apps\' own settings and data.',
   'group-games-text': () => 'Game settings and add-ons.',
   'group-developer-tools-text': () => 'Repos, dev tools and their settings, and Docker volumes.',
   'groups-intro': () => 'What Hopover found on this PC. Turn off what you don\'t want back: the Back up leaves it out, and the restore skips it.',
@@ -774,7 +774,6 @@ const MSG = {
   'open-started': d => `Opening ${d.path}.`,
   'backup-opened': d => `Opened ${d.name}. Choose what comes back, then restore it.`,
   'backup-not-open': () => 'No Backup is open. Pick one in Restore and open it first.',
-  'choose-not-supported': () => 'Choosing what comes back before restoring isn\'t on Linux yet: Restore restores everything the Backup holds.',
   'choose-intro': d => `${d.name} is open. Choose what comes back: turn a group off, or Customize to untick single items. Nothing is restored until you press Restore.`,
   'groups-intro-backup': () => 'What this Backup holds. Turn off what you don\'t want back: the restore skips it, and the Backup file itself stays as it is.',
   'customize-meta-backup': d => `Customize: everything the Backup ${d.name} holds`,
@@ -1263,19 +1262,16 @@ function renderRestoreForm(chosen, problem) {
     } catch (e) { say(e.message); }
     finally { choose.disabled = false; }
   } }, 'Choose file…');
-  // On Windows, Open: the Backup is unpacked first, so what comes back can be chosen over it. On
-  // Linux, Restore straight away (choosing is Windows-only for now).
-  const opens = !onLinux();
   const go = el('button', { class: 'btn primary', onclick: async () => {
     if (!picked) { say(t('backup-path-missing')); return; }
     go.disabled = true; say('');
     try {
-      const r = await (await api(opens ? '/api/restore/open' : '/api/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const r = await (await api('/api/restore/open', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path: picked.path, password: pw.value }) })).json();
       pw.value = '';
       followJob(r.job, { backup: picked });
     } catch (e) { say(e.message); go.disabled = false; }
-  } }, opens ? 'Open' : 'Restore');
+  } }, 'Open');
   const open = H && H.openBackup;
   renderHome(
     el('h2', {}, 'Restore'),
@@ -1288,7 +1284,6 @@ function renderRestoreForm(chosen, problem) {
         el('div', { class: 'row', style: 'margin-top: 8px' }, choose, el('button', { class: 'btn small', onclick: look }, 'Look again'))),
       el('div', { class: 'field' }, el('label', {}, 'Password'), el('div', { class: 'row' }, pw, show),
         el('div', { class: 'hint' }, 'The password the Backup was made with. Leave it empty for a Backup made without one.')),
-      opens ? null : el('div', { class: 'note' }, t('restore-admin-note')),
       msg,
       el('div', { class: 'buttons' }, go, el('button', { class: 'btn', onclick: () => renderHomeStart() }, 'Cancel'))));
   if (picked) draw();
@@ -1314,7 +1309,7 @@ function renderRestoreChoose(b) {
     el('div', { class: 'sub' }, t('choose-intro', b)),
     el('div', { class: 'form' },
       el('div', { class: 'field' }, el('label', {}, 'What comes back'), groupsSection(go, b)),
-      el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => previewRestore() }, 'Preview restore'),
+      onLinux() ? null : el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => previewRestore() }, 'Preview restore'),
         el('span', { class: 'hint' }, t('preview-restore-hint'))),
       el('div', { class: 'note' }, t('restore-admin-note')),
       msg,

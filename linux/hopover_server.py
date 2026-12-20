@@ -11,8 +11,8 @@ would hold, which its "What to back up" and Customize show and turn off in the r
 (backup_job.py), leaving out what the plan turns off. Restore lists the Backups it finds on
 mounted drives (/media, /run/media, /mnt), in the Downloads folder (XDG_DOWNLOAD_DIR, else
 ~/Downloads) and beside Hopover's folder (or one chosen in a file dialog, or in the page's own
-folder browser where there is none), and restores the one picked with its password, as a job in
-a child process (restore_job.py): closing the browser tab doesn't stop it, and opening the page
+folder browser where there is none). Open unpacks a Backup for Customize. Restore uses that copy
+and its plan. Both run as jobs (restore_job.py): closing the browser tab doesn't stop a job, and opening the page
 again reconnects to it; a confirmed Stop on the page, or closing this terminal, ends it. What's
 left for you to do is a to-do list the page shows every time Hopover opens, until each item is
 ticked (todo.py).
@@ -47,6 +47,7 @@ import subprocess
 import sys
 import time
 import webbrowser
+import zipfile
 from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -65,11 +66,11 @@ RESTORE_JOB = HERE / "restore_job.py"
 BACKUP_JOB = HERE / "backup_job.py"
 SCAN_JOB = HERE / "scan.py"
 # Customize's part of the page API (Hopover.ps1 serves lib/Plan.ps1's), and the method each takes.
-# A Linux scan's config files can be viewed, but it archives nothing, so there is no archive to
-# view, and restore_linux.py can't preview a Linux PC's Backup yet (#35), so there is no dry run.
+# Only an open Backup has archives. Linux Preview restore is separate work (#35).
 PLAN_ROUTES = {
     "/api/data": "GET",
     "/api/file": "GET",
+    "/api/archive": "GET",
     "/api/plan": "POST",
     "/api/plan/group": "POST",
 }
@@ -309,6 +310,18 @@ def view_file(root, rel):
         return not_found
 
 
+def view_archive(folder, name):
+    """List a catalog archive by item name, never by a path supplied by the page."""
+    archive = plan.archive_path(folder, name)
+    if archive:
+        try:
+            with zipfile.ZipFile(archive) as z:
+                return 200, "\n".join(i.filename for i in z.infolist()[:5001])[:VIEW_LIMIT]
+        except (OSError, zipfile.BadZipFile):
+            pass
+    return 404, "Not found"
+
+
 def _die_with_parent():
     """In a job's process, before it runs: its own process group (a Stop ends all of it, and the
     terminal's Ctrl+C doesn't reach it), and an end when the server ends, however that ends."""
@@ -354,7 +367,7 @@ class Hopover:
             "name": job.get("name"),
             "destination": job.get("destination"),
         }
-        if job.get("kind") == "restore":
+        if job.get("kind") in jobs.COPY_JOBS:
             summary["backup"] = job.get("backup")
         return summary
 
@@ -367,8 +380,25 @@ class Hopover:
 
     def last_job(self):
         for folder in jobs.job_dirs():
-            if (jobs.read_job(folder) or {}).get("kind") != "scan":
+            if (jobs.read_job(folder) or {}).get("kind") not in ("scan", "open"):
                 return self.sync_job(folder)
+        return None
+
+    def open_backup(self):
+        """Recover the last successful Open until a Restore uses it or its copy goes away."""
+        for folder in jobs.job_dirs():
+            job = jobs.read_job(folder)
+            if not job or job.get("kind") not in jobs.COPY_JOBS:
+                continue
+            status = self.sync_job(folder)["status"]
+            if job["kind"] == "restore":
+                if status in ("running", "finished"):
+                    return None
+            elif status == "finished":
+                path = job["backup"]
+                if todo.open_copy(path):
+                    return {"name": job["name"], "path": path}
+                return None
         return None
 
     def last_scan_dir(self):
@@ -410,12 +440,13 @@ class Hopover:
         req.send_json({"job": self.sync_job(folder)})
 
     # ---------------------------------------------------------------- the plan
-    def catalog(self, scan_folder, data):
+    def catalog(self, scan_folder, data, opened):
         return plan.scan_catalog(
             scan_folder,
             data / "restore-plan.json",
             dev_root=export_settings.capture_options(data).dev_root,
             computer=computer_name(),
+            opened=opened,
         )
 
     def plan_request(self, req, method, path, text, body, query=""):
@@ -424,17 +455,32 @@ class Hopover:
         turning a group off or on."""
         if PLAN_ROUTES[path] != method:
             return req.send_error_code(405, "wrong-method")
-        scan_folder = self.scan_folder()
-        if scan_folder is None:
-            return req.send_error_code(404, "scan-needed")
-        data = Path(os.environ.get("HOPOVER_DATA") or TOOL / "data")
+        params = parse_qs(query)
+        opened = params.get("over", [""])[0] == "backup"
+        if opened:
+            active = self.active_job()
+            if active and active["kind"] in jobs.COPY_JOBS:
+                return req.send_error_code(409, "job-running")
+            current = self.open_backup()
+            if not current:
+                return req.send_error_code(404, "backup-not-open")
+            scan_folder = backup.unpack_folder(current["path"])
+            data = scan_folder / "data"
+        else:
+            scan_folder = self.scan_folder()
+            if scan_folder is None:
+                return req.send_error_code(404, "scan-needed")
+            data = Path(os.environ.get("HOPOVER_DATA") or TOOL / "data")
         plan_path = data / "restore-plan.json"
         if path == "/api/data":
-            return req.send_json(self.catalog(scan_folder, data))
-        if path == "/api/file":
-            # Views are relative to the scan's data folder, as the catalog gives them.
-            rel = (parse_qs(query).get("path") or [""])[0]
-            status, shown = view_file(scan_folder / "data", rel)
+            return req.send_json(self.catalog(scan_folder, data, opened))
+        if path in ("/api/file", "/api/archive"):
+            if path == "/api/file":
+                status, shown = view_file(scan_folder / "data", params.get("path", [""])[0])
+            elif opened:
+                status, shown = view_archive(scan_folder, params.get("name", [""])[0])
+            else:
+                status, shown = 404, "Not found"
             kind = "text/plain; charset=utf-8" if status == 200 else "text/plain"
             return req.send_text(status, kind, shown)
         if path == "/api/plan":
@@ -442,10 +488,10 @@ class Hopover:
                 return req.send_error_code(400, "plan-invalid")
             plan.save_plan_text(plan_path, text)
             print(f"Saved {plan_path}", flush=True)
-            groups = self.catalog(scan_folder, data)["groups"]
+            groups = self.catalog(scan_folder, data, opened)["groups"]
             return req.send_json({"ok": True, "path": str(plan_path), "groups": groups})
         group = str((body or {}).get("group") or "") if isinstance(body, dict) else ""
-        catalog = self.catalog(scan_folder, data)
+        catalog = self.catalog(scan_folder, data, opened)
         try:
             p = plan.set_plan_group(
                 plan.read_plan(catalog["planText"]), catalog, group, off=body.get("off") is True
@@ -472,7 +518,7 @@ class Hopover:
                 jobs.close_ended_job(folder, "job-interrupted")
             self.running.pop(job_id, None)
 
-    def start_restore(self, req, body):
+    def start_restore(self, req, body, opening=False):
         if self.active_job():
             return req.send_error_code(409, "job-running")
         path = os.path.expandvars(
@@ -483,7 +529,8 @@ class Hopover:
         if not os.path.isabs(path):
             return req.send_error_code(400, "backup-path-not-whole", {"path": path})
         path = os.path.normpath(path)
-        if not os.path.isfile(path):
+        from_copy = not opening and (self.open_backup() or {}).get("path") == path
+        if not from_copy and not os.path.isfile(path):
             return req.send_error_code(400, "backup-missing", {"path": path})
         name = backup.backup_name(path)
 
@@ -491,7 +538,7 @@ class Hopover:
         folder = jobs.jobs_root() / job_id
         job = {
             "id": job_id,
-            "kind": "restore",
+            "kind": "open" if opening else "restore",
             "started": jobs.now_utc(),
             "name": name,
             "backup": path,
@@ -499,9 +546,16 @@ class Hopover:
         jobs.write_job(folder, job)
         events = jobs.events_path(folder)
         jobs.add_job_event(
-            events, "job-started", code="restore-started", details={"name": name, "path": path}
+            events,
+            "job-started",
+            code="open-started" if opening else "restore-started",
+            details={"name": name, "path": path},
         )
         cmd = [sys.executable, str(RESTORE_JOB), "--backup", path, "--event-log", str(events)]
+        if opening:
+            cmd.append("--open-only")
+        elif from_copy:
+            cmd.append("--from-copy")
         if self.restore_script:
             cmd += ["--restore-script", self.restore_script]
         # For tests, as on Windows: only these steps of the restore.
@@ -510,13 +564,14 @@ class Hopover:
         try:
             # The password on standard input, never on the command line.
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, preexec_fn=_die_with_parent)
-            proc.stdin.write((str(body.get("password") or "") + "\n").encode("utf-8"))
+            if not from_copy:
+                proc.stdin.write((str(body.get("password") or "") + "\n").encode("utf-8"))
             proc.stdin.close()
         except OSError as e:
             jobs.close_ended_job(folder, "restore-failed", {"reason": str(e)})
             raise
         self.running[job_id] = proc
-        print(f"Restore started: {path}", flush=True)
+        print(f"{job['kind'].capitalize()} started: {path}", flush=True)
         req.send_json({"job": self.sync_job(folder)})
 
     def start_backup(self, req, body):
@@ -624,7 +679,7 @@ class Hopover:
     # ---------------------------------------------------------------- to-do
     def set_todo(self, req, body):
         active = self.active_job()
-        restoring = bool(active and active["kind"] == "restore")
+        restoring = bool(active and active["kind"] in jobs.COPY_JOBS)
         if not todo.set_todo_item(
             str(body.get("id") or ""), body.get("done") is True, keep_copy=restoring
         ):
@@ -633,7 +688,7 @@ class Hopover:
 
     def finish_restore(self, req):
         active = self.active_job()
-        if active and active["kind"] == "restore":
+        if active and active["kind"] in jobs.COPY_JOBS:
             return req.send_error_code(409, "job-running")
         problem = todo.remove_restore_copy()
         if problem:
@@ -653,8 +708,7 @@ class Hopover:
             "lastJob": self.last_job(),
             "scan": self.sync_job(scan) if (scan := self.last_scan_dir()) else None,
             "todo": todo.todo_state(),
-            # Choosing what comes back over a Backup is Windows-only for now (#121): none is open.
-            "openBackup": None,
+            "openBackup": self.open_backup(),
         }
 
     def found_backups(self):
@@ -692,9 +746,6 @@ class Hopover:
 
         # Customize: the latest scan's items and its config files, the plan and its groups (plan.py).
         if path in PLAN_ROUTES:
-            # Customize over an opened Backup is Windows-only for now (#121).
-            if (parse_qs(url.query).get("over") or [""])[0] == "backup":
-                return req.send_error_code(400, "choose-not-supported")
             return self.plan_request(req, method, path, text, body, url.query)
 
         m = JOB_ROUTE.match(path)
@@ -733,17 +784,19 @@ class Hopover:
             if problem:
                 return req.send_error_code(400, *problem)
             return req.send_json(listing)
-        if route in ("POST /api/backup", "POST /api/restore", "POST /api/todo"):
+        if route in (
+            "POST /api/backup",
+            "POST /api/restore",
+            "POST /api/restore/open",
+            "POST /api/todo",
+        ):
             if not isinstance(body, dict):
                 return req.send_error_code(400, "not-json")
             if route == "POST /api/backup":
                 return self.start_backup(req, body)
-            if route == "POST /api/restore":
-                return self.start_restore(req, body)
+            if route in ("POST /api/restore", "POST /api/restore/open"):
+                return self.start_restore(req, body, opening=path.endswith("/open"))
             return self.set_todo(req, body)
-        if route == "POST /api/restore/open":
-            # Open, to choose what comes back before restoring, is Windows-only for now (#121).
-            return req.send_error_code(400, "choose-not-supported")
         if route == "POST /api/restore/finish":
             return self.finish_restore(req)
         if route == "POST /api/scan":

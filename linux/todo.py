@@ -87,6 +87,21 @@ def is_unpacked_copy(folder):
     return full.startswith(root + os.sep)
 
 
+def open_copy(path):
+    """Validate the recorded copy before exposing its plan or restoring without a password."""
+    folder = backup.unpack_folder(path)
+    record = read_todo() or {}
+    if record.get("copy") != str(folder) or not is_unpacked_copy(folder) or folder.is_symlink():
+        return None
+    parts = (backup.MARKER, "data", "extras", "data/restore-plan.json", "extras/manifest.json")
+    if any((folder / part).is_symlink() for part in parts):
+        return None
+    marker = backup.read_marker(folder)
+    if not marker or marker.get("complete") is not True or marker.get("from") != path:
+        return None
+    return folder if (folder / "data").is_dir() else None
+
+
 def _item(item_id, item, done):
     """An item as the list keeps it. One from before the step fields has a None step."""
     return {
