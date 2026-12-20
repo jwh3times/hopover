@@ -14,6 +14,13 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.26.14] - 2026-12-20
+
+### Fixed
+
+- The Windows API tests now retry when they read `server.json` while Hopover is still writing it.
+  This prevents an intermittent failure during server startup.
+
 ## [0.26.13] - 2026-12-20
 
 ### Fixed
