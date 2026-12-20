@@ -299,6 +299,18 @@ Describe 'The room check in New-Backup.ps1' {
 }
 
 Describe 'The Hopover folder and START HERE.txt beside a Backup' {
+    It 'leaves the running tool in place when reached through a short 8.3 name' {
+        $dest = New-TestFolder
+        $tool = (New-Item -ItemType Directory -Path (Join-Path $dest 'Hopover')).FullName
+        $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($tool).ShortPath
+        if ($short -eq $tool) { Set-ItResult -Skipped -Because 'this volume makes no 8.3 names'; return }
+        $marker = Join-Path $tool '.hopover-copy'
+        [IO.File]::WriteAllText($marker, 'original')
+        $result = Copy-ToolFolder -Destination $dest -ToolRoot $short -SevenZip $SevenZip
+        [IO.File]::ReadAllText($marker) | Should -BeExactly 'original'
+        $result.Reason | Should -Be 'running-from-it'
+    }
+
     It 'leaves the tool, with its 7-Zip and no private or development files, and START HERE.txt naming the Backup' {
         $run = New-Run
         $r = Invoke-NewBackup $run 'Laptop before reinstall'

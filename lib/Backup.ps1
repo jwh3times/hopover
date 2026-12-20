@@ -455,8 +455,10 @@ $ToolCopyMarker = '.hopover-copy'
 function Copy-ToolFolder([string]$Destination, [string]$ToolRoot, [string]$SevenZip, [string]$DataDir) {
     $tool = Join-Path $Destination 'Hopover'
     $from = (Resolve-Path -LiteralPath $ToolRoot).ProviderPath.TrimEnd('\')
-    # Run from that Hopover folder, it is the tool already.
-    if ($from -eq [IO.Path]::GetFullPath($tool).TrimEnd('\')) { return [pscustomobject]@{ Written = $true; Path = $tool; Reason = 'running-from-it' } }
+    # Never replace the running tool, even when reached through a short 8.3 name.
+    if ([IO.Path]::GetFullPath($from).TrimEnd('\') -eq [IO.Path]::GetFullPath($tool).TrimEnd('\')) {
+        return [pscustomobject]@{ Written = $true; Path = $tool; Reason = 'running-from-it' }
+    }
     if (Test-Path -LiteralPath $tool) {
         $ours = (Test-Path -LiteralPath (Join-Path $tool $ToolCopyMarker) -PathType Leaf) -and -not (Test-Path -LiteralPath (Join-Path $tool 'data'))
         if (-not $ours) { return [pscustomobject]@{ Written = $false; Path = $tool; Reason = 'not-hopover' } }

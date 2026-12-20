@@ -30,6 +30,21 @@ BeforeAll {
     function Find-Group($Groups, [string]$Id) { @($Groups | Where-Object id -EQ $Id)[0] }
 }
 
+Describe 'Customize file view' {
+    It 'shows a file under a data folder reached through a short 8.3 name' {
+        $data = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'long-named-data')).FullName
+        $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($data).ShortPath
+        if ($short -eq $data) { Set-ItResult -Skipped -Because 'this volume makes no 8.3 names'; return }
+        [IO.File]::WriteAllText((Join-Path $data 'view.txt'), 'fixture')
+        $source = @{ DataDir = $short; MigrationRoot = $TestDrive }
+        $ctx = @{ Request = @{ QueryString = @{ path = 'view.txt' } } }
+        function Send-Text($Ctx, $Code, $Type, $Body) { $Ctx.Code = $Code; $Ctx.Body = $Body }
+        Invoke-PlanRequest $ctx GET '/api/file' '' $source | Should -BeTrue
+        $ctx.Code | Should -Be 200
+        $ctx.Body | Should -BeExactly 'fixture'
+    }
+}
+
 Describe 'The groups' {
     It 'puts every step of the Windows restore in exactly one group, and names no other' {
         $steps = @((& $Restore -List -AsJson) | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object name)

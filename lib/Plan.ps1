@@ -706,8 +706,11 @@ function Invoke-PlanRequest($Ctx, [string]$Method, [string]$Path, [string]$Text,
             $full = ''; $root = ''
             if ($rel) {
                 $v = Resolve-ViewPath $rel $Source.DataDir
-                $root = $v.Root.TrimEnd('\')
-                try { $full = [IO.Path]::GetFullPath((Join-Path $root $v.Rel)) } catch { }
+                # GetFullPath expands short 8.3 names. Compare both paths in that form.
+                try {
+                    $root = [IO.Path]::GetFullPath($v.Root).TrimEnd('\')
+                    $full = [IO.Path]::GetFullPath((Join-Path $v.Root $v.Rel))
+                } catch { }
             }
             # Only files inside the data folder (or the tool folder for tool:), never anything under .git.
             $ok = $rel -and $full -and $full.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) -and $full -notmatch '\\\.git(\\|$)' -and (Test-Path -LiteralPath $full -PathType Leaf)
