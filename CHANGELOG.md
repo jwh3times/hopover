@@ -14,6 +14,15 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.26.15] - 2026-12-20
+
+### Fixed
+
+- On Windows, Customize can now show files when the path to the data folder uses a short
+  (8.3) name.
+- When you start Hopover through a short Windows path and save a Backup beside it, Back up
+  now leaves the copy of Hopover you're running in place.
+
 ## [0.26.14] - 2026-12-20
 
 ### Fixed
