@@ -271,11 +271,31 @@ def _load(path):
         return None
 
 
+def _archive(folder, entry):
+    extras = folder / "extras"
+    filename = entry.get("File")
+    if not isinstance(filename, str) or Path(filename).name != filename:
+        return None
+    path = extras / filename
+    if path.suffix.lower() == ".zip" and not path.is_symlink() and path.is_file():
+        return path
+    return None
+
+
+def archive_path(folder, name):
+    """Look up a viewable zip in this Backup's own manifest."""
+    for entry in _Scan(folder, opened=True).entries():
+        if entry["Name"] == name:
+            return _archive(folder, entry)
+    return None
+
+
 class _Scan:
     """What a scan folder holds, as linux/scan.py writes it: data/apps.json, the settings export
     under data/settings, and the extras listed in extras/manifest.json."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, opened=False):
+        self.opened = opened
         self.folder = Path(folder)
         self.data = self.folder / "data"
         self.settings = self.data / "settings"
@@ -314,17 +334,30 @@ class _Scan:
             if f.is_file()
         ]
 
+    def entries(self):
+        for entry in self.manifest.get("Items") or []:
+            name = entry.get("Name")
+            if not name or not entry.get("File"):
+                continue
+            if entry.get("Status") not in ("ok", "PARTIAL", "listed"):
+                continue
+            if self.opened:
+                if entry["Status"] == "listed":
+                    continue
+                if extras_step(name)[0] == "git-config" and name != "app-ssh":
+                    continue
+                if name.startswith(("files-", "dev-")) or name == "app-ssh":
+                    if not _archive(self.folder, entry):
+                        continue
+            yield entry
+
     def extras(self, step):
         """The extras items the Linux restore's `step` puts back (extras_step), listed by the scan
         (nothing archived): their size is what they would archive."""
         out = []
-        for i in self.manifest.get("Items") or []:
-            name = str(i.get("Name") or "")
-            if (
-                extras_step(name)[0] != step
-                or not i.get("File")
-                or i.get("Status") not in ("ok", "PARTIAL", "listed")
-            ):
+        for i in self.entries():
+            name = i["Name"]
+            if extras_step(name)[0] != step:
                 continue
             to = str(i.get("RestoreTo") or "")
             detail = f"{i.get('Files', 0)} file(s)" + (f" -> {to}" if to else "")
@@ -334,10 +367,68 @@ class _Scan:
             if size is None:
                 size = int(float(i.get("SizeMB") or 0) * 1048576)
             item = new_item(name, detail=detail, size=int(size))
+            if self.opened and _archive(self.folder, i):
+                item.update(view=name, viewKind="archive")
             if extras_step(name)[1]:
                 item["windowsStep"] = extras_step(name)[1]
             out.append(item)
         return out
+
+
+def _backup_apps(scan):
+    linux = restore_linux.load_options(scan.data).get("linux") or {}
+    sources = restore_linux.backup_sources(scan.data, linux)
+    groups = [
+        new_list("winget", "Windows apps", [new_item(k) for k, src in sources if src == "winget"]),
+        new_list(
+            "choco",
+            "Chocolatey",
+            [new_item(k.removeprefix("choco:")) for k, src in sources if src == "choco"],
+        ),
+        new_list(
+            "linux-packages",
+            "Linux apps",
+            [new_item(k, detail=src) for k, src in sources if src not in ("winget", "choco")],
+        ),
+    ]
+    return {"groups": groups}
+
+
+def _backup_folders(scan):
+    groups = [new_list("extras", "Folders", scan.extras("your-files"))]
+    for entry in scan.entries():
+        if entry["Name"].startswith("files-"):
+            items = [
+                new_item(sub["Key"])
+                for sub in entry.get("Subfolders") or []
+                if sub.get("Key") and not sub.get("LeftOut")
+            ]
+            groups.append(new_list("your-files", f"Folders in {entry.get('Folder')}", items))
+    return {"groups": groups}
+
+
+def _backup_choices(scan, step, label, field, key):
+    items = [
+        new_item(item[key])
+        for entry in scan.entries()
+        if entry["Name"] == step
+        for item in entry.get(field) or []
+        if item.get(key) and not item.get("LeftOut")
+    ]
+    return {"groups": [new_list(step, label, items)]}
+
+
+def _printers(scan):
+    printers = _load(scan.settings / "windows/printers.json") or []
+    if isinstance(printers, dict):
+        printers = [printers]
+    return {
+        "groups": [
+            new_list(
+                "printers", "Printers", [new_item(p["name"]) for p in printers if p.get("name")]
+            )
+        ]
+    }
 
 
 def _apps(scan):
@@ -467,21 +558,24 @@ def _codex(scan):
 
 
 def _docker_volumes(scan):
-    entry = next(
-        (i for i in scan.manifest.get("Items") or [] if i.get("Name") == "docker-volumes"), {}
-    )
-    items = [new_item(str(v)) for v in entry.get("Volumes") or [] if v]
+    if scan.opened:
+        items = [
+            new_item(p.stem, size=p.stat().st_size)
+            for p in restore_linux.volume_archives(scan.folder / "extras")
+        ]
+    else:
+        entry = next(
+            (i for i in scan.manifest.get("Items") or [] if i.get("Name") == "docker-volumes"), {}
+        )
+        items = [new_item(str(v)) for v in entry.get("Volumes") or [] if v]
     note = "Needs Docker running on the new PC." if items else "No named Docker volumes found."
     return {"groups": [new_list("docker-volumes", "Volumes", items)], "note": note}
 
 
-def scan_catalog(scan_folder, plan_path, dev_root="~/dev", computer=None):
-    """The catalog Customize shows for a scan of this PC: every step of the Linux restore with the
-    items the scan found for it, the plan `plan_path` holds, and the groups found. The same shape
-    as lib/Plan.ps1's Get-PlanCatalog. Its config files can be viewed (from the scan's data
-    folder); its extras are only listed, so there is no archive to view, and nothing in it is
-    compared with this PC."""
-    scan = _Scan(scan_folder)
+def scan_catalog(scan_folder, plan_path, dev_root="~/dev", computer=None, opened=False):
+    """Customize over a scan or the copy of an open Backup. Both have data and extras
+    folders. Only the copy has archives to view and a plan of its own."""
+    scan = _Scan(scan_folder, opened)
     builders = {
         "packages": lambda: _apps(scan),
         "env-user": lambda: _env_user(scan),
@@ -496,6 +590,18 @@ def scan_catalog(scan_folder, plan_path, dev_root="~/dev", computer=None):
         "codex": lambda: _codex(scan),
         "docker-volumes": lambda: _docker_volumes(scan),
     }
+    if opened:
+        builders.update(
+            {
+                "packages": lambda: _backup_apps(scan),
+                "your-files": lambda: _backup_folders(scan),
+                "wifi": lambda: _backup_choices(scan, "wifi", "Networks", "Networks", "Name"),
+                "browsers": lambda: _backup_choices(
+                    scan, "browsers", "Browser profiles", "Profiles", "Key"
+                ),
+                "printers": lambda: _printers(scan),
+            }
+        )
     steps = []
     for name, text in restore_linux.STEPS:
         try:

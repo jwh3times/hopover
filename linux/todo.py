@@ -87,6 +87,21 @@ def is_unpacked_copy(folder):
     return full.startswith(root + os.sep)
 
 
+def open_copy(path):
+    """Validate the recorded copy before exposing its plan or restoring without a password."""
+    folder = backup.unpack_folder(path)
+    record = read_todo() or {}
+    if record.get("copy") != str(folder) or not is_unpacked_copy(folder) or folder.is_symlink():
+        return None
+    parts = (backup.MARKER, "data", "extras", "data/restore-plan.json", "extras/manifest.json")
+    if any((folder / part).is_symlink() for part in parts):
+        return None
+    marker = backup.read_marker(folder)
+    if not marker or marker.get("complete") is not True or marker.get("from") != path:
+        return None
+    return folder if (folder / "data").is_dir() else None
+
+
 def _item(item_id, item, done):
     """An item as the list keeps it. One from before the step fields has a None step."""
     return {
@@ -103,7 +118,7 @@ def _item(item_id, item, done):
 def save_restore_todo(backup_path, copy, items, step=None, elevated=False):
     """The to-do list of a Restore of `backup_path` from the unpacked copy `copy`. `items` are the
     restore's items ({ code, details, text }); one listed twice is kept once. An item already on
-    the list keeps its tick. With `items` None the list keeps the items it has: a Restore records
+    the list keeps its tick. With `items` None only the same Backup keeps its items: a Restore records
     its copy as soon as it's unpacked, so a Restore that ends early still leaves it for I'm done.
     With `step`, only that step ran again, in one pass (with administrator rights when
     `elevated`): the other items stay as they were, and those that step left in that pass and
@@ -111,13 +126,20 @@ def save_restore_todo(backup_path, copy, items, step=None, elevated=False):
     copy of another Backup is deleted here, since nothing would ever delete it otherwise."""
     old = read_todo()
     before = {str(i.get("id")): bool(i.get("done")) for i in (old or {}).get("items") or []}
-    if old and old.get("copy") and copy and old["copy"] != copy and is_unpacked_copy(old["copy"]):
+    if (
+        old
+        and old.get("copy")
+        and copy
+        and old["copy"] != str(copy)
+        and is_unpacked_copy(old["copy"])
+    ):
         shutil.rmtree(old["copy"], ignore_errors=True)
     fresh = [i for i in items or [] if isinstance(i, dict) and i.get("code")]
     new = {todo_id(i["code"], i.get("details") or {}) for i in fresh}
     listed = []
     seen = set()
-    if (items is None or step) and old:
+    same_backup = old and (old.get("backup") or {}).get("path") == str(backup_path)
+    if ((items is None and same_backup) or step) and old:
         for i in old.get("items") or []:
             if not i.get("id"):
                 continue

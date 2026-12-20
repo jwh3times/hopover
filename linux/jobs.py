@@ -167,7 +167,8 @@ def job_dirs():
         return []
     return sorted(
         (p for p in root.iterdir() if p.is_dir() and JOB_ID.match(p.name) and read_job(p)),
-        key=lambda p: p.name,
+        # The suffix of a job id is random. Open and Restore can start in the same second.
+        key=lambda p: (p.name[:15], (p / "job.json").stat().st_mtime_ns),
         reverse=True,
     )
 
@@ -175,6 +176,9 @@ def job_dirs():
 def remove_staging(folder):
     """Removes a job's staging folder, an unencrypted copy of what it worked on."""
     shutil.rmtree(Path(folder) / "staging", ignore_errors=True)
+
+
+COPY_JOBS = ("open", "restore")
 
 
 def close_ended_job(folder, code, details=None):
@@ -196,10 +200,10 @@ def close_ended_job(folder, code, details=None):
         if Path(job["destination"]).is_dir():
             for f in backup.backup_files(job["destination"], job["name"]):
                 Path(f).unlink(missing_ok=True)
-    if job.get("kind") == "restore" and job.get("backup"):
+    if job.get("kind") in COPY_JOBS and job.get("backup"):
         copy = backup.unpack_folder(job["backup"])
         marker = backup.read_marker(copy)
-        if marker and not marker.get("complete"):
+        if marker and marker.get("from") == job["backup"] and marker.get("complete") is False:
             shutil.rmtree(copy, ignore_errors=True)
     add_job_event(path, "job-finished", code=code, details=details, ok=False)
     return True
