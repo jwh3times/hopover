@@ -17,9 +17,10 @@
   file-table entry, and where "Get Hopover" sends people), or what the page does (`ui/index.html`, the page API in `tests/api-cases.json`, the
   jobs in `lib/Jobs.ps1`, Back up's suggested places to save in `Get-SavePlaces` in
   `lib/Probe.ps1`, where Restore looks for Backups in `Get-BackupSearchPlaces` in
-  `lib/Backup.ps1`, the synced folders both of them use in `Get-SyncedBackupFolder` and
-  `Get-DropboxFolders` in `lib/Common.ps1`, a Restore in `Restore-Backup.ps1`, the to-do list in `lib/Todo.ps1`, Check I'm
-  ready's view in `lib/Ready.ps1` and its job in `Test-WipeReady.ps1`, the Windows dialogs in
+  `lib/Backup.ps1`, the `Hopover Backups` folder and Dropbox folders both of them use
+  (`Get-SyncedBackupFolder` and `Get-DropboxFolders` in `lib/Common.ps1`), a Restore in
+  `Restore-Backup.ps1`, the to-do list in `lib/Todo.ps1`, Check I'm ready's view in
+  `lib/Ready.ps1` and its job in `Test-WipeReady.ps1`, the Windows dialogs in
   `lib/Picker.ps1`, and on Linux `hopover.sh`, `linux/bootstrap.sh`, `linux/backup.py`,
   `linux/hopover_server.py`, `linux/backup_job.py`, `linux/restore_job.py`, `linux/jobs.py` and
   `linux/todo.py`) changes, or what `linux/apps.py` finds or `linux/export_settings.py` and
@@ -88,9 +89,8 @@
   its to-do list, background jobs, the token): `tests/api-cases.json`, `Hopover.ps1`,
   `lib/Jobs.ps1`, `lib/Plan.ps1`, `lib/Ready.ps1`, `lib/Probe.ps1` (Back up's suggested places
   to save), `Get-BackupSearchPlaces` in `lib/Backup.ps1` (where Restore looks),
-  `Get-SyncedBackupFolder` and `Get-DropboxFolders` in `lib/Common.ps1` (the synced folders
-  both of them use),
-  `Restore-Backup.ps1`, `lib/Todo.ps1`,
+  `Get-SyncedBackupFolder` and `Get-DropboxFolders` in `lib/Common.ps1` (the `Hopover Backups`
+  folder and Dropbox folders both of them use), `Restore-Backup.ps1`, `lib/Todo.ps1`,
   `lib/Picker.ps1` (its dialogs) and `MSG` in `ui/index.html`; on Linux,
   `linux/hopover_server.py` (its search places, file and folder dialogs and folder browser),
   `linux/scan.py`, `linux/plan.py`, `linux/backup_job.py`, `linux/restore_job.py` and
