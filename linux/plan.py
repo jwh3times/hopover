@@ -376,17 +376,20 @@ class _Scan:
 
 
 def _backup_apps(scan):
-    winget = _load(scan.data / "winget-packages.json") or {}
-    packages = _load(scan.settings / "dev/packages.json") or {}
-    apps = [
-        new_item(p["PackageIdentifier"])
-        for source in winget.get("Sources") or []
-        for p in source.get("Packages") or []
-        if p.get("PackageIdentifier")
-    ]
+    linux = restore_linux.load_options(scan.data).get("linux") or {}
+    sources = restore_linux.backup_sources(scan.data, linux)
     groups = [
-        new_list("winget", "Windows apps", apps),
-        new_list("choco", "Chocolatey", [new_item(n) for n in packages.get("Choco") or []]),
+        new_list("winget", "Windows apps", [new_item(k) for k, src in sources if src == "winget"]),
+        new_list(
+            "choco",
+            "Chocolatey",
+            [new_item(k.removeprefix("choco:")) for k, src in sources if src == "choco"],
+        ),
+        new_list(
+            "linux-packages",
+            "Linux apps",
+            [new_item(k, detail=src) for k, src in sources if src not in ("winget", "choco")],
+        ),
     ]
     return {"groups": groups}
 
@@ -555,10 +558,16 @@ def _codex(scan):
 
 
 def _docker_volumes(scan):
-    entry = next(
-        (i for i in scan.manifest.get("Items") or [] if i.get("Name") == "docker-volumes"), {}
-    )
-    items = [new_item(str(v)) for v in entry.get("Volumes") or [] if v]
+    if scan.opened:
+        items = [
+            new_item(p.stem, size=p.stat().st_size)
+            for p in restore_linux.volume_archives(scan.folder / "extras")
+        ]
+    else:
+        entry = next(
+            (i for i in scan.manifest.get("Items") or [] if i.get("Name") == "docker-volumes"), {}
+        )
+        items = [new_item(str(v)) for v in entry.get("Volumes") or [] if v]
     note = "Needs Docker running on the new PC." if items else "No named Docker volumes found."
     return {"groups": [new_list("docker-volumes", "Volumes", items)], "note": note}
 

@@ -982,20 +982,25 @@ class Resolver:
 # ---------------------------------------------------------------------------
 # Step: packages
 # ---------------------------------------------------------------------------
-def source_ids(ctx):
+def backup_sources(data, linux):
     """(id, where it came from) for every app the Windows PC had, plus config linux.extra."""
     out = []
-    w = load_json(ctx.data / "winget-packages.json", {}) or {}
+    w = load_json(data / "winget-packages.json", {}) or {}
     for src in w.get("Sources", []):
         for p in src.get("Packages", []):
             out.append((p["PackageIdentifier"], "winget"))
-    pk = load_json(ctx.settings / "dev" / "packages.json", {}) or {}
+    pk = load_json(data / "settings/dev/packages.json", {}) or {}
     for c in pk.get("Choco") or []:
         out.append((f"choco:{c}", "choco"))
-    for e in ctx.linux.get("extra") or []:
+    for e in linux.get("extra") or []:
         out.append((e, "config"))
-    if (ctx.settings / "claude").is_dir():
+    if (data / "settings/claude").is_dir():
         out.append(("linux:claude-code", "Claude Code config"))
+    return out
+
+
+def source_ids(ctx):
+    out = backup_sources(ctx.data, ctx.linux)
     if ctx.args.only:
         wanted = {x.strip().lower() for x in ctx.args.only.split(",") if x.strip()}
         out = [o for o in out if o[0].lower() in wanted] + [
@@ -2074,12 +2079,19 @@ def step_dev_extras(ctx):
     return f"{total} file(s) from {len(items)} archive(s)"
 
 
+def volume_archives(root):
+    """The saved Docker volumes that Customize lists and Restore puts back."""
+    folder = root / "docker-volumes"
+    if folder.is_symlink() or not folder.is_dir():
+        return []
+    return sorted(p for p in folder.glob("*.tgz") if not p.is_symlink() and p.is_file())
+
+
 def step_docker_volumes(ctx):
     root = find_extras(ctx)
     if not root:
         return "skipped: extras archive not found"
-    vol_dir = root / "docker-volumes"
-    tgz = sorted(vol_dir.glob("*.tgz")) if vol_dir.is_dir() else []
+    tgz = volume_archives(root)
     if not tgz:
         return "skipped: no volume archives"
     if not ctx.tool("docker") or ctx.run.query(["docker", "info"]).code != 0:
@@ -2100,7 +2112,7 @@ def step_docker_volumes(ctx):
                     "-v",
                     f"{v}:/data",
                     "-v",
-                    f"{vol_dir}:/backup:ro",
+                    f"{t.parent}:/backup:ro",
                     "alpine",
                     "tar",
                     "xzf",

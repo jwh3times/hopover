@@ -175,7 +175,7 @@ def run_steps(args, event, progress, work, path, name, copy):
         items = json.loads(todo_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         items = []
-    listed = todo.save_restore_todo(path, str(copy), items if isinstance(items, list) else [])
+    listed = todo.save_restore_todo(path, copy, items if isinstance(items, list) else [])
     print(f"Restored from {name}.", flush=True)
     print(
         f"The unpacked copy in {copy} holds the Backup's files unencrypted. Hopover "

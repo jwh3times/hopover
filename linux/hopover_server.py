@@ -316,7 +316,16 @@ def view_archive(folder, name):
     if archive:
         try:
             with zipfile.ZipFile(archive) as z:
-                return 200, "\n".join(i.filename for i in z.infolist()[:5001])[:VIEW_LIMIT]
+                names = []
+                notice = "Listing truncated."
+                remaining = VIEW_LIMIT - len(notice)
+                for item in z.infolist():
+                    remaining -= len(item.filename.encode("utf-8")) + 1
+                    if len(names) == 5000 or remaining < 0:
+                        names.append(notice)
+                        break
+                    names.append(item.filename)
+                return 200, "\n".join(names)
         except (OSError, zipfile.BadZipFile):
             pass
     return 404, "Not found"
@@ -440,15 +449,6 @@ class Hopover:
         req.send_json({"job": self.sync_job(folder)})
 
     # ---------------------------------------------------------------- the plan
-    def catalog(self, scan_folder, data, opened):
-        return plan.scan_catalog(
-            scan_folder,
-            data / "restore-plan.json",
-            dev_root=export_settings.capture_options(data).dev_root,
-            computer=computer_name(),
-            opened=opened,
-        )
-
     def plan_request(self, req, method, path, text, body, query=""):
         """Customize's part of the page API, as lib/Plan.ps1's Invoke-PlanRequest answers it: the
         latest scan's catalog, a config file of it to view, saving the plan Customize wrote, and
@@ -472,8 +472,18 @@ class Hopover:
                 return req.send_error_code(404, "scan-needed")
             data = Path(os.environ.get("HOPOVER_DATA") or TOOL / "data")
         plan_path = data / "restore-plan.json"
+
+        def catalog():
+            return plan.scan_catalog(
+                scan_folder,
+                plan_path,
+                dev_root=export_settings.capture_options(data).dev_root,
+                computer=computer_name(),
+                opened=opened,
+            )
+
         if path == "/api/data":
-            return req.send_json(self.catalog(scan_folder, data, opened))
+            return req.send_json(catalog())
         if path in ("/api/file", "/api/archive"):
             if path == "/api/file":
                 status, shown = view_file(scan_folder / "data", params.get("path", [""])[0])
@@ -488,13 +498,16 @@ class Hopover:
                 return req.send_error_code(400, "plan-invalid")
             plan.save_plan_text(plan_path, text)
             print(f"Saved {plan_path}", flush=True)
-            groups = self.catalog(scan_folder, data, opened)["groups"]
+            groups = catalog()["groups"]
             return req.send_json({"ok": True, "path": str(plan_path), "groups": groups})
         group = str((body or {}).get("group") or "") if isinstance(body, dict) else ""
-        catalog = self.catalog(scan_folder, data, opened)
+        current_catalog = catalog()
         try:
             p = plan.set_plan_group(
-                plan.read_plan(catalog["planText"]), catalog, group, off=body.get("off") is True
+                plan.read_plan(current_catalog["planText"]),
+                current_catalog,
+                group,
+                off=body.get("off") is True,
             )
         except ValueError:
             return req.send_error_code(400, "group-unknown", {"group": group})
@@ -502,7 +515,7 @@ class Hopover:
         p["Updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
         saved = plan.save_plan_text(plan_path, json.dumps(p, indent=2, ensure_ascii=False))
         print(f"Saved {plan_path}", flush=True)
-        groups = plan.plan_groups(catalog, plan.read_plan(saved))
+        groups = plan.plan_groups(current_catalog, plan.read_plan(saved))
         return req.send_json({"ok": True, "planText": saved, "groups": groups})
 
     def close_interrupted_jobs(self):

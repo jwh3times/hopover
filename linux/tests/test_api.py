@@ -419,6 +419,71 @@ class ServerOwnTests(ServerTest):
         self.assertEqual(done["job"]["status"], "finished", done)
         return path, server.profile.share / "hopover" / "restore" / "Fixture PC"
 
+    def test_open_marks_an_archive_listing_cut_short(self):
+        server = self.start_server(self.new_profile())
+        _, copy = self.open_fixture(server)
+        with zipfile.ZipFile(copy / "extras/files-documents.zip", "w") as z:
+            for n in range(5002):
+                z.writestr(f"file-{n}", "")
+        shown = self.api(server, "GET", "/api/archive?over=backup&name=files-documents")
+        self.assertEqual(shown.status, 200)
+        self.assertIn("file-4999", shown.text)
+        self.assertNotIn("file-5000", shown.text)
+        self.assertTrue(shown.text.endswith("Listing truncated."))
+        # The first 64 names with separators leave just one byte for the notice.
+        with zipfile.ZipFile(copy / "extras/files-documents.zip", "w") as z:
+            for n in range(65):
+                z.writestr(f"{n:02}-" + "é" * 32766, "")
+        shown = self.api(server, "GET", "/api/archive?over=backup&name=files-documents")
+        self.assertEqual(shown.status, 200)
+        self.assertTrue(shown.text.endswith("Listing truncated."))
+        self.assertLessEqual(len(shown.text.encode()), 4 * 1024 * 1024)
+
+    def test_open_lists_saved_volumes_and_apps_implied_by_settings(self):
+        server = self.start_server(self.new_profile())
+        _, copy = self.open_fixture(server)
+        (copy / "data/settings/claude").mkdir()
+        (copy / "data/config.json").write_text(
+            json.dumps({"linux": {"extra": ["Mozilla.Firefox"]}})
+        )
+        volumes = copy / "extras/docker-volumes"
+        volumes.mkdir()
+        (volumes / "work.db.tgz").touch()
+        (volumes / "notes.txt").touch()
+        (volumes / "directory.tgz").mkdir()
+        (volumes / "alias.tgz").symlink_to(volumes / "notes.txt")
+        catalog = self.api(server, "GET", "/api/data?over=backup").json
+        choices = {
+            group["id"]: {i["key"] for i in group["items"]}
+            for step in catalog["steps"]
+            for group in step["groups"]
+        }
+        self.assertEqual(choices.get("docker-volumes"), {"work.db"})
+        self.assertEqual(choices.get("linux-packages"), {"linux:claude-code", "Mozilla.Firefox"})
+        moved = volumes.rename(copy.parent / "elsewhere")
+        volumes.symlink_to(moved)
+        catalog = self.api(server, "GET", "/api/data?over=backup").json
+        docker = next(step for step in catalog["steps"] if step["name"] == "docker-volumes")
+        self.assertEqual(docker["groups"], [])
+
+    def test_open_keeps_todo_items_only_for_the_same_backup(self):
+        profile = self.new_profile()
+        server = self.start_server(profile)
+        path = profile.backups / "Fixture PC.hopover.7z"
+        body = {"path": str(path), "password": PASSWORD, "steps": ["dev-extras"]}
+        job = self.api(server, "POST", "/api/restore", body).json["job"]["id"]
+        self.wait_job(server, job, lambda r: r["job"]["status"] != "running")
+        self.assertTrue((profile.share / "hopover/restore/Fixture PC" / backup.MARKER).is_file())
+        self.open_fixture(server)
+        first = self.api(server, "GET", "/api/state").json["todo"]
+        self.assertTrue(first["items"])
+        body = {"path": str(profile.backups / "old/renamed.7z"), "password": PASSWORD}
+        job = self.api(server, "POST", "/api/restore/open", body).json["job"]["id"]
+        self.wait_job(server, job, lambda r: r["job"]["status"] != "running")
+        second = self.api(server, "GET", "/api/state").json["todo"]
+        self.assertEqual(second["backup"]["name"], "renamed")
+        self.assertEqual(second["items"], [])
+
     def test_interrupted_open_removes_only_its_own_incomplete_copy_on_restart(self):
         profile = self.new_profile()
         for index, name in enumerate(("Partial", "Complete", "Unrelated")):
