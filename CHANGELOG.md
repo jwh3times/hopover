@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.27.0] - 2026-12-20
+
+### Added
+
+- On Linux, open a Backup and choose what comes back. Turn off whole groups or use **Customize…** to check individual items, read settings files and see what's inside an archive. Hopover keeps your choices in the unpacked copy, so you can close Hopover and come back to restore without reconnecting the drive or entering the password again. The original Backup stays unchanged.
+
 ## [0.26.15] - 2026-12-20
 
 ### Fixed
