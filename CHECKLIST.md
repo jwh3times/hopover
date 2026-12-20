@@ -35,7 +35,7 @@ Only you can do these: no check can see them.
 
 1. Click **Check I'm ready**. Tick every copy of the Backup, type its password again and click **Check**.
 2. Turn on "This drive will be wiped" for every drive the reinstall formats. Windows' own drive always is.
-3. Fix each rule that fails, as it says, then click **Check** again. It fails until a copy survives the wipe and opens with its password, the Backup is less than a day old, Your files are kept somewhere, and every repo is pushed.
+3. Fix each rule that fails, as it says, then click **Check** again. It fails until a copy survives the wipe and every copy that survives opens with its password, the Backup is less than a day old, Your files are kept somewhere, and every repo is pushed.
 4. Tick each "confirm yourself" item once you've made sure of it (your password manager, recovery codes, licences, the BitLocker key, and that the copy in Google Drive or OneDrive has finished uploading). Hopover remembers your ticks.
 5. Don't wipe until it says **Ready to wipe**.
 6. Shut down. **Unplug the drives you're keeping,** the USB drive with the Backup too, so setup can't erase them.
@@ -110,7 +110,7 @@ The same order, with the scripts (see the [README](README.md#for-developers) for
 | `Save-Drivers.ps1` | old PC, elevated | Exports every third-party driver to `<migrationRoot>\drivers`, including network drivers. |
 | `Measure-Backup.ps1` | old PC | Looks through this PC for what a Back up would hold, with sizes, and archives nothing. Hopover's **Back up** runs it for you. |
 | `Show-RestorePlan.ps1` | both | A page in your browser to look through the exports and untick anything you don't want restored. Saves `restore-plan.json`. |
-| `Test-WipeReady.ps1` | old PC | The Ready check for a Backup: exits 0 only when a copy survives the wipe and opens with its password, it was made in the last day, your files are backed up somewhere, and every repo is pushed. |
+| `Test-WipeReady.ps1` | old PC | The Ready check for a Backup: exits 0 only when a copy survives the wipe and every copy that survives opens with its password, it was made in the last day, your files are backed up somewhere, and every repo is pushed. |
 | `Restore.ps1` | new Windows | Does the scriptable setup. Run it once elevated and once normally; every step is safe to rerun. |
 | `Restore-Backup.ps1` | new Windows | Restores a Backup in one go, with one administrator prompt: runs `Restore.ps1` elevated, then normally, then elevated again for app data under Program Files. Hopover's **Restore** runs it for you. |
 | `hopover.sh` | Linux | Paste `bash "<Hopover folder>/hopover.sh"` into a terminal: Hopover's page in your browser, with **Back up** and **Restore** on Linux. It asks for your sudo password once, restores a Backup it finds (or one you choose) with `restore_linux.py`, and keeps the to-do list it leaves. **Back up** there shows the groups it found on this Linux PC to turn off, and **Customize…** every item, then makes a Backup with `linux/backup_job.py`, leaving out the dev folders, SSH keys and Docker volumes the plan turns off. |
