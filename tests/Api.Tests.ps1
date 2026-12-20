@@ -99,7 +99,8 @@ BeforeAll {
         $file = Join-Path $Where.AppData 'Hopover\server.json'
         $deadline = (Get-Date).AddSeconds(60)
         while ((Get-Date) -lt $deadline) {
-            $s = Read-JsonFile $file
+            # Hopover may still have server.json open for writing. Try again next poll.
+            try { $s = Read-JsonFile $file } catch [IO.IOException] { $s = $null }
             if ($s -and $s.pid -eq $p.Id) { return [pscustomobject]@{ Process = $p; Base = "http://localhost:$($s.port)"; Token = $s.token; Where = $Where } }
             if ($p.HasExited) { throw "Hopover.ps1 exited with $($p.ExitCode) before serving." }
             Start-Sleep -Milliseconds 200
@@ -454,6 +455,23 @@ Describe 'Finishing a to-do item ("I''ve opened it, finish it")' {
             $left.Count | Should -Be 1
             $left[0].done | Should -BeFalse
         } finally { Stop-Server $server }
+    }
+}
+
+Describe 'Server startup' {
+    It 'retries a poll that reads server.json during a write' {
+        $where = New-Profile
+        $file = Join-Path $where.AppData 'Hopover\server.json'
+        $writer = [IO.File]::CreateText($file)
+        $writer.Write((ConvertTo-Json @{ pid = $PID; port = 23456; token = 'fixture' }))
+        $writer.Flush()
+        # Stand in for the child process and finish its write between the first two polls.
+        function Invoke-AsUser { Get-Process -Id $PID }
+        Mock Start-Sleep { $writer.Dispose() }
+        try {
+            $server = Start-Server $where
+            $server.Base | Should -Be 'http://localhost:23456'
+        } finally { $writer.Dispose() }
     }
 }
 
