@@ -430,6 +430,11 @@ def backup_extras(
         # files. Reserve the real locations even when a private directory is a link.
         private = (".ssh", ".gnupg", ".config", ".mozilla", ".var/app", ".local/share/keyrings")
         excluded = {dev_root.resolve(), dest.resolve(), *((home / d).resolve() for d in private)}
+        if home == Path.home():
+            for variable, subdir in (("XDG_CONFIG_HOME", ""), ("XDG_DATA_HOME", "keyrings")):
+                base = Path(os.environ.get(variable, ""))
+                if base.is_absolute():
+                    excluded.add((base / subdir).resolve())
         folders = user_folders(home, capture=True)
         # Only directories we actually handle can claim files inside another XDG folder.
         roots = {}
