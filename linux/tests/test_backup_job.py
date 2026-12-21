@@ -175,6 +175,24 @@ class MakesTheBackup(NeedsSevenZip):
                 {"bytes": 0, "drives": [{"drive": usb, "needed": 2**30, "free": 123}]},
             )
 
+    def test_room_and_staging_agree_on_gitignored_files_when_keys_are_off(self):
+        m = Machine(self)
+        (m.dev / "app/.git").mkdir(parents=True)
+        m.file("dev/app/.env", "KEY=fixture")
+
+        def run(args):
+            if args[0] != "git":
+                return 127, ""
+            return 0, ".env\n" if "ls-files" in args else ""
+
+        m.run = run
+        with mock.patch.object(shutil, "disk_usage", return_value=SimpleNamespace(free=2**31)):
+            m.back_up(with_keys=False)
+            self.assertNotIn("extras/dev-local-files.zip", m.handed)
+            with self.assertRaises(backup.BackupError):
+                m.back_up(name="With keys", with_keys=True)
+        self.assertEqual(m.event_list()[-1]["details"]["bytes"], len("KEY=fixture"))
+
     def test_extension_store_links_require_an_official_update_host(self):
         m = Machine(self)
         urls = {

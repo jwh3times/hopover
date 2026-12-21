@@ -619,20 +619,21 @@ def backup_extras(
             )
         else:
             repos = [r for r in repos if not inside_profile(dev_root / r["Path"])]
-            local = [
-                f"{r['Path']}/{f.rstrip('/')}"
-                for r in repos
-                for f in r.get("LocalFiles") or []
-                if (dev_root / r["Path"] / f.rstrip("/")).is_file()
-                and not inside_profile(dev_root / r["Path"] / f.rstrip("/"))
-            ]
-            ex.file_list(
-                "dev-local-files",
-                dev_root,
-                local,
-                restore_to,
-                "gitignored .env/.dev.vars/settings.local.json etc. (contains secrets)",
-            )
+            if not any(fnmatchcase("dev-local-files", p.lower()) for p in exclude):
+                local = [
+                    f"{r['Path']}/{f.rstrip('/')}"
+                    for r in repos
+                    for f in r.get("LocalFiles") or []
+                    if (dev_root / r["Path"] / f.rstrip("/")).is_file()
+                    and not inside_profile(dev_root / r["Path"] / f.rstrip("/"))
+                ]
+                ex.file_list(
+                    "dev-local-files",
+                    dev_root,
+                    local,
+                    restore_to,
+                    "gitignored .env/.dev.vars/settings.local.json etc. (contains secrets)",
+                )
             uncommitted(ex, dev_root, repos, use_only, restore_to, run, profile_dirs)
     docker_volumes(ex, run)
     return ex.write()
