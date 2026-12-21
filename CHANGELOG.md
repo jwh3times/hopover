@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.30.1] - 2026-12-21
+
+### Fixed
+
+- On Windows, starting Restore immediately after opening a Backup no longer leaves the page showing that Backup as open during Restore.
+
 ## [0.30.0] - 2026-12-21
 
 ### Added
