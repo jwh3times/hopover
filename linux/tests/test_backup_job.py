@@ -137,7 +137,7 @@ class MakesTheBackup(NeedsSevenZip):
             name = args[-1]
             if "--show-secrets" in args:
                 requested.append(name)
-                return (4, "denied-secret\n") if name == "Denied" else (0, "fixturepass\n")
+                return (4, "denied-secret\n") if name == "Denied" else (0, "短い\n")
             return 0, (
                 f"connection.id:{name}\n802-11-wireless.ssid:{name}\n"
                 "802-11-wireless.mode:infrastructure\n802-11-wireless.hidden:no\n"
@@ -154,7 +154,7 @@ class MakesTheBackup(NeedsSevenZip):
             profiles = [restore_linux.read_wifi_profile(z.read(f)) for f in z.namelist()]
         self.assertEqual(
             {p["name"]: (p["security"], p["key"]) for p in profiles},
-            {"Cafe": ("OWE", ""), "Home": ("WPA3SAE", "fixturepass"), "Free": ("open", "")},
+            {"Cafe": ("OWE", ""), "Home": ("WPA3SAE", "短い"), "Free": ("open", "")},
         )
         self.assertNotIn("denied-secret", str(entries) + str(m.event_list()))
 
@@ -175,8 +175,8 @@ class MakesTheBackup(NeedsSevenZip):
             if "--show-secrets" in args:
                 return 0, key + "\n"
             return 0, (
-                "connection.id:Home\n802-11-wireless.ssid:Café & Co\n"
-                "802-11-wireless.mode:infrastructure\n802-11-wireless.hidden:yes\n"
+                "connection.id:Home\n802-11-wireless.ssid: Café & Co \n"
+                "802-11-wireless.mode:\n802-11-wireless.hidden:yes\n"
                 "802-11-wireless-security.key-mgmt:wpa-psk\n"
             )
 
@@ -210,7 +210,7 @@ class MakesTheBackup(NeedsSevenZip):
         runner.write_root_file.assert_called_once()
         saved = runner.write_root_file.call_args
         self.assertEqual(saved.kwargs["mode"], "600")
-        self.assertIn("ssid=67;97;102;195;169;32;38;32;67;111;", saved.args[1])
+        self.assertIn("ssid=32;67;97;102;195;169;32;38;32;67;111;32;", saved.args[1])
         self.assertIn("hidden=true", saved.args[1])
         self.assertIn("psk=\\stest<&:pass \n", saved.args[1])
         calls.clear()

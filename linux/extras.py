@@ -43,7 +43,7 @@ from xml.etree import ElementTree as ET
 
 import plan as restore_plan
 from export_settings import SKIP_DIRS, capture_options, children, is_repo, run_command
-from restore_linux import WIFI_NS, XDG_FOLDERS, user_folders
+from restore_linux import WIFI_NAMESPACE, XDG_FOLDERS, user_folders
 
 # A volume with a 64-hex name is anonymous, and belongs to a throwaway container.
 ANONYMOUS_VOLUME = re.compile(r"^[0-9a-f]{64}$")
@@ -413,9 +413,9 @@ def wifi_profile(run, uuid, name):
     if code:
         return None
     settings = dict(line.split(":", 1) for line in output.splitlines() if ":" in line)
-    if (
-        settings.get("connection.id") != name
-        or settings.get("802-11-wireless.mode") != "infrastructure"
+    if settings.get("connection.id") != name or settings.get("802-11-wireless.mode") not in (
+        "",
+        "infrastructure",
     ):
         return None
     ssid = settings.get("802-11-wireless.ssid", "")
@@ -438,11 +438,13 @@ def wifi_profile(run, uuid, name):
         )
         key = output.removesuffix("\n")
         raw = method == "wpa-psk" and bool(re.fullmatch(r"[0-9a-fA-F]{64}", key))
-        if code or not (raw or 8 <= len(key.encode()) <= 63) or key == "<hidden>":
+        if code or not key or key == "<hidden>":
+            return None
+        if method == "wpa-psk" and not (raw or 8 <= len(key.encode()) <= 63):
             return None
     if re.search(r"[\x00-\x1f]", name + ssid + key):
         return None
-    root = ET.Element("WLANProfile", xmlns=WIFI_NS[1:-1])
+    root = ET.Element("WLANProfile", xmlns=WIFI_NAMESPACE)
     ET.SubElement(root, "name").text = name
     config = ET.SubElement(root, "SSIDConfig")
     network = ET.SubElement(config, "SSID")
