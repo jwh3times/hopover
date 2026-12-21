@@ -14,6 +14,16 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.29.0] - 2026-12-21
+
+### Added
+
+- On Linux, choose saved NetworkManager Wi-Fi networks in Customize. Turn on **Include passwords and keys** to keep supported profiles and their keys in your encrypted Backup. Hopover reports profiles it couldn't save.
+
+### Fixed
+
+- Linux Restore preserves spaces at the start and end of Wi-Fi names so it joins the intended network.
+
 ## [0.28.0] - 2026-12-20
 
 ### Added
