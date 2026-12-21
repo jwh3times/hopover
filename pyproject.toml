@@ -3,8 +3,8 @@
 # (`uv sync`, then `uv run ...`). The release line lives in VERSION.
 [dependency-groups]
 dev = [
-    "ruff>=0.17.7",
-    "shellcheck-py>=0.11",
+    "ruff>=0.17.8",
+    "shellcheck-py>=0.12.0.1",
 ]
 
 [tool.ruff]

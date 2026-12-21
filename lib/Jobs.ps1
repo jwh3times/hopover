@@ -131,12 +131,14 @@ function Get-JobDir([string]$Id) {
     return $null
 }
 
-# Every job's folder whose record can be read, newest first.
+# Every job's folder whose record can be read, newest first. Open and Restore can start in
+# the same second. Break ties with the time job.json was written, since the id suffix is random.
 function Get-JobDirs {
     $root = Get-JobsRoot
     if (-not (Test-Path -LiteralPath $root)) { return @() }
     @(Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match $JobIdPattern -and (Read-Job $_.FullName) } |
-        Sort-Object Name -Descending | ForEach-Object FullName)
+        Sort-Object { $_.Name.Substring(0, 15) }, { [IO.File]::GetLastWriteTimeUtc((Join-Path $_.FullName 'job.json')) } -Descending |
+        ForEach-Object FullName)
 }
 
 # Removes a job's staging folder: New-Backup.ps1 removes what it made inside it, and whatever a job
