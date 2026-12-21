@@ -81,6 +81,23 @@ class Machine:
 
 
 class Scans(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "case-sensitive directories")
+    def test_shared_xdg_location_and_case_variants_have_one_choice_each(self):
+        m = Machine(self)
+        m.file(".config/user-dirs.dirs", 'XDG_PICTURES_DIR="$HOME/Documents"\n')
+        m.file("Documents/Art/first", "123")
+        m.file("Documents/art/second", "45")
+        m.scan()
+        catalog = plan.scan_catalog(m.out, m.data / "restore-plan.json")
+        step = next(s for s in catalog["steps"] if s["name"] == "your-files")
+        folders, inside = step["groups"]
+        self.assertEqual([i["key"] for i in folders["items"]], ["files-documents"])
+        self.assertEqual(len(inside["items"]), 1)
+        choice = inside["items"][0]
+        self.assertEqual(choice["size"], 5)
+        self.assertIn("Documents/Art", choice["label"])
+        self.assertIn("Documents/art", choice["label"])
+
     def test_disabled_xdg_folder_and_home_ancestor_are_never_scanned(self):
         m = Machine(self)
         m.file(".config/user-dirs.dirs", 'XDG_DOCUMENTS_DIR="$HOME/"\nXDG_MUSIC_DIR="$HOME/.."\n')

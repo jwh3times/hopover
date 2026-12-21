@@ -132,6 +132,24 @@ class Machine:
 
 
 class YourFiles(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "Linux symbolic links")
+    def test_xdg_aliases_never_capture_ssh_or_browser_state_as_personal_files(self):
+        m = Machine(self)
+        docs = m.home / "Documents"
+        (docs / "keys").mkdir(parents=True)
+        (docs / "keys/private").write_bytes(b"secret")
+        (m.home / ".ssh").symlink_to(docs / "keys")
+        (docs / "Photos").mkdir()
+        (docs / "Photos/image").write_bytes(b"keep")
+        (m.home / "Pictures").symlink_to(docs / "Photos")
+        config = m.home / ".config"
+        (config / "chromium/Default").mkdir(parents=True)
+        (config / "chromium/Default/Cookies").write_bytes(b"session")
+        (config / "user-dirs.dirs").write_text('XDG_MUSIC_DIR="$HOME/.config"\n')
+        m.backup(only=["files-*"])
+        self.assertEqual(m.zipped("files-documents"), ["Photos/image"])
+        self.assertFalse((m.dest / "files-music.zip").exists())
+
     def test_nested_xdg_folder_cannot_bypass_its_own_exclusion(self):
         m = Machine(self)
         (m.home / ".config").mkdir()

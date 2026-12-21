@@ -107,25 +107,36 @@ class Extras:
         print(f"  {name:<34} {status:<10} {entry['SizeMB']:>8} MB  {note}")
         return entry
 
-    def file_list(self, name, root, rel_paths, restore_to, note, kind="files"):
+    def file_list(
+        self, name, root, rel_paths, restore_to, note, kind="files", *, unreadable=0, size=None
+    ):
         """Zips the files `rel_paths` (relative to `root`, with /), stored at those paths."""
         if not self.wanted(name) or self.left_out(name, kind, restore_to):
             return
+        if unreadable:
+            note = f"{unreadable} entries could not be read"
         if not rel_paths:
-            self.save(name, kind, None, restore_to, 0, "skipped", "nothing to archive")
-            return
+            return self.save(
+                name,
+                kind,
+                None,
+                restore_to,
+                0,
+                "FAILED" if unreadable else "skipped",
+                note if unreadable else "nothing to archive",
+            )
         file = f"{name}.zip"
         if self.list_only:
-            size = sum(
-                (Path(root) / r).stat().st_size for r in rel_paths if (Path(root) / r).is_file()
-            )
-            self.save(name, kind, file, restore_to, len(rel_paths), "listed", note, size)
-            return
+            if size is None:
+                size = sum(
+                    (Path(root) / r).stat().st_size for r in rel_paths if (Path(root) / r).is_file()
+                )
+            return self.save(name, kind, file, restore_to, len(rel_paths), "listed", note, size)
         archived, failed = zip_files(self.dest / file, root, rel_paths)
-        status = "ok" if not failed else "PARTIAL" if archived else "FAILED"
+        status = "ok" if not (failed or unreadable) else "PARTIAL" if archived else "FAILED"
         if failed:
             note = "; ".join(filter(None, [f"{archived} of {len(rel_paths)} files archived", note]))
-        self.save(name, kind, file, restore_to, len(rel_paths), status, note)
+        return self.save(name, kind, file, restore_to, len(rel_paths), status, note)
 
     def folder(self, name, source, restore_to):
         """Zips the folder `source` so it extracts as <its name>/... under its parent."""
@@ -182,14 +193,10 @@ def user_folder(ex, folder, root, excluded, roots):
     name = f"files-{folder.lower()}"
     if not ex.wanted(name) or ex.left_out(name, "user-folder", root.as_posix()):
         return
-    if root.is_symlink() or not root.is_dir():
-        return
-    root = root.resolve()
-    if any(root.is_relative_to(path) for path in excluded):
-        return
     files = []
     subfolders = {}
     errors = []
+    size = 0
     for current, dirs, names in os.walk(root, onerror=errors.append):
         here = Path(current)
         dirs[:] = sorted(
@@ -222,17 +229,22 @@ def user_folder(ex, folder, root, excluded, roots):
                 continue
             rel = path.relative_to(root)
             files.append(rel.as_posix())
+            size += info.st_size
             if here != root:
                 sub = subfolders[rel.parts[0]]
                 sub["Files"] += 1
                 sub["Bytes"] += info.st_size
-    ex.file_list(name, root, files, root.as_posix(), "", kind="user-folder")
-    entry = ex.entries[name]
+    entry = ex.file_list(
+        name,
+        root,
+        files,
+        root.as_posix(),
+        "",
+        kind="user-folder",
+        unreadable=len(errors),
+        size=size,
+    )
     entry.update(Folder=folder, Subfolders=list(subfolders.values()))
-    if errors:
-        entry["Note"] = f"{len(errors)} entries could not be read"
-        if not ex.list_only and entry["Status"] != "FAILED":
-            entry["Status"] = "PARTIAL" if files else "FAILED"
 
 
 def all_files(folder):
@@ -414,11 +426,20 @@ def backup_extras(
     print(f"Backing up to {dest}")
     home = Path(home) if home else Path.home()
     if any(ex.wanted(f"files-{name.lower()}") for name in XDG_FOLDERS):
-        excluded = {dev_root.resolve(), dest.resolve(), home.resolve() / ".ssh"}
+        # An XDG assignment must not turn application profiles or keys into ordinary
+        # files. Reserve the real locations even when a private directory is a link.
+        private = (".ssh", ".gnupg", ".config", ".mozilla", ".var/app", ".local/share/keyrings")
+        excluded = {dev_root.resolve(), dest.resolve(), *((home / d).resolve() for d in private)}
         folders = user_folders(home, capture=True)
-        # Each XDG folder belongs to its own plan item, even inside another one.
-        roots = {p.resolve() for p in folders.values()}
+        # Only directories we actually handle can claim files inside another XDG folder.
+        roots = {}
         for folder, root in folders.items():
+            if root.is_symlink() or not root.is_dir():
+                continue
+            path = root.resolve()
+            if not any(path.is_relative_to(p) for p in excluded):
+                roots.setdefault(path, folder)
+        for root, folder in roots.items():
             user_folder(ex, folder, root, excluded, roots)
     for name, folder, restore_to in OPTIONAL_APP_DATA:
         wanted = any(fnmatchcase(name, p.lower()) for p in include)  # names are lowercase

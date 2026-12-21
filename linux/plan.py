@@ -403,12 +403,22 @@ def _backup_folders(scan):
     groups = [new_list("extras", "Folders", scan.extras("your-files"))]
     for entry in scan.entries():
         if entry["Name"].startswith("files-"):
-            items = [
-                new_item(sub["Key"], size=sub.get("Bytes"))
-                for sub in entry.get("Subfolders") or []
-                if sub.get("Key") and not sub.get("LeftOut")
-            ]
-            groups.append(new_list("your-files", f"Folders in {entry.get('Folder')}", items))
+            # The shared plan matches keys without case. Show names that share a
+            # switch together so turning one off never silently turns off a sibling.
+            items = {}
+            for sub in entry.get("Subfolders") or []:
+                key = sub.get("Key")
+                if not key or sub.get("LeftOut"):
+                    continue
+                item = items.get(key.lower())
+                if item is None:
+                    items[key.lower()] = new_item(key, size=sub.get("Bytes"))
+                else:
+                    item["label"] += f", {key}"
+                    item["size"] = (item["size"] or 0) + (sub.get("Bytes") or 0)
+            groups.append(
+                new_list("your-files", f"Folders in {entry.get('Folder')}", items.values())
+            )
     return {"groups": groups}
 
 
