@@ -220,6 +220,36 @@ class YourFiles(unittest.TestCase):
 
 
 class DevFolders(unittest.TestCase):
+    def test_registered_profiles_stay_out_of_dev_folders_patches_and_untracked_files(self):
+        m = Machine(self)
+        repo = m.repo("project")
+        m.file("project/Profile/tracked", "original")
+        m.git(repo, "add", "Profile/tracked")
+        m.git(repo, "commit", "-qm", "original")
+        m.file("project/Profile/tracked", "PRIVATE")
+        m.file("project/Profile/logins.json", "PRIVATE")
+        m.file("project/notes", "keep")
+        m.file("Work/Profile/cookies.sqlite", "PRIVATE")
+        m.file("Work/notes", "keep")
+        ini = m.home / ".mozilla/firefox/profiles.ini"
+        ini.parent.mkdir(parents=True)
+        ini.write_text(
+            "".join(
+                f"[Profile{i}]\nName=Test{i}\nIsRelative=0\nPath={m.dev / folder / 'Profile'}\n"
+                for i, folder in enumerate(("Work", "project"))
+            ),
+            encoding="utf-8",
+        )
+        m.backup(only=["dev-*"])
+        self.assertEqual(m.zipped("dev-folder-work"), ["Work/notes"])
+        self.assertEqual(m.zipped("dev-uncommitted"), ["project-untracked.zip"])
+        with (
+            zipfile.ZipFile(m.dest / "dev-uncommitted.zip") as z,
+            z.open("project-untracked.zip") as inner,
+            zipfile.ZipFile(inner) as files,
+        ):
+            self.assertEqual(files.namelist(), ["notes"])
+
     def test_archives_a_folder_not_in_git_without_build_output_or_nested_repos(self):
         m = Machine(self)
         m.file("notes/plan.txt", "a plan\n")

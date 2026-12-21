@@ -124,9 +124,18 @@ class NeedsSevenZip(unittest.TestCase):
 
 
 class MakesTheBackup(NeedsSevenZip):
+    def test_flatpak_choice_still_applies_after_native_profile_disappears(self):
+        m = Machine(self)
+        flatpak = ".var/app/com.google.Chrome/config/google-chrome/Default"
+        m.file(f"{flatpak}/Extensions/abcd/1/manifest.json", '{"name":"Reader"}')
+        m.write(m.data / "restore-plan.json", '{"Skip":{"browsers":["chrome/Default (Flatpak)"]}}')
+        out = m.unpack(m.back_up().path)
+        self.assertFalse((out / "extras/browsers.zip").exists())
+
     def test_bad_firefox_index_does_not_drop_localised_chrome_extensions(self):
         m = Machine(self)
         m.file(".mozilla/firefox/profiles.ini", "not an ini file")
+        m.file(".config/google-chrome/Default/Extensions/aaaa/1/manifest.json", "{")
         extension = ".config/google-chrome/Default/Extensions/abcd/1"
         m.file(f"{extension}/manifest.json", '{"name":"__MSG_title__","default_locale":"en"}')
         m.file(f"{extension}/_locales/en/messages.json", '{"title":{"message":"Read later"}}')

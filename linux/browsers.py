@@ -7,10 +7,18 @@ import re
 import zipfile
 from html import escape
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import quote
 
 import plan
 from restore_linux import CHROMIUM_LINUX
+
+
+class Profile(NamedTuple):
+    browser: str
+    name: str
+    path: Path
+    package: str
 
 
 def profiles(home, errors):
@@ -33,7 +41,7 @@ def profiles(home, errors):
                     and path.is_dir()
                     and not path.is_symlink()
                 ):
-                    yield browser, path.name, path, package
+                    yield Profile(browser, path.name, path, package)
     for folder, package in (
         (".mozilla/firefox", "Native"),
         ("snap/firefox/common/.mozilla/firefox", "Snap"),
@@ -61,7 +69,7 @@ def profiles(home, errors):
                     continue
                 path = root / path
             if path.is_absolute() and path.is_dir() and not path.is_symlink():
-                yield "firefox", entry["name"], path, package
+                yield Profile("firefox", entry["name"], path, package)
 
 
 def read_json(path):
@@ -106,7 +114,7 @@ def bookmark_html(roots):
     return count, "\n".join(lines).encode()
 
 
-def chromium_extensions(path):
+def chromium_extensions(path, errors):
     settings = {}
     for filename in ("Secure Preferences", "Preferences"):
         settings.update(read_json(path / filename).get("extensions", {}).get("settings", {}))
@@ -123,27 +131,31 @@ def chromium_extensions(path):
             or s.get("location") in (5, 10)
         ):
             continue
-        versions = [d for d in ext.iterdir() if d.is_dir() and not d.is_symlink()]
-        if not versions:
+        try:
+            versions = [d for d in ext.iterdir() if d.is_dir() and not d.is_symlink()]
+            if not versions:
+                continue
+            newest = max(versions, key=lambda d: tuple(map(int, re.findall(r"\d+", d.name))))
+            manifest = read_json(newest / "manifest.json")
+            if not manifest:
+                continue
+            name = manifest.get("name") or ext.name
+            token = re.fullmatch(r"__MSG_(.+)__", name)
+            locale = manifest.get("default_locale") or "en"
+            if token and re.fullmatch(r"[\w-]+", locale):
+                locales = newest / "_locales"
+                if not locales.is_symlink() and not (locales / locale).is_symlink():
+                    messages = read_json(locales / locale / "messages.json")
+                    name = messages.get(token[1], {}).get("message") or name
+            url = manifest.get("update_url", "")
+            link = ""
+            if "edge.microsoft.com" in url:
+                link = f"https://microsoftedge.microsoft.com/addons/detail/{ext.name}"
+            elif ".google.com" in url:
+                link = f"https://chromewebstore.google.com/detail/{ext.name}"
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+            errors.append(ext.name)
             continue
-        newest = max(versions, key=lambda d: tuple(map(int, re.findall(r"\d+", d.name))))
-        manifest = read_json(newest / "manifest.json")
-        if not manifest:
-            continue
-        name = manifest.get("name") or ext.name
-        token = re.fullmatch(r"__MSG_(.+)__", name)
-        locale = manifest.get("default_locale") or "en"
-        if token and re.fullmatch(r"[\w-]+", locale):
-            locales = newest / "_locales"
-            if not locales.is_symlink() and not (locales / locale).is_symlink():
-                messages = read_json(locales / locale / "messages.json")
-                name = messages.get(token[1], {}).get("message") or name
-        url = manifest.get("update_url", "")
-        link = ""
-        if "edge.microsoft.com" in url:
-            link = f"https://microsoftedge.microsoft.com/addons/detail/{ext.name}"
-        elif ".google.com" in url:
-            link = f"https://chromewebstore.google.com/detail/{ext.name}"
         yield name, link
 
 
@@ -251,16 +263,18 @@ def extension_html(extensions):
     return ("\n".join(lines) + "</ul>").encode()
 
 
-def capture(ex, discovered, failed):
+def capture(ex, discovered, errors):
     listed = []
     seen = set()
     for browser, profile, path, package in discovered:
-        key = f"{browser}/{profile}"
-        original = profile
-        n = 1
+        # A package's choice must survive another installation appearing or disappearing.
+        original = profile if package == "Native" else f"{profile} ({package})"
+        name = original
+        key = f"{browser}/{name}"
+        n = 2
         while key.lower() in seen:
-            profile = f"{original} ({package})" if n == 1 else f"{original} ({package} {n})"
-            key = f"{browser}/{profile}"
+            name = f"{original} ({n})"
+            key = f"{browser}/{name}"
             n += 1
         seen.add(key.lower())
         if not ex.list_only and plan.leaves_out(ex.plan, "browsers", "browsers", key):
@@ -281,17 +295,19 @@ def capture(ex, discovered, failed):
             RecursionError,
             IndexError,
         ):
-            failed += 1
+            errors.append(key)
             count = 0
             files.clear()
         try:
             extensions = list(
-                firefox_extensions(path) if browser == "firefox" else chromium_extensions(path)
+                firefox_extensions(path)
+                if browser == "firefox"
+                else chromium_extensions(path, errors)
             )
             if extensions:
                 files["extensions.html"] = extension_html(extensions)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-            failed += 1
+            errors.append(key)
             extensions = []
         if not files:
             continue
@@ -307,7 +323,7 @@ def capture(ex, discovered, failed):
                 "Key": key,
                 "Profile": profile,
                 "Browser": browser,
-                "Name": profile,
+                "Name": name,
                 "Folder": folder,
                 "Bookmarks": count,
                 "Importable": "Bookmarks" in files,
@@ -317,9 +333,9 @@ def capture(ex, discovered, failed):
                 "Bytes": sum(map(len, files.values())),
             }
         )
-    if listed or failed:
+    if listed or errors:
         status = "listed" if ex.list_only else "ok"
-        if failed:
+        if errors:
             status = "PARTIAL" if listed else "FAILED"
         size = sum(p["Bytes"] for p in listed) if ex.list_only else None
         entry = ex.save(
@@ -329,7 +345,7 @@ def capture(ex, discovered, failed):
             "",
             len(listed),
             status,
-            f"{failed} unreadable profiles" if failed else "",
+            f"{len(errors)} browser read errors" if errors else "",
             size,
         )
         entry["Profiles"] = listed
