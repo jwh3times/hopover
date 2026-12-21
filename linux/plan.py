@@ -592,13 +592,17 @@ def scan_catalog(scan_folder, plan_path, dev_root="~/dev", computer=None, opened
     folders. Only the copy has archives to view and a plan of its own."""
     scan = _Scan(scan_folder, opened)
     builders = {
-        "packages": lambda: _apps(scan),
+        "packages": lambda: _backup_apps(scan) if opened else _apps(scan),
         "env-user": lambda: _env_user(scan),
         "dev-packages": lambda: _dev_packages(scan),
         "git-config": lambda: _git_config(scan),
         "repos": lambda: _repos(scan, dev_root),
         "your-files": lambda: _backup_folders(scan),
         "wifi": lambda: _backup_choices(scan, "wifi", "Networks", "Networks", "Name"),
+        "browsers": lambda: _backup_choices(
+            scan, "browsers", "Browser profiles", "Profiles", "Key"
+        ),
+        "printers": lambda: _printers(scan),
         "dev-extras": lambda: {
             "groups": [new_list("extras", "Archives", scan.extras("dev-extras"))]
         },
@@ -607,16 +611,6 @@ def scan_catalog(scan_folder, plan_path, dev_root="~/dev", computer=None, opened
         "codex": lambda: _codex(scan),
         "docker-volumes": lambda: _docker_volumes(scan),
     }
-    if opened:
-        builders.update(
-            {
-                "packages": lambda: _backup_apps(scan),
-                "browsers": lambda: _backup_choices(
-                    scan, "browsers", "Browser profiles", "Profiles", "Key"
-                ),
-                "printers": lambda: _printers(scan),
-            }
-        )
     steps = []
     for name, text in restore_linux.STEPS:
         try:

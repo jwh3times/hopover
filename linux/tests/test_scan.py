@@ -81,6 +81,36 @@ class Machine:
 
 
 class Scans(unittest.TestCase):
+    def test_printers_are_choices_without_device_credentials(self):
+        m = Machine(self)
+        m.run = lambda args: (
+            (0, "device for Office: ipp://user:PRIVATE@print.invalid/path?token=PRIVATE\n")
+            if args == ["lpstat", "-v"]
+            else (127, "")
+        )
+        m.scan()
+        catalog = plan.scan_catalog(m.out, m.data / "restore-plan.json")
+        step = next(s for s in catalog["steps"] if s["name"] == "printers")
+        self.assertEqual([i["key"] for i in step["groups"][0]["items"]], ["Office"])
+        text = (m.out / "data/settings/windows/printers.json").read_text("utf-8")
+        self.assertNotIn("PRIVATE", text)
+        self.assertNotIn("user:", text)
+
+    def test_browser_choices_are_per_profile_without_saving_bookmarks(self):
+        m = Machine(self)
+        book = {"type": "url", "name": "Private bookmark", "url": "https://example.invalid/"}
+        bookmarks = json.dumps({"roots": {"bookmark_bar": {"children": [book]}}})
+        m.file(".config/google-chrome/Default/Bookmarks", bookmarks)
+        m.file(".config/microsoft-edge/Profile 2/AccountBookmarks", bookmarks)
+        m.write(m.data / "restore-plan.json", '{"Skip":{"browsers":["chrome/Default"]}}')
+        m.scan()
+        catalog = plan.scan_catalog(m.out, m.data / "restore-plan.json")
+        step = next(s for s in catalog["steps"] if s["name"] == "browsers")
+        keys = {item["key"] for item in step["groups"][0]["items"]}
+        self.assertEqual(keys, {"chrome/Default", "edge/Profile 2"})
+        self.assertFalse((m.out / "extras/browsers.zip").exists())
+        self.assertNotIn("Private bookmark", (m.out / "extras/manifest.json").read_text("utf-8"))
+
     def test_wifi_choices_need_no_keys_or_profile_archives(self):
         m = Machine(self)
         calls = []

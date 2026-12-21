@@ -120,6 +120,7 @@ def _make(
     home = Path(home or Path.home())
     options = restore_linux.load_options(data)
     capture = export_settings.capture_options(data)
+    plan = restore_plan.load_plan(data)
     seven_zip = backup.need_seven_zip(seven_zip)
     # Refused before anything is captured, as New-Backup.ps1 refuses it.
     if backup.backup_files(destination, name):
@@ -163,6 +164,7 @@ def _make(
                 repo_depth=capture.repo_depth,
                 use_only=capture.use_only,
                 secrets_dir=staging / "secrets" if with_keys else None,
+                plan=plan,
                 run=run,
             )
             return 1 if leaks else 0
@@ -180,7 +182,7 @@ def _make(
                 include=optional + capture.app_include,
                 exclude=capture.app_exclude + ([] if with_keys else list(backup.SECRET_EXTRAS)),
                 use_only=capture.use_only,
-                plan=restore_plan.load_plan(data),
+                plan=plan,
                 wifi=bool(password and with_keys),
                 run=run,
             )

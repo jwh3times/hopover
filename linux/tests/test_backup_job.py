@@ -124,6 +124,225 @@ class NeedsSevenZip(unittest.TestCase):
 
 
 class MakesTheBackup(NeedsSevenZip):
+    def test_extension_store_links_require_an_official_update_host(self):
+        m = Machine(self)
+        urls = {
+            "aaaa": "https://CLIENTS2.GOOGLE.COM/service/update2/crx",
+            "bbbb": "https://edge.microsoft.com/extensionwebstorebase/v1/crx",
+            "cccc": "https://example.invalid/edge.microsoft.com",
+            "dddd": "https://example.invalid/?next=clients2.google.com",
+            "eeee": "https://edge.microsoft.com.example.invalid/",
+            "ffff": "https://clients2.google.com@example.invalid/",
+            "gggg": "https://[invalid",
+            "hhhh": "https://other.google.com/",
+            "iiii": "http://edge.microsoft.com/",
+            "jjjj": "https://clients2.google.com:8443/",
+            "kkkk": "https://user@edge.microsoft.com/",
+            "llll": "https://clients2.google.com:invalid/",
+            "mmmm": None,
+        }
+        for ident, url in urls.items():
+            m.file(
+                f".config/google-chrome/Default/Extensions/{ident}/1/manifest.json",
+                json.dumps({"name": f"Tool {ident}", "update_url": url}),
+            )
+        out = m.unpack(m.back_up().path)
+        with zipfile.ZipFile(out / "extras/browsers.zip") as archive:
+            (page,) = archive.namelist()
+            html = archive.read(page).decode("utf-8")
+        self.assertIn("chromewebstore.google.com/detail/aaaa", html)
+        self.assertIn("microsoftedge.microsoft.com/addons/detail/bbbb", html)
+        self.assertEqual(html.count("<a href="), 2)
+        for ident in urls:
+            self.assertIn(f"Tool {ident}", html)
+
+    def test_flatpak_choice_still_applies_after_native_profile_disappears(self):
+        m = Machine(self)
+        flatpak = ".var/app/com.google.Chrome/config/google-chrome/Default"
+        m.file(f"{flatpak}/Extensions/abcd/1/manifest.json", '{"name":"Reader"}')
+        selected = m.unpack(m.back_up("Selected").path)
+        manifest = json.loads((selected / "extras/manifest.json").read_text(encoding="utf-8"))
+        browsers = next(item for item in manifest["Items"] if item["Name"] == "browsers")
+        (profile,) = browsers["Profiles"]
+        self.assertEqual(profile["Key"], "chrome/Default (Flatpak)")
+        with zipfile.ZipFile(selected / "extras/browsers.zip") as archive:
+            self.assertIn(b"Reader", archive.read(f"{profile['Folder']}/extensions.html"))
+
+        m.write(m.data / "restore-plan.json", '{"Skip":{"browsers":["chrome/Default (Flatpak)"]}}')
+        out = m.unpack(m.back_up("Unticked").path)
+        self.assertFalse((out / "extras/browsers.zip").exists())
+
+    def test_bad_firefox_index_does_not_drop_localised_chrome_extensions(self):
+        m = Machine(self)
+        m.file(".mozilla/firefox/profiles.ini", "not an ini file")
+        m.file(".config/google-chrome/Default/Extensions/aaaa/1/manifest.json", "{")
+        extension = ".config/google-chrome/Default/Extensions/abcd/1"
+        m.file(f"{extension}/manifest.json", '{"name":"__MSG_title__","default_locale":"en"}')
+        m.file(f"{extension}/_locales/en/messages.json", '{"title":{"message":"Read later"}}')
+        out = m.unpack(m.back_up().path)
+        entries = json.loads((out / "extras/manifest.json").read_text("utf-8"))["Items"]
+        item = next(i for i in entries if i["Name"] == "browsers")
+        self.assertEqual(item["Status"], "PARTIAL")
+        with zipfile.ZipFile(out / "extras/browsers.zip") as z:
+            self.assertIn(b"Read later", z.read(item["Profiles"][0]["Folder"] + "/extensions.html"))
+
+    def test_unticked_firefox_profile_inside_documents_stays_private(self):
+        m = Machine(self)
+        profile = m.home / "Documents/firefox"
+        m.file(
+            ".mozilla/firefox/profiles.ini",
+            f"[Profile0]\nName=Work\nIsRelative=0\nPath={profile}\n",
+        )
+        m.file("Documents/firefox/cookies.sqlite", "PRIVATE")
+        m.file(
+            "Documents/firefox/extensions.json",
+            '{"addons":[{"id":"PRIVATE","location":"app-profile","type":"extension"}]}',
+        )
+        m.file("Documents/letter", "keep")
+        m.write(m.data / "restore-plan.json", '{"Skip":{"browsers":["firefox/Work"]}}')
+        out = m.unpack(m.back_up().path)
+        with zipfile.ZipFile(out / "extras/files-documents.zip") as z:
+            self.assertEqual(z.namelist(), ["letter"])
+        self.assertFalse((out / "extras/browsers.zip").exists())
+
+    def test_printer_choices_reach_restore_as_todos_without_device_uris(self):
+        m = Machine(self)
+        m.write(m.data / "restore-plan.json", '{"Skip":{"printers":["Old"]}}')
+        m.run = lambda args: (
+            (
+                0,
+                "device for Laser: ipps://me:PRIVATE@printer.invalid/queue\ndevice for Old: usb://Old\n",
+            )
+            if args == ["lpstat", "-v"]
+            else (127, "")
+        )
+        out = m.unpack(m.back_up().path)
+        ctx = self.restore_context(m, out)
+        restore_linux.step_printers(ctx)
+        ctx.todo.assert_called_once()
+        code, details, _ = ctx.todo.call_args.args
+        self.assertEqual(code, "todo-printer")
+        self.assertEqual(details, {"name": "Laser", "driver": "CUPS", "port": "IPPS", "shared": ""})
+        self.assertFalse(any(b"PRIVATE" in f.read_bytes() for f in out.rglob("*") if f.is_file()))
+
+    def test_firefox_restores_newest_bookmarks_and_only_user_extensions(self):
+        m = Machine(self)
+        base = "snap/firefox/common/.mozilla/firefox"
+        m.file(f"{base}/profiles.ini", "[Profile0]\nName=Work\nIsRelative=1\nPath=abc.work\n")
+        profile = f"{base}/abc.work"
+        m.file(f"{profile}/places.sqlite", "PRIVATE")
+        m.file(
+            f"{profile}/extensions.json",
+            json.dumps(
+                {
+                    "addons": [
+                        {
+                            "id": "reader@example.org",
+                            "location": "app-profile",
+                            "type": "extension",
+                            "defaultLocale": {"name": "Reader"},
+                        },
+                        {"id": "PRIVATE", "location": "app-system-defaults", "type": "extension"},
+                    ]
+                }
+            ),
+        )
+        links = [
+            {"type": "text/x-moz-place", "title": "Read", "uri": "https://read.invalid/"},
+            {"type": "text/x-moz-place", "uri": "place:PRIVATE"},
+        ]
+        data = json.dumps(
+            {
+                "children": [
+                    {
+                        "type": "text/x-moz-place-container",
+                        "root": "toolbarFolder",
+                        "children": links,
+                    }
+                ]
+            }
+        ).encode()
+        # A literal run, a backwards match for the four letters of 'Read', then the final literals.
+        start = data.index(b"Read")
+        data = data[:start] + b"ReadRead" + data[start + 4 :]
+        block = bytes([240, start + 4 - 15]) + data[: start + 4] + b"\x04\x00"
+        block += bytes([240, len(data) - start - 8 - 15]) + data[start + 8 :]
+        m.file(f"{profile}/bookmarkbackups/bookmarks-2025-01-01.jsonlz4", "old")
+        latest = m.home / profile / "bookmarkbackups/bookmarks-2026-02-03_2_hash.jsonlz4"
+        latest.write_bytes(b"mozLz40\0" + len(data).to_bytes(4, "little") + block)
+        out = m.unpack(m.back_up().path)
+        ctx = self.restore_context(m, out)
+        with mock.patch.object(restore_linux, "browser_state", return_value={}):
+            restore_linux.step_browsers(ctx)
+        todos = {call.args[0]: call.args[1] for call in ctx.todo.call_args_list}
+        html = Path(todos["todo-browser-bookmarks"]["path"]).read_text("utf-8")
+        self.assertIn("ReadRead", html)
+        self.assertIn("PERSONAL_TOOLBAR_FOLDER", html)
+        extensions = Path(todos["todo-browser-extensions"]["path"]).read_text("utf-8")
+        self.assertIn("Reader", extensions)
+        self.assertIn("reader%40example.org", extensions)
+        self.assertNotIn("PRIVATE", html + extensions)
+        with zipfile.ZipFile(out / "extras/browsers.zip") as z:
+            self.assertEqual(
+                sorted(Path(f).name for f in z.namelist()), ["bookmarks.html", "extensions.html"]
+            )
+
+    def restore_context(self, m, out):
+        return SimpleNamespace(
+            args=SimpleNamespace(extras=str(out / "extras")),
+            settings=out / "data/settings",
+            sys=SimpleNamespace(home=m.root / "new"),
+            dry=False,
+            planned=lambda *_: True,
+            todo=mock.Mock(),
+        )
+
+    def test_chromium_profiles_restore_only_bookmarks_and_extension_lists(self):
+        m = Machine(self)
+        chrome = ".config/google-chrome/Default"
+        edge = ".var/app/com.microsoft.Edge/config/microsoft-edge/Profile 2"
+        m.write(m.data / "restore-plan.json", '{"Skip":{"browsers":["chrome/Profile 1"]}}')
+        for folder, title in (
+            (chrome, "Café & tea"),
+            (edge, "Edge"),
+            (".config/google-chrome/Profile 1", "OMITTED"),
+        ):
+            link = {"type": "url", "name": title, "url": "https://example.invalid/a?x=1&y=2"}
+            bar = {"name": "Toolbar", "children": [link]}
+            m.file(
+                f"{folder}/Bookmarks",
+                json.dumps({"roots": {"bookmark_bar": bar}, "sync_metadata": "PRIVATE"}),
+            )
+            m.file(f"{folder}/Cookies", "PRIVATE")
+        m.file(
+            f"{chrome}/AccountBookmarks",
+            '{"roots":{"other":{"children":[{"type":"url","url":"https://account.invalid/","name":"Cloud"}]}}}',
+        )
+        m.file(
+            f"{chrome}/Extensions/abcd/1.0/manifest.json",
+            '{"name":"A <tool>","update_url":"https://clients2.google.com/service/update2/crx"}',
+        )
+        m.file(f"{chrome}/Extensions/abcd/1.0/script.js", "PRIVATE")
+        out = m.unpack(m.back_up(with_keys=False).path)
+        with zipfile.ZipFile(out / "extras/browsers.zip") as z:
+            payload = b"".join(z.read(f) for f in z.namelist())
+            self.assertNotIn(b"PRIVATE", payload)
+            self.assertNotIn(b"OMITTED", payload)
+            self.assertIn("Café &amp; tea".encode(), payload)
+            self.assertIn(b"https://account.invalid/", payload)
+            self.assertIn(b"A &lt;tool&gt;", payload)
+            self.assertIn(b"chromewebstore.google.com/detail/abcd", payload)
+        ctx = self.restore_context(m, out)
+        dest = ctx.sys.home / ".config/google-chrome"
+        state = {"chrome": {"installed": True, "running": False, "user_data": dest}}
+        with mock.patch.object(restore_linux, "browser_state", return_value=state):
+            restore_linux.step_browsers(ctx)
+        self.assertIn("Café & tea", (dest / "Default/Bookmarks").read_text("utf-8"))
+        todos = {(c.args[0], c.args[1]["browser"]) for c in ctx.todo.call_args_list}
+        self.assertIn(("todo-browser-extensions", "Chrome"), todos)
+        self.assertIn(("todo-browser-bookmarks", "Edge"), todos)
+        self.assertIn(("todo-browser-sync", "Chrome"), todos)
+
     def test_unreadable_and_enterprise_wifi_do_not_hide_other_networks(self):
         m = Machine(self)
         modes = {"Office": "wpa-eap", "Denied": "wpa-psk", "Cafe": "owe", "Home": "sae", "Free": ""}

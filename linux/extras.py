@@ -6,6 +6,7 @@ archived as Backup-Extras.ps1 archives it on Windows. Python 3.10+, standard lib
         [--include app-ssh] [--data <data folder>]
 
   - files-<name>: Your files, one zip relative to each selected XDG folder
+  - browsers: selected profiles' bookmarks and extension lists, never the profile folders
   - wifi: only from the scan (names only) or an encrypted Backup with passwords and keys
   - dev-folder-<name>: each folder in the dev root that isn't a repo, without its build output
     and the repos inside it, which are re-cloned instead
@@ -41,6 +42,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+import browsers
 import plan as restore_plan
 from export_settings import SKIP_DIRS, capture_options, children, is_repo, run_command
 from restore_linux import WIFI_NAMESPACE, XDG_FOLDERS, user_folders
@@ -267,19 +269,21 @@ def all_files(folder):
 OPTIONAL_APP_DATA = (("app-ssh", ".ssh", "~/.ssh"),)
 
 
-def folder_files(top, dev_root):
+def folder_files(top, dev_root, profile_dirs):
     """The files under a folder not in git, relative to the dev root: not its build output, and
     not the repos inside it, which are re-cloned instead."""
     found = []
     stack = [Path(top)]
     while stack:
         folder = stack.pop()
+        if folder.is_symlink() or folder.resolve() in profile_dirs:
+            continue
         for p in sorted(children(folder)):
             if p.is_dir() and not p.is_symlink():
                 if p.name in SKIP_DIRS or is_repo(p):
                     continue
                 stack.append(p)
-            elif p.is_file():
+            elif p.is_file() and not p.is_symlink():
                 found.append(p.relative_to(dev_root).as_posix())
     return sorted(found)
 
@@ -302,16 +306,27 @@ def git_out(run, repo, *args):
     return [line for line in out.splitlines() if line] if code == 0 else []
 
 
-def uncommitted(ex, dev_root, repos, use_only, restore_to, run):
+def uncommitted(ex, dev_root, repos, use_only, restore_to, run, profile_dirs):
     name = "dev-uncommitted"
     if not ex.wanted(name) or ex.left_out(name, "patches", restore_to):
         return
-    dirty = [
-        r
-        for r in repos
-        if r.get("Path") not in use_only
-        and git_out(run, dev_root / r["Path"], "status", "--porcelain")
-    ]
+    dirty = []
+    for r in repos:
+        if r["Path"] in use_only:
+            continue
+        repo = (dev_root / r["Path"]).resolve()
+        # Use the same literal exclusions for status, binary patches and new files.
+        paths = [
+            "--",
+            ".",
+            *(
+                f":(exclude,literal){p.relative_to(repo).as_posix()}"
+                for p in profile_dirs
+                if p.is_relative_to(repo)
+            ),
+        ]
+        if git_out(run, repo, "status", "--porcelain", *paths):
+            dirty.append((r, paths))
     if not dirty:
         ex.save(name, "patches", None, restore_to, 0, "skipped", "no uncommitted changes")
         return
@@ -322,15 +337,16 @@ def uncommitted(ex, dev_root, repos, use_only, restore_to, run):
         return
     with tempfile.TemporaryDirectory(prefix="hopover-patches-") as work:
         work = Path(work)
-        for r in dirty:
+        for r, paths in dirty:
             repo = dev_root / r["Path"]
             safe = re.sub(r"[\\/]", "__", r["Path"])
             # git writes the file itself, so line endings and binary hunks survive.
             patch = work / f"{safe}.patch"
-            run(["git", "-C", str(repo), "diff", "HEAD", "--binary", f"--output={patch}"])
+            run(["git", "-C", str(repo), "diff", "HEAD", "--binary", f"--output={patch}", *paths])
             if patch.is_file() and patch.stat().st_size == 0:
                 patch.unlink()
-            new = git_out(run, repo, "ls-files", "--others", "--exclude-standard")
+            new = git_out(run, repo, "ls-files", "--others", "--exclude-standard", *paths)
+            new = [f for f in new if not (repo / f).is_symlink()]
             if new:
                 zip_files(work / f"{safe}-untracked.zip", repo, new)
         made = sorted(p.name for p in work.iterdir())
@@ -533,14 +549,35 @@ def backup_extras(
     use_only = [str(u).replace("\\", "/") for u in use_only]
     print(f"Backing up to {dest}")
     home = Path(home) if home else Path.home()
+    user_files = any(ex.wanted(f"files-{name.lower()}") for name in XDG_FOLDERS)
+    errors = []
+    discovered = list(browsers.profiles(home, errors))
+    profile_dirs = {p.path.resolve() for p in discovered}
+
+    def inside_profile(path):
+        resolved = path.resolve()
+        return any(resolved.is_relative_to(profile) for profile in profile_dirs)
+
+    if ex.wanted("browsers") and not ex.left_out("browsers", "browsers", ""):
+        browsers.capture(ex, discovered, errors)
     if wifi and ex.wanted("wifi") and not any(fnmatchcase("wifi", p.lower()) for p in exclude):
         if not ex.left_out("wifi", "wifi", ""):
             wifi_networks(ex, run)
-    if any(ex.wanted(f"files-{name.lower()}") for name in XDG_FOLDERS):
+    if user_files:
         # An XDG assignment must not turn application profiles or keys into ordinary
         # files. Reserve the real locations even when a private directory is a link.
-        private = (".ssh", ".gnupg", ".config", ".mozilla", ".var/app", ".local/share/keyrings")
+        private = (
+            ".ssh",
+            ".gnupg",
+            ".config",
+            ".mozilla",
+            "snap/firefox/common/.mozilla",
+            ".var/app",
+            ".local/share/keyrings",
+        )
         excluded = {dev_root.resolve(), dest.resolve(), *((home / d).resolve() for d in private)}
+        # An unticked profile can still be located under an XDG folder.
+        excluded.update(profile_dirs)
         if home == Path.home():
             for variable, subdir in (("XDG_CONFIG_HOME", ""), ("XDG_DATA_HOME", "keyrings")):
                 base = Path(os.environ.get(variable, ""))
@@ -561,17 +598,17 @@ def backup_extras(
         wanted = any(fnmatchcase(name, p.lower()) for p in include)  # names are lowercase
         if wanted and not any(fnmatchcase(name, p.lower()) for p in exclude if p):
             ex.folder(name, home / folder, restore_to)
-    if dev_root.is_dir():
+    if dev_root.is_dir() and not inside_profile(dev_root):
         restore_to = dev_root.as_posix().rstrip("/") + "/"
         for top in sorted(p for p in children(dev_root) if p.is_dir() and not is_repo(p)):
             ex.file_list(
                 f"dev-folder-{item_tag(top.name)}",
                 dev_root,
-                folder_files(top, dev_root),
+                folder_files(top, dev_root, profile_dirs),
                 restore_to,
                 "folder not in git",
             )
-        loose = sorted(p.name for p in dev_root.iterdir() if p.is_file())
+        loose = sorted(p.name for p in dev_root.iterdir() if p.is_file() and not p.is_symlink())
         ex.file_list(
             "dev-root-files", dev_root, loose, restore_to, "files directly in the dev root"
         )
@@ -581,11 +618,13 @@ def backup_extras(
                 f"  {Path(settings_dir) / 'dev' / 'repos.json'} missing; run the settings export first."
             )
         else:
+            repos = [r for r in repos if not inside_profile(dev_root / r["Path"])]
             local = [
                 f"{r['Path']}/{f.rstrip('/')}"
                 for r in repos
                 for f in r.get("LocalFiles") or []
                 if (dev_root / r["Path"] / f.rstrip("/")).is_file()
+                and not inside_profile(dev_root / r["Path"] / f.rstrip("/"))
             ]
             ex.file_list(
                 "dev-local-files",
@@ -594,7 +633,7 @@ def backup_extras(
                 restore_to,
                 "gitignored .env/.dev.vars/settings.local.json etc. (contains secrets)",
             )
-            uncommitted(ex, dev_root, repos, use_only, restore_to, run)
+            uncommitted(ex, dev_root, repos, use_only, restore_to, run, profile_dirs)
     docker_volumes(ex, run)
     return ex.write()
 
