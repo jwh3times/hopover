@@ -109,6 +109,7 @@ def _scan(destination, steps, data, home, root, system, run, event):
             include=[n for n, _, _ in extras.OPTIONAL_APP_DATA] + capture.app_include,
             exclude=capture.app_exclude,
             list_only=True,
+            wifi=True,
             use_only=capture.use_only,
             run=run,
         )

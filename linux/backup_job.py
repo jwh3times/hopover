@@ -12,7 +12,7 @@ It reads the password from standard input (the page pipes it in), or asks for it
 encrypted Backup includes your passwords and keys, as on Windows: the values of secret environment
 variables, the tokens the settings export redacts, gitignored local files and your ~/.ssh, in a
 part of their own. --no-passwords-and-keys leaves them out. Your files come from the desktop's
-XDG folders. Wi-Fi and desktop settings aren't captured on Linux yet.
+XDG folders. Saved NetworkManager Wi-Fi profiles go only into a Backup with passwords and keys.
 
 Options:
     --destination           the folder to save the Backup in
@@ -181,6 +181,7 @@ def _make(
                 exclude=capture.app_exclude + ([] if with_keys else list(backup.SECRET_EXTRAS)),
                 use_only=capture.use_only,
                 plan=restore_plan.load_plan(data),
+                wifi=bool(password and with_keys),
                 run=run,
             )
             return 1 if bad else 0

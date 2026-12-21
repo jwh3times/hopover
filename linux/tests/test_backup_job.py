@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -23,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import backup  # noqa: E402
 import backup_job  # noqa: E402
 import jobs  # noqa: E402
+import restore_linux  # noqa: E402
 
 SEVEN_ZIP = os.environ.get("HOPOVER_TEST_7Z") or backup.find_seven_zip()
 PASSWORD = "correct horse battery"
@@ -122,6 +124,100 @@ class NeedsSevenZip(unittest.TestCase):
 
 
 class MakesTheBackup(NeedsSevenZip):
+    def test_unreadable_and_enterprise_wifi_do_not_hide_other_networks(self):
+        m = Machine(self)
+        modes = {"Office": "wpa-eap", "Denied": "wpa-psk", "Cafe": "owe", "Home": "sae", "Free": ""}
+        requested = []
+
+        def run(args):
+            if args[0] != "nmcli":
+                return 127, ""
+            if args[-1] == "show":
+                return 0, "".join(f"{name}:wifi:{name}\n" for name in modes)
+            name = args[-1]
+            if "--show-secrets" in args:
+                requested.append(name)
+                return (4, "denied-secret\n") if name == "Denied" else (0, "短い\n")
+            return 0, (
+                f"connection.id:{name}\n802-11-wireless.ssid:{name}\n"
+                "802-11-wireless.mode:infrastructure\n802-11-wireless.hidden:no\n"
+                + (f"802-11-wireless-security.key-mgmt:{modes[name]}\n" if modes[name] else "")
+            )
+
+        m.run = run
+        out = m.unpack(m.back_up().path)
+        entries = json.loads((out / "extras/manifest.json").read_text(encoding="utf-8"))["Items"]
+        wifi = next(i for i in entries if i["Name"] == "wifi")
+        self.assertEqual(wifi["Status"], "PARTIAL")
+        self.assertEqual(requested, ["Denied", "Home"])
+        with zipfile.ZipFile(out / "extras/wifi.zip") as z:
+            profiles = [restore_linux.read_wifi_profile(z.read(f)) for f in z.namelist()]
+        self.assertEqual(
+            {p["name"]: (p["security"], p["key"]) for p in profiles},
+            {"Cafe": ("OWE", ""), "Home": ("WPA3SAE", "短い"), "Free": ("open", "")},
+        )
+        self.assertNotIn("denied-secret", str(entries) + str(m.event_list()))
+
+    def test_selected_wifi_survives_encrypted_backup_and_restore(self):
+        m = Machine(self)
+        m.write(m.data / "restore-plan.json", '{"Skip":{"wifi":["Guest"]}}')
+        calls = []
+        key = " test<&:pass "
+
+        def run(args):
+            if args[0] != "nmcli":
+                return 127, ""
+            calls.append(args)
+            if args[-1] == "show":
+                return 0, "a:wifi:Home\nb:wifi:Guest\n"
+            if args[-1] != "a":
+                raise AssertionError("read an unticked profile")
+            if "--show-secrets" in args:
+                return 0, key + "\n"
+            return 0, (
+                "connection.id:Home\n802-11-wireless.ssid: Café & Co \n"
+                "802-11-wireless.mode:\n802-11-wireless.hidden:yes\n"
+                "802-11-wireless-security.key-mgmt:wpa-psk\n"
+            )
+
+        m.run = run
+        made = m.back_up()
+        self.assertEqual(
+            backup.test_backup(made.path, "wrong password", SEVEN_ZIP).result, "wrong-password"
+        )
+        out = m.unpack(made.path)
+        manifest = (out / "extras/manifest.json").read_text(encoding="utf-8")
+        self.assertNotIn(key, manifest + str(m.event_list()) + str(calls))
+        wifi = next(i for i in json.loads(manifest)["Items"] if i["Name"] == "wifi")
+        (network,) = wifi["Networks"]
+        self.assertEqual(network["Name"], "Home")
+        self.assertEqual(network["Security"], "WPA2PSK")
+        self.assertEqual(network["Encryption"], "AES")
+        self.assertTrue(network["Hidden"])
+        self.assertFalse(network["LeftOut"])
+        with zipfile.ZipFile(out / "extras/wifi.zip") as profiles:
+            self.assertEqual(len(profiles.namelist()), 1)
+        runner = mock.Mock()
+        runner.query.return_value = restore_linux.Proc(0, "")
+        ctx = SimpleNamespace(
+            args=SimpleNamespace(extras=str(out / "extras")),
+            dry=False,
+            planned=lambda *_: True,
+            tool=lambda name: name == "nmcli",
+            run=runner,
+        )
+        restore_linux.step_wifi(ctx)
+        runner.write_root_file.assert_called_once()
+        saved = runner.write_root_file.call_args
+        self.assertEqual(saved.kwargs["mode"], "600")
+        self.assertIn("ssid=32;67;97;102;195;169;32;38;32;67;111;32;", saved.args[1])
+        self.assertIn("hidden=true", saved.args[1])
+        self.assertIn("psk=\\stest<&:pass \n", saved.args[1])
+        calls.clear()
+        without = m.unpack(m.back_up("Without", with_keys=False).path)
+        self.assertFalse((without / "extras/wifi.zip").exists())
+        self.assertEqual(calls, [])
+
     def pc(self):
         m = Machine(self)
         m.file(".gitconfig", "[user]\n\tname = Someone\n")

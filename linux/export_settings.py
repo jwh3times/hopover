@@ -21,6 +21,7 @@ browser profiles, the keyring) are never captured."""
 
 import argparse
 import json
+import os
 import re
 import shutil
 import socket
@@ -252,7 +253,15 @@ def capture_options(data=None, dev_root=None):
 def run_command(args):
     """Runs a command and returns its exit code and output; 127 when it isn't installed."""
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=300)
+        # nmcli localises even yes/no values. Keep names in UTF-8 and never wait for a prompt.
+        options = {}
+        if args[0] == "nmcli":
+            options = dict(
+                env=dict(os.environ, LC_ALL="C.UTF-8", NO_COLOR="1"),
+                encoding="utf-8",
+                stdin=subprocess.DEVNULL,
+            )
+        r = subprocess.run(args, capture_output=True, text=True, timeout=300, **options)
     except (OSError, subprocess.SubprocessError):
         return 127, ""
     return r.returncode, r.stdout

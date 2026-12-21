@@ -2401,7 +2401,8 @@ def step_codex(ctx):
 # Read-WifiProfile in lib/Common.ps1 reads them, and the NetworkManager key management each kind
 # of personal network takes (Enhanced Open's has no key). Work or school (802.1X) and WEP
 # networks have none here.
-WIFI_NS = "{http://www.microsoft.com/networking/WLAN/profile/v1}"
+WIFI_NAMESPACE = "http://www.microsoft.com/networking/WLAN/profile/v1"
+WIFI_NS = "{" + WIFI_NAMESPACE + "}"
 WIFI_KEY_MGMT = {"WPAPSK": "wpa-psk", "WPA2PSK": "wpa-psk", "WPA3SAE": "sae", "OWE": "owe"}
 NM_CONNECTIONS = PurePosixPath("/etc/NetworkManager/system-connections")
 
@@ -2419,8 +2420,8 @@ def read_wifi_profile(text):
     sec = "MSM/security/"
     protected = get(sec + "sharedKey/protected")
     return {
-        "name": get("name"),
-        "ssid": get("SSIDConfig/SSID/name"),
+        "name": get("name", strip=False),
+        "ssid": get("SSIDConfig/SSID/name", strip=False),
         "hidden": get("SSIDConfig/nonBroadcast") == "true",
         "security": get(sec + "authEncryption/authentication"),
         "encryption": get(sec + "authEncryption/encryption"),

@@ -6,6 +6,7 @@ archived as Backup-Extras.ps1 archives it on Windows. Python 3.10+, standard lib
         [--include app-ssh] [--data <data folder>]
 
   - files-<name>: Your files, one zip relative to each selected XDG folder
+  - wifi: only from the scan (names only) or an encrypted Backup with passwords and keys
   - dev-folder-<name>: each folder in the dev root that isn't a repo, without its build output
     and the repos inside it, which are re-cloned instead
   - dev-root-files: the files directly in the dev root
@@ -38,10 +39,11 @@ import zipfile
 from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 import plan as restore_plan
 from export_settings import SKIP_DIRS, capture_options, children, is_repo, run_command
-from restore_linux import XDG_FOLDERS, user_folders
+from restore_linux import WIFI_NAMESPACE, XDG_FOLDERS, user_folders
 
 # A volume with a 64-hex name is anonymous, and belongs to a throwaway container.
 ANONYMOUS_VOLUME = re.compile(r"^[0-9a-f]{64}$")
@@ -400,6 +402,111 @@ def docker_volumes(ex, run):
     ex.save(name, "docker", name, "", done, "PARTIAL" if failed else "ok", note, size)
 
 
+def wifi_profile(run, uuid, name):
+    """Read a selected personal profile as the current user. Only ask for its PSK."""
+    target = ["connection", "show", "uuid", uuid]
+    fields = (
+        "connection.id,802-11-wireless.ssid,802-11-wireless.mode,"
+        "802-11-wireless.hidden,802-11-wireless-security.key-mgmt"
+    )
+    code, output = run(["nmcli", "-t", "-m", "multiline", "-e", "no", "-f", fields, *target])
+    if code:
+        return None
+    settings = dict(line.split(":", 1) for line in output.splitlines() if ":" in line)
+    if settings.get("connection.id") != name or settings.get("802-11-wireless.mode") not in (
+        "",
+        "infrastructure",
+    ):
+        return None
+    ssid = settings.get("802-11-wireless.ssid", "")
+    if not ssid or len(ssid.encode()) > 32:
+        return None
+    if settings.get("802-11-wireless.hidden") not in ("yes", "no"):
+        return None
+    hidden = settings["802-11-wireless.hidden"] == "yes"
+    # An open network has no security setting. Never turn an unknown method into open.
+    method = settings.get("802-11-wireless-security.key-mgmt")
+    authentication = {None: "open", "wpa-psk": "WPA2PSK", "sae": "WPA3SAE", "owe": "OWE"}.get(
+        method
+    )
+    if not authentication:
+        return None
+    key = ""
+    if method in ("wpa-psk", "sae"):
+        code, output = run(
+            ["nmcli", "--show-secrets", "-e", "no", "-g", "802-11-wireless-security.psk", *target]
+        )
+        key = output.removesuffix("\n")
+        raw = method == "wpa-psk" and bool(re.fullmatch(r"[0-9a-fA-F]{64}", key))
+        if code or not key or key == "<hidden>":
+            return None
+        if method == "wpa-psk" and not (raw or 8 <= len(key.encode()) <= 63):
+            return None
+    if re.search(r"[\x00-\x1f]", name + ssid + key):
+        return None
+    root = ET.Element("WLANProfile", xmlns=WIFI_NAMESPACE)
+    ET.SubElement(root, "name").text = name
+    config = ET.SubElement(root, "SSIDConfig")
+    network = ET.SubElement(config, "SSID")
+    ET.SubElement(network, "hex").text = ssid.encode().hex().upper()
+    ET.SubElement(network, "name").text = ssid
+    ET.SubElement(config, "nonBroadcast").text = str(hidden).lower()
+    ET.SubElement(root, "connectionType").text = "ESS"
+    ET.SubElement(root, "connectionMode").text = "auto"
+    security = ET.SubElement(ET.SubElement(root, "MSM"), "security")
+    auth = ET.SubElement(security, "authEncryption")
+    ET.SubElement(auth, "authentication").text = authentication
+    encryption = "AES" if method else "none"
+    ET.SubElement(auth, "encryption").text = encryption
+    ET.SubElement(auth, "useOneX").text = "false"
+    if key:
+        shared = ET.SubElement(security, "sharedKey")
+        ET.SubElement(shared, "keyType").text = "networkKey" if raw else "passPhrase"
+        ET.SubElement(shared, "protected").text = "false"
+        ET.SubElement(shared, "keyMaterial").text = key
+    details = {"Security": authentication, "Encryption": encryption, "Hidden": hidden}
+    return details, ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def wifi_networks(ex, run):
+    code, output = run(["nmcli", "-t", "-f", "UUID,TYPE,NAME", "connection", "show"])
+    if code:
+        if code != 127:
+            ex.save("wifi", "wifi", None, "", 0, "FAILED", "could not list saved networks")
+        return
+    networks = []
+    failed = 0
+    archive = ex.dest / "wifi.zip"
+    for line in output.splitlines():
+        fields = line.split(":", 2)
+        if len(fields) != 3 or fields[1] not in ("wifi", "802-11-wireless"):
+            continue
+        name = re.sub(r"\\([:\\])", r"\1", fields[2])
+        if ex.list_only:
+            networks.append({"Name": name})
+        elif not restore_plan.leaves_out(ex.plan, "wifi", "wifi", name):
+            profile = wifi_profile(run, fields[0], name)
+            if profile is None:
+                failed += 1
+                continue
+            filename = f"network-{len(networks)}.xml"
+            details, xml = profile
+            with zipfile.ZipFile(archive, "a" if networks else "w") as z:
+                z.writestr(filename, xml)
+            networks.append({"Name": name, "File": filename, "LeftOut": False, **details})
+    if failed:
+        status = "PARTIAL" if networks else "FAILED"
+        note = f"{failed} unsupported or unreadable Wi-Fi profiles"
+    else:
+        status = "listed" if ex.list_only else "ok"
+        note = ""
+    if networks or failed:
+        entry = ex.save(
+            "wifi", "wifi", archive.name if networks else None, "", len(networks), status, note
+        )
+        entry["Networks"] = networks
+
+
 def backup_extras(
     destination,
     dev_root,
@@ -412,6 +519,7 @@ def backup_extras(
     use_only=(),
     plan=None,
     run=run_command,
+    wifi=False,
 ):
     """Archives the extras into `destination` and writes its manifest.json and README.md, with
     the optional items `include` names (wildcards) from `home`, but none `exclude` names (the
@@ -425,6 +533,9 @@ def backup_extras(
     use_only = [str(u).replace("\\", "/") for u in use_only]
     print(f"Backing up to {dest}")
     home = Path(home) if home else Path.home()
+    if wifi and ex.wanted("wifi") and not any(fnmatchcase("wifi", p.lower()) for p in exclude):
+        if not ex.left_out("wifi", "wifi", ""):
+            wifi_networks(ex, run)
     if any(ex.wanted(f"files-{name.lower()}") for name in XDG_FOLDERS):
         # An XDG assignment must not turn application profiles or keys into ordinary
         # files. Reserve the real locations even when a private directory is a link.
