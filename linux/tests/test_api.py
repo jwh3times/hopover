@@ -205,6 +205,11 @@ class ServerTest(unittest.TestCase):
             LC_ALL="C.UTF-8",
         )
         p.env.pop("HOPOVER_OPTIONS", None)
+        # Real scan/Backup jobs must never query the test machine's NetworkManager.
+        nmcli = p.dir / "nmcli"
+        nmcli.write_text("#!/bin/sh\nexit 127\n", encoding="utf-8")
+        nmcli.chmod(0o755)
+        p.env["PATH"] = f"{p.dir}:{p.env['PATH']}"
         # No display, so no file dialog: Choose file... opens the page's own folder browser.
         p.env.pop("DISPLAY", None)
         p.env.pop("WAYLAND_DISPLAY", None)

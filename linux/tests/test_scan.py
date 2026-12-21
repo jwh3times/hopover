@@ -81,6 +81,25 @@ class Machine:
 
 
 class Scans(unittest.TestCase):
+    def test_wifi_choices_need_no_keys_or_profile_archives(self):
+        m = Machine(self)
+        calls = []
+
+        def run(args):
+            if args[0] != "nmcli":
+                return 127, ""
+            calls.append(args)
+            return 0, "a:wifi:Café\\: guest\nb:ethernet:Cable\nc:802-11-wireless:Home\n"
+
+        m.run = run
+        m.scan()
+        catalog = plan.scan_catalog(m.out, m.data / "restore-plan.json")
+        wifi = next(s for s in catalog["steps"] if s["name"] == "wifi")
+        choices = wifi["groups"][0]["items"]
+        self.assertEqual({c["key"] for c in choices}, {"Café: guest", "Home"})
+        self.assertEqual(calls, [["nmcli", "-t", "-f", "UUID,TYPE,NAME", "connection", "show"]])
+        self.assertFalse((m.out / "extras/wifi.zip").exists())
+
     @unittest.skipUnless(os.name == "posix", "case-sensitive directories")
     def test_shared_xdg_location_and_case_variants_have_one_choice_each(self):
         m = Machine(self)

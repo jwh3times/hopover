@@ -598,6 +598,7 @@ def scan_catalog(scan_folder, plan_path, dev_root="~/dev", computer=None, opened
         "git-config": lambda: _git_config(scan),
         "repos": lambda: _repos(scan, dev_root),
         "your-files": lambda: _backup_folders(scan),
+        "wifi": lambda: _backup_choices(scan, "wifi", "Networks", "Networks", "Name"),
         "dev-extras": lambda: {
             "groups": [new_list("extras", "Archives", scan.extras("dev-extras"))]
         },
@@ -610,7 +611,6 @@ def scan_catalog(scan_folder, plan_path, dev_root="~/dev", computer=None, opened
         builders.update(
             {
                 "packages": lambda: _backup_apps(scan),
-                "wifi": lambda: _backup_choices(scan, "wifi", "Networks", "Networks", "Name"),
                 "browsers": lambda: _backup_choices(
                     scan, "browsers", "Browser profiles", "Profiles", "Key"
                 ),
