@@ -14,6 +14,17 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.30.0] - 2026-12-21
+
+### Added
+
+- Linux Backups now save bookmarks and extension lists from Chrome, Edge and Firefox. Choose profiles in Customize. Firefox uses its newest dated bookmark backup.
+- Choose CUPS printers to put on the Restore to-do list. Hopover saves queue names and connection types without device addresses.
+
+### Fixed
+
+- Back up on Linux keeps recognised browser profiles out of personal and developer file archives, even when you untick a profile.
+
 ## [0.29.0] - 2026-12-21
 
 ### Added
