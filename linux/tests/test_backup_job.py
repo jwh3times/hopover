@@ -124,6 +124,57 @@ class NeedsSevenZip(unittest.TestCase):
 
 
 class MakesTheBackup(NeedsSevenZip):
+    def test_room_before_staging_counts_both_copies_on_one_filesystem(self):
+        m = Machine(self)
+        m.file("Downloads/keep", "abc")
+        m.file("Downloads/Old/skip", "old")
+        m.file("dev/notes/skip", "not selected")
+        m.file(".ssh/key", "not included")
+        m.write(
+            m.data / "restore-plan.json",
+            '{"Skip":{"your-files":["Downloads/Old"],"extras":["dev-folder-notes"]}}',
+        )
+        needed = 2 * (2**30 + 3)
+        with (
+            mock.patch.object(shutil, "disk_usage", return_value=SimpleNamespace(free=needed - 1)),
+            self.assertRaisesRegex(backup.BackupError, str(needed)),
+        ):
+            m.back_up(with_keys=False)
+        self.assertIsNone(m.handed)
+        self.assertEqual(list(m.dest.iterdir()), [])
+        self.assertEqual(list((m.jobs / "staging").iterdir()), [])
+        events = m.event_list()
+        self.assertEqual([e["type"] for e in events], ["job-finished"])
+        self.assertFalse(events[0]["ok"])
+        self.assertEqual(events[0]["code"], "no-room")
+        self.assertEqual(events[0]["details"]["bytes"], 3)
+        drives = events[0]["details"]["drives"]
+        self.assertEqual(len(drives), 1)
+        self.assertEqual((drives[0]["needed"], drives[0]["free"]), (needed, needed - 1))
+        with mock.patch.object(shutil, "disk_usage", return_value=SimpleNamespace(free=needed)):
+            self.assertTrue(Path(m.back_up(with_keys=False).path).is_file())
+
+    @unittest.skipUnless(Path("/dev/shm").is_dir(), "needs a second Linux filesystem")
+    def test_room_on_separate_filesystems_reports_only_the_short_destination(self):
+        m = Machine(self)
+        if m.jobs.stat().st_dev == Path("/dev/shm").stat().st_dev:
+            self.skipTest("temporary files already on /dev/shm")
+        with tempfile.TemporaryDirectory(dir="/dev/shm") as usb:
+            m.dest = Path(usb)
+
+            def space(path):
+                return SimpleNamespace(free=123 if Path(path) == m.dest else 2**30)
+
+            with (
+                mock.patch.object(shutil, "disk_usage", space),
+                self.assertRaises(backup.BackupError),
+            ):
+                m.back_up(steps=["catalog"])
+            self.assertEqual(
+                m.event_list()[-1]["details"],
+                {"bytes": 0, "drives": [{"drive": usb, "needed": 2**30, "free": 123}]},
+            )
+
     def test_extension_store_links_require_an_official_update_host(self):
         m = Machine(self)
         urls = {

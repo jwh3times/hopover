@@ -23,6 +23,7 @@ import platform
 import socket
 from pathlib import Path
 
+import backup
 import restore_linux
 
 PLAN_NOTE = (
@@ -229,6 +230,26 @@ def leaves_out(p, step, list_id="", key="", windows_step=None):
     other = windows_step or step
     on_windows = any(other in (g.get("windows") or []) for g in restore_linux.load_groups())
     return not on_windows or other in p["SkipSteps"]
+
+
+def backup_estimate(manifest, plan, with_keys):
+    """Bytes before compression for the extras this Backup keeps, as Get-BackupEstimate on Windows."""
+    total = 0
+    for item in manifest["Items"]:
+        if item["Status"] not in ("listed", "ok", "PARTIAL"):
+            continue
+        name = item["Name"]
+        if not with_keys and name in backup.SECRET_EXTRAS:
+            continue
+        step, windows_step = extras_step(name)
+        if leaves_out(plan, step, "extras", name, windows_step):
+            continue
+        size = item["Bytes"]
+        for part in item.get("Subfolders") or item.get("Profiles") or []:
+            if not part.get("LeftOut") and leaves_out(plan, step, step, part["Key"]):
+                size -= part["Bytes"]
+        total += size
+    return total
 
 
 def load_plan(data):
