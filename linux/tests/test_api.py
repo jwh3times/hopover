@@ -209,6 +209,7 @@ class ServerTest(unittest.TestCase):
         nmcli = p.dir / "nmcli"
         nmcli.write_text("#!/bin/sh\nexit 127\n", encoding="utf-8")
         nmcli.chmod(0o755)
+        shutil.copy(nmcli, p.dir / "lpstat")
         p.env["PATH"] = f"{p.dir}:{p.env['PATH']}"
         # No display, so no file dialog: Choose file... opens the page's own folder browser.
         p.env.pop("DISPLAY", None)

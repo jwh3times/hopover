@@ -6,6 +6,7 @@ archived as Backup-Extras.ps1 archives it on Windows. Python 3.10+, standard lib
         [--include app-ssh] [--data <data folder>]
 
   - files-<name>: Your files, one zip relative to each selected XDG folder
+  - browsers: selected profiles' bookmarks and extension lists, never the profile folders
   - wifi: only from the scan (names only) or an encrypted Backup with passwords and keys
   - dev-folder-<name>: each folder in the dev root that isn't a repo, without its build output
     and the repos inside it, which are re-cloned instead
@@ -41,6 +42,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+import browsers
 import plan as restore_plan
 from export_settings import SKIP_DIRS, capture_options, children, is_repo, run_command
 from restore_linux import WIFI_NAMESPACE, XDG_FOLDERS, user_folders
@@ -533,14 +535,31 @@ def backup_extras(
     use_only = [str(u).replace("\\", "/") for u in use_only]
     print(f"Backing up to {dest}")
     home = Path(home) if home else Path.home()
+    user_files = any(ex.wanted(f"files-{name.lower()}") for name in XDG_FOLDERS)
+    errors = []
+    discovered = (
+        list(browsers.profiles(home, errors)) if user_files or ex.wanted("browsers") else []
+    )
+    if ex.wanted("browsers") and not ex.left_out("browsers", "browsers", ""):
+        browsers.capture(ex, discovered, len(errors))
     if wifi and ex.wanted("wifi") and not any(fnmatchcase("wifi", p.lower()) for p in exclude):
         if not ex.left_out("wifi", "wifi", ""):
             wifi_networks(ex, run)
-    if any(ex.wanted(f"files-{name.lower()}") for name in XDG_FOLDERS):
+    if user_files:
         # An XDG assignment must not turn application profiles or keys into ordinary
         # files. Reserve the real locations even when a private directory is a link.
-        private = (".ssh", ".gnupg", ".config", ".mozilla", ".var/app", ".local/share/keyrings")
+        private = (
+            ".ssh",
+            ".gnupg",
+            ".config",
+            ".mozilla",
+            "snap/firefox/common/.mozilla",
+            ".var/app",
+            ".local/share/keyrings",
+        )
         excluded = {dev_root.resolve(), dest.resolve(), *((home / d).resolve() for d in private)}
+        # An unticked profile can still be located under an XDG folder.
+        excluded.update(path.resolve() for _, _, path, _ in discovered)
         if home == Path.home():
             for variable, subdir in (("XDG_CONFIG_HOME", ""), ("XDG_DATA_HOME", "keyrings")):
                 base = Path(os.environ.get(variable, ""))
