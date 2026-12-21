@@ -462,7 +462,7 @@ function renderOverview() {
         OPEN ? el('li', {}, 'Pick a step on the left to see every item the Backup holds, with its size. Untick anything you don\'t want back, or turn a whole step off.')
           : el('li', {}, 'Pick a step on the left to see every item Hopover found on this PC, with its size. Untick anything you don\'t want back, or turn a whole step off.'),
         OPEN ? el('li', {}, 'Back to Restore keeps your choices, as the group switches keep theirs. The restore skips everything you turned off, and the Backup file itself stays as it is.')
-          : el('li', {}, `Back to Back up keeps your choices, as the group switches keep theirs. The Back up leaves out the ${linux ? 'dev folders, SSH keys and Docker volumes' : 'folders, app data, dev folders, Docker volumes and drivers'} you turned off, and the restore skips everything you turned off.`),
+          : el('li', {}, `Back to Back up keeps your choices, as the group switches keep theirs. The Back up leaves out the ${linux ? 'personal folders, dev folders, SSH keys and Docker volumes' : 'folders, app data, dev folders, Docker volumes and drivers'} you turned off, and the restore skips everything you turned off.`),
         linux ? null : el('li', {}, 'Preview restore shows what a restore onto this PC would change, and changes nothing.')),
       'Items over 50 GB are marked in amber: check you have room for them.') :
     el('div', { class: 'note steps-help' },
@@ -799,8 +799,8 @@ const MSG = {
     : 'Windows asks for administrator rights once, as the restore starts: choose Yes. Hopover then restores the drivers and Windows settings, your apps and their settings, then the app data that needs the apps installed first.',
   'restore-intro': () => onLinux() ? 'Hopover puts a Windows PC\'s Backup onto this Linux install: the Linux versions of your apps, their settings, and your developer setup. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.'
     : 'Hopover puts a Backup onto this PC: your apps, their settings and data, and Windows\' settings. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.',
-  'linux-later': () => 'On Linux, a Back up holds your apps, their settings and your developer setup. Your files, Wi-Fi and desktop settings, and Check I\'m ready, come in a later version.',
-  'linux-backup-what': () => 'Your files, Wi-Fi and desktop settings aren\'t backed up on Linux yet.',
+  'linux-later': () => 'On Linux, a Back up holds your apps, files, settings and developer setup. Wi-Fi and desktop settings, and Check I\'m ready, come in a later version.',
+  'linux-backup-what': () => 'Wi-Fi and desktop settings aren\'t backed up on Linux yet.',
   'browse-title': () => 'Choose the Backup to restore',
   'browse-folder-title': () => 'Choose where to save the Backup',
   'browse-choose-here': () => 'Save it here',
@@ -1172,7 +1172,7 @@ function renderHomeStart(note) {
     el('div', { class: 'sub' }, linux ? 'Moving to a new PC, or reinstalling this one: back up first, then restore on the new install. A Backup made on Windows restores here too.'
       : 'Moving to a new PC, or reinstalling this one: back up first, check you are ready, then restore on the new install.'),
     el('div', { class: 'cards' },
-      card('back-up', 'Back up', linux ? 'Save this PC\'s apps, their settings and your developer setup into one encrypted file that you keep somewhere safe.'
+      card('back-up', 'Back up', linux ? 'Save this PC\'s apps, files, settings and developer setup into one encrypted file that you keep somewhere safe.'
         : 'Save this PC\'s apps, settings and files into one encrypted file that you keep somewhere safe.', () => renderBackupForm()),
       linux ? null : card('ready', 'Check I\'m ready', 'Before you wipe this PC: make sure the Backup is good and somewhere the wipe won\'t reach.', () => renderReady()),
       card('restore', 'Restore', 'Put a Backup onto this PC: apps, settings and files.', () => renderRestoreForm())),
@@ -1661,7 +1661,7 @@ function renderBackupForm(values) {
   const groups = el('div', {}, groupsSection(go), linux ? el('div', { class: 'hint' }, t('linux-backup-what')) : null);
   renderHome(
     el('h2', {}, 'Back up'),
-    el('div', { class: 'sub' }, `Hopover saves this PC's ${linux ? 'apps, their settings and your developer setup' : 'apps, settings and files'} into one encrypted file. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.`),
+    el('div', { class: 'sub' }, `Hopover saves this PC's ${linux ? 'apps, files, settings and developer setup' : 'apps, settings and files'} into one encrypted file. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.`),
     el('div', { class: 'form' },
       el('div', { class: 'field' }, el('label', {}, 'Name'), name, el('div', { class: 'hint' }, 'The file is called this, with .hopover.7z after it.')),
       el('div', { class: 'field' }, el('label', {}, 'Where to save it'), el('div', { class: 'row' }, dest, choose), destPlaces,

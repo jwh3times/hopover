@@ -1971,21 +1971,31 @@ XDG_FOLDERS = {
 }
 
 
-def user_folders(home):
+def user_folders(home, *, capture=False):
     """This account's own folders, as xdg-user-dir reads them from ~/.config/user-dirs.dirs, or
-    ~/<Name> where it names none (or names the home folder itself, which turns one off)."""
+    ~/<Name> where it names none. A disabled folder gets a safe fallback for Restore only."""
     named = {}
-    dirs = home / ".config" / "user-dirs.dirs"
+    config = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    if not config.is_absolute() or home != Path.home():
+        config = home / ".config"
+    dirs = config / "user-dirs.dirs"
     if dirs.is_file():
         for line in dirs.read_text(encoding="utf-8", errors="replace").splitlines():
             m = re.match(r'\s*XDG_([A-Z]+)_DIR\s*=\s*"(.*)"\s*$', line)
             if m:
-                value = m.group(2).replace("$HOME", str(home))
-                named[m.group(1)] = Path(value) if os.path.isabs(value) else home / value
+                value = re.sub(r'\\(["$\\`])', r"\1", m.group(2))
+                if value == "$HOME" or value.startswith("$HOME/"):
+                    named[m.group(1)] = home / value[5:].lstrip("/")
+                elif os.path.isabs(value):
+                    named[m.group(1)] = Path(value)
     out = {}
     for name, xdg in XDG_FOLDERS.items():
-        p = named.get(xdg)
-        out[name] = p if p and p.resolve() != home.resolve() else home / name
+        p = named.get(xdg, home / name)
+        if home.resolve().is_relative_to(p.resolve()):
+            if capture:
+                continue
+            p = home / name
+        out[name] = p
     return out
 
 

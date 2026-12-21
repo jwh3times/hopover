@@ -210,7 +210,7 @@ class ServerTest(unittest.TestCase):
         p.env.pop("WAYLAND_DISPLAY", None)
         return p
 
-    def start_server(self, profile, waits=False, backup_stub="finishes"):
+    def start_server(self, profile, waits=False, backup_stub="finishes", real_scan=False):
         """hopover_server.py for that user; returns once it is serving. With `waits` its Restore
         runs a stand-in for restore_linux.py that starts a step and works on it until stopped. Its
         Back up runs a stand-in for backup_job.py that does what `backup_stub` says (the case's
@@ -218,8 +218,8 @@ class ServerTest(unittest.TestCase):
         port = random.randint(20000, 45000)
         cmd = [sys.executable, str(SERVER), "--no-browser", "--port", str(port)]
         cmd += ["--search-folder", str(profile.backups)]
-        # A scan always runs the stand-in, as on Windows.
-        cmd += ["--scan-script", str(STUB_SCAN)]
+        if not real_scan:
+            cmd += ["--scan-script", str(STUB_SCAN)]
         if waits:
             cmd += ["--restore-script", str(STUB_RESTORE)]
         if backup_stub != "real":
@@ -666,6 +666,52 @@ class ServerOwnTests(ServerTest):
         self.assertTrue(any("restore_job.py" in c for c in lines), lines)
         self.assertFalse(any("horse" in c for c in lines), lines)
         self.api(server, "POST", f"/api/jobs/{job}/stop", {"confirm": True})
+
+    def test_xdg_scan_and_saved_plan_control_the_real_backup(self):
+        profile = self.new_profile()
+        (profile.config / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/Inbox"\n')
+        inbox = profile.home / "Inbox"
+        (inbox / "Old").mkdir(parents=True)
+        (inbox / "note").write_bytes(b"new")
+        (inbox / "Old/bill").write_bytes(b"paid")
+        server = self.start_server(profile, backup_stub="real", real_scan=True)
+
+        def run_job(route, body):
+            response = self.api(server, "POST", route, body)
+            self.assertEqual(response.status, 200, response.text)
+            job = response.json["job"]["id"]
+            done = self.wait_job(server, job, lambda r: r["job"]["status"] != "running")
+            self.assertEqual(done["job"]["status"], "finished", done)
+
+        run_job("/api/scan", {})
+        catalog = self.api(server, "GET", "/api/data").json
+        group = next(g for g in catalog["groups"] if g["id"] == "your-files")
+        self.assertEqual((group["found"], group["size"]), (True, 7))
+        plan = {
+            "SkipSteps": ["docker-volumes"],
+            "LinuxSkipSteps": ["docker-volumes"],
+            "Skip": {"your-files": ["Downloads/Old"]},
+        }
+        self.assertEqual(self.api(server, "POST", "/api/plan", plan).status, 200)
+        run_job(
+            "/api/backup",
+            {
+                "name": "Papers",
+                "destination": str(profile.out),
+                "steps": ["extras"],
+                "password": PASSWORD,
+                "passwordAgain": PASSWORD,
+                "passwordsAndKeys": False,
+            },
+        )
+        run_job(
+            "/api/restore/open",
+            {"path": str(profile.out / "Papers.hopover.7z"), "password": PASSWORD},
+        )
+        listing = self.api(server, "GET", "/api/archive?over=backup&name=files-downloads")
+        self.assertEqual(listing.status, 200, listing.text)
+        self.assertIn("note", listing.text)
+        self.assertNotIn("bill", listing.text)
 
     def test_gives_a_backup_its_password_on_standard_input_never_on_its_command_line(self):
         profile = self.new_profile()

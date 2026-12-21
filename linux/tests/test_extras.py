@@ -17,6 +17,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -129,6 +130,93 @@ class Machine:
     def zipped(self, name):
         with zipfile.ZipFile(self.dest / f"{name}.zip") as z:
             return sorted(n for n in z.namelist() if not n.endswith("/"))
+
+
+class YourFiles(unittest.TestCase):
+    def test_list_only_counts_subfolders_even_when_the_saved_plan_skips_them(self):
+        m = Machine(self)
+        taxes = m.home / "Documents/Taxes"
+        taxes.mkdir(parents=True)
+        (taxes / "receipt").write_bytes(b"12345")
+        plan = {"Skip": {"your-files": ["Documents/Taxes"]}}
+        m.backup(only=["files-*"], list_only=True, plan=plan)
+        (child,) = m.items()["files-documents"]["Subfolders"]
+        self.assertEqual(child["Key"], "Documents/Taxes")
+        self.assertFalse(child["LeftOut"])
+        self.assertEqual(child["Bytes"], 5)
+
+    def test_custom_xdg_profiles_and_keyrings_stay_out_of_documents(self):
+        m = Machine(self)
+        docs = m.home / "Documents"
+        config = docs / "config"
+        data = docs / "data"
+        (config / "chromium/Default").mkdir(parents=True)
+        (config / "chromium/Default/Cookies").write_bytes(b"session")
+        (data / "keyrings").mkdir(parents=True)
+        (data / "keyrings/login.keyring").write_bytes(b"private")
+        (docs / "letter").write_bytes(b"keep")
+        with patch.dict(
+            os.environ,
+            HOME=str(m.home),
+            USERPROFILE=str(m.home),
+            XDG_CONFIG_HOME=str(config),
+            XDG_DATA_HOME=str(data),
+        ):
+            m.backup(only=["files-*"])
+        self.assertEqual(m.zipped("files-documents"), ["letter"])
+
+    @unittest.skipUnless(os.name == "posix", "Linux symbolic links")
+    def test_xdg_aliases_never_capture_ssh_or_browser_state_as_personal_files(self):
+        m = Machine(self)
+        docs = m.home / "Documents"
+        (docs / "keys").mkdir(parents=True)
+        (docs / "keys/private").write_bytes(b"secret")
+        (m.home / ".ssh").symlink_to(docs / "keys")
+        (docs / "Photos").mkdir()
+        (docs / "Photos/image").write_bytes(b"keep")
+        (m.home / "Pictures").symlink_to(docs / "Photos")
+        config = m.home / ".config"
+        (config / "chromium/Default").mkdir(parents=True)
+        (config / "chromium/Default/Cookies").write_bytes(b"session")
+        (config / "user-dirs.dirs").write_text('XDG_MUSIC_DIR="$HOME/.config"\n')
+        m.backup(only=["files-*"])
+        self.assertEqual(m.zipped("files-documents"), ["Photos/image"])
+        self.assertFalse((m.dest / "files-music.zip").exists())
+
+    def test_nested_xdg_folder_cannot_bypass_its_own_exclusion(self):
+        m = Machine(self)
+        (m.home / ".config").mkdir()
+        (m.home / ".config/user-dirs.dirs").write_text(
+            'XDG_PICTURES_DIR="$HOME/Documents/Photos"\n'
+        )
+        docs = m.home / "Documents"
+        (docs / "Photos").mkdir(parents=True)
+        (docs / "Photos/private").write_bytes(b"omit")
+        (docs / "record").write_bytes(b"keep")
+        m.backup(only=["files-*"], plan={"Skip": {"extras": ["files-pictures"]}})
+        self.assertEqual(m.zipped("files-documents"), ["record"])
+        self.assertFalse((m.dest / "files-pictures.zip").exists())
+
+    @unittest.skipUnless(os.name == "posix", "Linux links and named pipes")
+    def test_xdg_walk_stays_inside_selected_files(self):
+        m = Machine(self)
+        docs = m.home / "Documents"
+        nested = docs / "notes"
+        nested.mkdir(parents=True)
+        m.dev = nested / "dev"
+        m.file("repo/.env")
+        (nested / "keep").write_bytes(b"mine")
+        (m.home / ".ssh").mkdir()
+        key = m.home / ".ssh/key"
+        key.write_bytes(b"private")
+        (docs / "linked").symlink_to(key)
+        (nested / "linked").symlink_to(key)
+        (nested / "cycle").symlink_to(docs)
+        (m.home / "Pictures").symlink_to(key.parent)
+        os.mkfifo(nested / "pipe")
+        m.backup(only=["files-*"])
+        self.assertEqual(m.zipped("files-documents"), ["notes/keep"])
+        self.assertFalse((m.dest / "files-pictures.zip").exists())
 
 
 class DevFolders(unittest.TestCase):

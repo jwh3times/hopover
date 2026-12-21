@@ -11,8 +11,8 @@ leaves_out), since no restore would put them back. Then it packs the lot with li
 It reads the password from standard input (the page pipes it in), or asks for it twice. An
 encrypted Backup includes your passwords and keys, as on Windows: the values of secret environment
 variables, the tokens the settings export redacts, gitignored local files and your ~/.ssh, in a
-part of their own. --no-passwords-and-keys leaves them out. Your files and Wi-Fi aren't captured on
-Linux yet, and nor are desktop settings.
+part of their own. --no-passwords-and-keys leaves them out. Your files come from the desktop's
+XDG folders. Wi-Fi and desktop settings aren't captured on Linux yet.
 
 Options:
     --destination           the folder to save the Backup in

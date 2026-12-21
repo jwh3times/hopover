@@ -146,6 +146,28 @@ class RoundTrip(unittest.TestCase):
         ctx.tool = lambda name: False
         return ctx
 
+    def test_your_files_follow_the_new_xdg_folders_and_capture_choices(self):
+        self.write(self.old_home / ".config/user-dirs.dirs", 'XDG_DOCUMENTS_DIR="$HOME/Papers"\n')
+        self.write(self.new_home / ".config/user-dirs.dirs", 'XDG_DOCUMENTS_DIR="$HOME/Docs"\n')
+        self.write(self.old_home / "Papers/loose", "old")
+        self.write(self.old_home / "Papers/notes/café.txt", "keep")
+        self.write(self.old_home / "Papers/Taxes/private", "omit")
+        self.write(self.old_home / "Pictures/image", "omit")
+        self.write(self.new_home / "Docs/loose", "new")
+        extras.backup_extras(
+            self.staging / "extras",
+            self.old_dev,
+            self.staging / "data/settings",
+            home=self.old_home,
+            only=["files-*"],
+            plan={"Skip": {"extras": ["files-pictures"], "your-files": ["Documents/Taxes"]}},
+        )
+        restore_linux.step_your_files(self.ctx())
+        self.assertEqual((self.new_home / "Docs/notes/café.txt").read_text(), "keep")
+        self.assertEqual((self.new_home / "Docs/loose").read_text(), "new")
+        self.assertFalse((self.new_home / "Docs/Taxes").exists())
+        self.assertFalse((self.new_home / "Pictures").exists())
+
     def test_the_linux_restore_puts_back_what_the_capture_saved(self):
         self.old_pc()
         self.capture()
