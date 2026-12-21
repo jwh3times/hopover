@@ -8,7 +8,7 @@ import zipfile
 from html import escape
 from pathlib import Path
 from typing import NamedTuple
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import plan
 from restore_linux import CHROMIUM_LINUX
@@ -114,6 +114,23 @@ def bookmark_html(roots):
     return count, "\n".join(lines).encode()
 
 
+def store_link(ident, update_url):
+    """Only link extensions whose update URL uses a known store's HTTPS endpoint."""
+    if not isinstance(update_url, str):
+        return ""
+    try:
+        url = urlsplit(update_url)
+        if url.scheme != "https" or url.username is not None or url.port not in (None, 443):
+            return ""
+    except ValueError:
+        return ""
+    if url.hostname == "edge.microsoft.com":
+        return f"https://microsoftedge.microsoft.com/addons/detail/{ident}"
+    if url.hostname == "clients2.google.com":
+        return f"https://chromewebstore.google.com/detail/{ident}"
+    return ""
+
+
 def chromium_extensions(path, errors):
     settings = {}
     for filename in ("Secure Preferences", "Preferences"):
@@ -147,12 +164,7 @@ def chromium_extensions(path, errors):
                 if not locales.is_symlink() and not (locales / locale).is_symlink():
                     messages = read_json(locales / locale / "messages.json")
                     name = messages.get(token[1], {}).get("message") or name
-            url = manifest.get("update_url", "")
-            link = ""
-            if "edge.microsoft.com" in url:
-                link = f"https://microsoftedge.microsoft.com/addons/detail/{ext.name}"
-            elif ".google.com" in url:
-                link = f"https://chromewebstore.google.com/detail/{ext.name}"
+            link = store_link(ext.name, manifest.get("update_url"))
         except (OSError, ValueError, TypeError, AttributeError, RecursionError):
             errors.append(ext.name)
             continue

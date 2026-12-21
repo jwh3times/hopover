@@ -124,6 +124,38 @@ class NeedsSevenZip(unittest.TestCase):
 
 
 class MakesTheBackup(NeedsSevenZip):
+    def test_extension_store_links_require_an_official_update_host(self):
+        m = Machine(self)
+        urls = {
+            "aaaa": "https://CLIENTS2.GOOGLE.COM/service/update2/crx",
+            "bbbb": "https://edge.microsoft.com/extensionwebstorebase/v1/crx",
+            "cccc": "https://example.invalid/edge.microsoft.com",
+            "dddd": "https://example.invalid/?next=clients2.google.com",
+            "eeee": "https://edge.microsoft.com.example.invalid/",
+            "ffff": "https://clients2.google.com@example.invalid/",
+            "gggg": "https://[invalid",
+            "hhhh": "https://other.google.com/",
+            "iiii": "http://edge.microsoft.com/",
+            "jjjj": "https://clients2.google.com:8443/",
+            "kkkk": "https://user@edge.microsoft.com/",
+            "llll": "https://clients2.google.com:invalid/",
+            "mmmm": None,
+        }
+        for ident, url in urls.items():
+            m.file(
+                f".config/google-chrome/Default/Extensions/{ident}/1/manifest.json",
+                json.dumps({"name": f"Tool {ident}", "update_url": url}),
+            )
+        out = m.unpack(m.back_up().path)
+        with zipfile.ZipFile(out / "extras/browsers.zip") as archive:
+            (page,) = archive.namelist()
+            html = archive.read(page).decode("utf-8")
+        self.assertIn("chromewebstore.google.com/detail/aaaa", html)
+        self.assertIn("microsoftedge.microsoft.com/addons/detail/bbbb", html)
+        self.assertEqual(html.count("<a href="), 2)
+        for ident in urls:
+            self.assertIn(f"Tool {ident}", html)
+
     def test_flatpak_choice_still_applies_after_native_profile_disappears(self):
         m = Machine(self)
         flatpak = ".var/app/com.google.Chrome/config/google-chrome/Default"
