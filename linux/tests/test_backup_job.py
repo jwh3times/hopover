@@ -128,8 +128,16 @@ class MakesTheBackup(NeedsSevenZip):
         m = Machine(self)
         flatpak = ".var/app/com.google.Chrome/config/google-chrome/Default"
         m.file(f"{flatpak}/Extensions/abcd/1/manifest.json", '{"name":"Reader"}')
+        selected = m.unpack(m.back_up("Selected").path)
+        manifest = json.loads((selected / "extras/manifest.json").read_text(encoding="utf-8"))
+        browsers = next(item for item in manifest["Items"] if item["Name"] == "browsers")
+        (profile,) = browsers["Profiles"]
+        self.assertEqual(profile["Key"], "chrome/Default (Flatpak)")
+        with zipfile.ZipFile(selected / "extras/browsers.zip") as archive:
+            self.assertIn(b"Reader", archive.read(f"{profile['Folder']}/extensions.html"))
+
         m.write(m.data / "restore-plan.json", '{"Skip":{"browsers":["chrome/Default (Flatpak)"]}}')
-        out = m.unpack(m.back_up().path)
+        out = m.unpack(m.back_up("Unticked").path)
         self.assertFalse((out / "extras/browsers.zip").exists())
 
     def test_bad_firefox_index_does_not_drop_localised_chrome_extensions(self):
