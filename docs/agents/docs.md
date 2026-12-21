@@ -50,6 +50,8 @@
   campaign image is replaced.
 - `docs/brand/campaign/copy.md`: the brand kit's campaign copy and editorial notes, as the kit
   wrote them. `frozen`: a new kit replaces it whole.
+- `docs/research/*.md`: research notes, their sources and the limits of the evidence.
+  Update when a new observation changes what Hopover can safely rely on.
 - `docs/adr/*.md`: architecture decision records, one decision each with the reason it was made.
   When to add one, its format, and what to do when the code moves on from one follow the shared
   `domain-modeling` skill's `.agents/skills/domain-modeling/ADR-FORMAT.md`. The `status:` front

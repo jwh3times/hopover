@@ -47,7 +47,9 @@ The go/no-go test before wiping. It says no unless a copy of the Backup will sur
 _Avoid_: wipe check, preflight
 
 **Synced folder**:
-A folder that a cloud backup service (OneDrive, Dropbox or Google Drive) keeps online, which comes back when the user signs in to that service. A Backup lists it but leaves it out unless the user ticks it, and the plan remembers that tick.
+A folder that comes back when the user signs in to the cloud service that keeps it online. A **Backup** lists it but leaves it out unless the user ticks it, and the plan remembers that tick.
+
+For Google Drive, an active My Drive mirror qualifies. A folder listed only under Computers stays included by default.
 _Avoid_: cloud folder, OneDrive folder
 
 ### Choosing what comes back
