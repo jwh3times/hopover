@@ -1,4 +1,4 @@
-# Pester 6 tests for lib\Jobs.ps1: what ending a job that stopped part-way through cleans up. Each
+# Pester 6 tests for lib\Jobs.ps1: job order, records and cleanup after a stopped job. Each
 # test has a LOCALAPPDATA of its own in the test drive.
 
 BeforeAll {
@@ -50,6 +50,27 @@ Describe 'Ending a job that stopped part-way' {
         $dir = New-StoppedJob 'open' $backup
         Close-EndedJob $dir 'job-stopped' | Should -BeTrue
         $copy | Should -Exist
+    }
+}
+
+Describe 'Get-JobDirs' {
+    It 'lists Restore before an earlier Open in the same second regardless of the random suffix' {
+        $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $start = [datetime]'2026-01-01T12:00:01Z'
+        foreach ($job in @(
+            # A later write to an older record must not move that job into the next second.
+            @{ id = '20260101-120000-aaaaaa'; kind = 'scan'; ms = 950 }
+            @{ id = '20260101-120001-ffffff'; kind = 'open'; ms = 100 }
+            @{ id = '20260101-120001-111111'; kind = 'restore'; ms = 900 }
+        )) {
+            $dir = Join-Path (Get-JobsRoot) $job.id
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $record = Join-Path $dir 'job.json'
+            [IO.File]::WriteAllText($record, (ConvertTo-Json @{ id = $job.id; kind = $job.kind }), $Utf8)
+            [IO.File]::SetLastWriteTimeUtc($record, $start.ToUniversalTime().AddMilliseconds($job.ms))
+        }
+        $kinds = @(Get-JobDirs | ForEach-Object { (Read-Job $_).kind })
+        $kinds -join ',' | Should -Be 'restore,open,scan'
     }
 }
 
