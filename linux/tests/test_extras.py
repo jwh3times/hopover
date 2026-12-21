@@ -131,6 +131,43 @@ class Machine:
             return sorted(n for n in z.namelist() if not n.endswith("/"))
 
 
+class YourFiles(unittest.TestCase):
+    def test_nested_xdg_folder_cannot_bypass_its_own_exclusion(self):
+        m = Machine(self)
+        (m.home / ".config").mkdir()
+        (m.home / ".config/user-dirs.dirs").write_text(
+            'XDG_PICTURES_DIR="$HOME/Documents/Photos"\n'
+        )
+        docs = m.home / "Documents"
+        (docs / "Photos").mkdir(parents=True)
+        (docs / "Photos/private").write_bytes(b"omit")
+        (docs / "record").write_bytes(b"keep")
+        m.backup(only=["files-*"], plan={"Skip": {"extras": ["files-pictures"]}})
+        self.assertEqual(m.zipped("files-documents"), ["record"])
+        self.assertFalse((m.dest / "files-pictures.zip").exists())
+
+    @unittest.skipUnless(os.name == "posix", "Linux links and named pipes")
+    def test_xdg_walk_stays_inside_selected_files(self):
+        m = Machine(self)
+        docs = m.home / "Documents"
+        nested = docs / "notes"
+        nested.mkdir(parents=True)
+        m.dev = nested / "dev"
+        m.file("repo/.env")
+        (nested / "keep").write_bytes(b"mine")
+        (m.home / ".ssh").mkdir()
+        key = m.home / ".ssh/key"
+        key.write_bytes(b"private")
+        (docs / "linked").symlink_to(key)
+        (nested / "linked").symlink_to(key)
+        (nested / "cycle").symlink_to(docs)
+        (m.home / "Pictures").symlink_to(key.parent)
+        os.mkfifo(nested / "pipe")
+        m.backup(only=["files-*"])
+        self.assertEqual(m.zipped("files-documents"), ["notes/keep"])
+        self.assertFalse((m.dest / "files-pictures.zip").exists())
+
+
 class DevFolders(unittest.TestCase):
     def test_archives_a_folder_not_in_git_without_build_output_or_nested_repos(self):
         m = Machine(self)

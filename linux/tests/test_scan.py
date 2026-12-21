@@ -81,6 +81,35 @@ class Machine:
 
 
 class Scans(unittest.TestCase):
+    def test_disabled_xdg_folder_and_home_ancestor_are_never_scanned(self):
+        m = Machine(self)
+        m.file(".config/user-dirs.dirs", 'XDG_DOCUMENTS_DIR="$HOME/"\nXDG_MUSIC_DIR="$HOME/.."\n')
+        m.file("Documents/old", "disabled")
+        m.file("Downloads/keep", "123")
+        m.scan()
+        catalog = plan.scan_catalog(m.out, m.data / "restore-plan.json")
+        step = next(s for s in catalog["steps"] if s["name"] == "your-files")
+        self.assertEqual(
+            [i["key"] for g in step["groups"] for i in g["items"]], ["files-downloads"]
+        )
+
+    def test_scan_lists_xdg_folders_and_immediate_children_even_when_unticked(self):
+        m = Machine(self)
+        m.file(".config/user-dirs.dirs", 'XDG_DOCUMENTS_DIR="$HOME/My papers"\n')
+        m.file("My papers/note", "abc")
+        m.file("My papers/Taxes/old/bill", "12345")
+        m.write(
+            m.data / "restore-plan.json", json.dumps({"Skip": {"your-files": ["Documents/Taxes"]}})
+        )
+        m.scan()
+        catalog = plan.scan_catalog(m.out, m.data / "restore-plan.json")
+        step = next(s for s in catalog["steps"] if s["name"] == "your-files")
+        self.assertEqual(
+            [(g["id"], i["key"], i["size"]) for g in step["groups"] for i in g["items"]],
+            [("extras", "files-documents", 8), ("your-files", "Documents/Taxes", 5)],
+        )
+        self.assertFalse(list((m.out / "extras").glob("*.zip")))
+
     def test_writes_what_a_back_up_would_hold_and_archives_nothing(self):
         m = Machine(self)
         m.scan()

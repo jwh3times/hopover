@@ -5,6 +5,7 @@ archived as Backup-Extras.ps1 archives it on Windows. Python 3.10+, standard lib
     python3 linux/extras.py --dest <folder> --settings <export folder> [--list-only] [--only dev-*]
         [--include app-ssh] [--data <data folder>]
 
+  - files-<name>: Your files, one zip relative to each selected XDG folder
   - dev-folder-<name>: each folder in the dev root that isn't a repo, without its build output
     and the repos inside it, which are re-cloned instead
   - dev-root-files: the files directly in the dev root
@@ -16,7 +17,7 @@ archived as Backup-Extras.ps1 archives it on Windows. Python 3.10+, standard lib
   - app-ssh: the ~/.ssh folder, only when --include or the Options' appData.include names it and
     appData.exclude doesn't, as a Backup that includes passwords and keys does (OPTIONAL_APP_DATA)
 
-Each item is a zip whose paths are relative to the dev root (app-ssh's to the home folder), listed
+Dev file paths are relative to the dev root and app-ssh's to the home folder. Items are listed
 in manifest.json with the fields the Windows extras write, so both restores read a Linux Backup's
 extras as a Windows one's.
 --list-only lists each item with what it would archive and its size, and archives nothing: the
@@ -27,8 +28,10 @@ app-ssh by git-config, which restores it on Linux, and app-data, which restores 
 
 import argparse
 import json
+import os
 import re
 import socket
+import stat
 import sys
 import tempfile
 import zipfile
@@ -38,6 +41,7 @@ from pathlib import Path
 
 import plan as restore_plan
 from export_settings import SKIP_DIRS, capture_options, children, is_repo, run_command
+from restore_linux import XDG_FOLDERS, user_folders
 
 # A volume with a 64-hex name is anonymous, and belongs to a throwaway container.
 ANONYMOUS_VOLUME = re.compile(r"^[0-9a-f]{64}$")
@@ -108,7 +112,7 @@ class Extras:
         if not self.wanted(name) or self.left_out(name, kind, restore_to):
             return
         if not rel_paths:
-            self.save(name, "files", None, restore_to, 0, "skipped", "nothing to archive")
+            self.save(name, kind, None, restore_to, 0, "skipped", "nothing to archive")
             return
         file = f"{name}.zip"
         if self.list_only:
@@ -171,6 +175,64 @@ def zip_files(archive, root, rel_paths):
             except OSError:
                 failed += 1
     return archived, failed
+
+
+def user_folder(ex, folder, root, excluded, roots):
+    """Keep archive paths relative to the XDG folder and plan keys relative to its logical name."""
+    name = f"files-{folder.lower()}"
+    if not ex.wanted(name) or ex.left_out(name, "user-folder", root.as_posix()):
+        return
+    if root.is_symlink() or not root.is_dir():
+        return
+    root = root.resolve()
+    if any(root.is_relative_to(path) for path in excluded):
+        return
+    files = []
+    subfolders = {}
+    errors = []
+    for current, dirs, names in os.walk(root, onerror=errors.append):
+        here = Path(current)
+        dirs[:] = sorted(
+            d
+            for d in dirs
+            if here / d not in excluded and here / d not in roots and not (here / d).is_symlink()
+        )
+        if here == root:
+            for child in dirs:
+                key = f"{folder}/{child}"
+                left_out = not ex.list_only and restore_plan.leaves_out(
+                    ex.plan, "your-files", "your-files", key
+                )
+                subfolders[child] = {
+                    "Name": child,
+                    "Key": key,
+                    "Files": 0,
+                    "Bytes": 0,
+                    "LeftOut": left_out,
+                }
+            dirs[:] = [d for d in dirs if not subfolders[d]["LeftOut"]]
+        for filename in sorted(names):
+            path = here / filename
+            try:
+                info = path.lstat()
+            except OSError as error:
+                errors.append(error)
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            rel = path.relative_to(root)
+            files.append(rel.as_posix())
+            if here != root:
+                sub = subfolders[rel.parts[0]]
+                sub["Files"] += 1
+                sub["Bytes"] += info.st_size
+    ex.file_list(name, root, files, root.as_posix(), "", kind="user-folder")
+    entry = ex.entries[name]
+    entry.update(Folder=folder, Subfolders=list(subfolders.values()))
+    if errors:
+        entry["Note"] = f"{len(errors)} entries could not be read"
+        if not ex.list_only and entry["Status"] != "FAILED":
+            entry["Status"] = "PARTIAL" if files else "FAILED"
 
 
 def all_files(folder):
@@ -351,6 +413,13 @@ def backup_extras(
     use_only = [str(u).replace("\\", "/") for u in use_only]
     print(f"Backing up to {dest}")
     home = Path(home) if home else Path.home()
+    if any(ex.wanted(f"files-{name.lower()}") for name in XDG_FOLDERS):
+        excluded = {dev_root.resolve(), dest.resolve(), home.resolve() / ".ssh"}
+        folders = user_folders(home, capture=True)
+        # Each XDG folder belongs to its own plan item, even inside another one.
+        roots = {p.resolve() for p in folders.values()}
+        for folder, root in folders.items():
+            user_folder(ex, folder, root, excluded, roots)
     for name, folder, restore_to in OPTIONAL_APP_DATA:
         wanted = any(fnmatchcase(name, p.lower()) for p in include)  # names are lowercase
         if wanted and not any(fnmatchcase(name, p.lower()) for p in exclude if p):

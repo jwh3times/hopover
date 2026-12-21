@@ -138,7 +138,12 @@ def plan_groups(catalog, p):
             x for x in parts["all"] if not x["synced"] or includes(p, x["list"], x["key"])
         ]
         parts["items"] = [x for x in parts["items"] if x in parts["all"]]
-        size = sum(int(x["size"]) for x in parts["all"] if x["size"] is not None)
+        # A folder's archive or scan total already includes its immediate children.
+        size = sum(
+            int(x["size"])
+            for x in parts["all"]
+            if x["size"] is not None and (x["list"] != "your-files" or x["synced"])
+        )
         off_steps = len([s for s in parts["windows"] if s in p["SkipSteps"]]) + len(
             [s for s in parts["linux"] if s in p["LinuxSkipSteps"]]
         )
@@ -366,7 +371,7 @@ class _Scan:
             size = i.get("Bytes")
             if size is None:
                 size = int(float(i.get("SizeMB") or 0) * 1048576)
-            item = new_item(name, detail=detail, size=int(size))
+            item = new_item(name, label=i.get("Folder"), detail=detail, size=int(size))
             if self.opened and _archive(self.folder, i):
                 item.update(view=name, viewKind="archive")
             if extras_step(name)[1]:
@@ -399,7 +404,7 @@ def _backup_folders(scan):
     for entry in scan.entries():
         if entry["Name"].startswith("files-"):
             items = [
-                new_item(sub["Key"])
+                new_item(sub["Key"], size=sub.get("Bytes"))
                 for sub in entry.get("Subfolders") or []
                 if sub.get("Key") and not sub.get("LeftOut")
             ]
@@ -582,6 +587,7 @@ def scan_catalog(scan_folder, plan_path, dev_root="~/dev", computer=None, opened
         "dev-packages": lambda: _dev_packages(scan),
         "git-config": lambda: _git_config(scan),
         "repos": lambda: _repos(scan, dev_root),
+        "your-files": lambda: _backup_folders(scan),
         "dev-extras": lambda: {
             "groups": [new_list("extras", "Archives", scan.extras("dev-extras"))]
         },
@@ -594,7 +600,6 @@ def scan_catalog(scan_folder, plan_path, dev_root="~/dev", computer=None, opened
         builders.update(
             {
                 "packages": lambda: _backup_apps(scan),
-                "your-files": lambda: _backup_folders(scan),
                 "wifi": lambda: _backup_choices(scan, "wifi", "Networks", "Networks", "Name"),
                 "browsers": lambda: _backup_choices(
                     scan, "browsers", "Browser profiles", "Profiles", "Key"
