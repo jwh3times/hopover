@@ -553,6 +553,10 @@ def make_backup(
 # $ToolCopyMarker in lib/Backup.ps1: only a folder holding it is one Hopover replaces.
 TOOL_COPY_MARKER = ".hopover-copy"
 
+# What a Back up leaves beside the Backup: the tool's copy, and how to start.
+TOOL_FOLDER = "Hopover"
+START_HERE = "START HERE.txt"
+
 ToolCopy = namedtuple("ToolCopy", "written path reason")
 
 
@@ -569,13 +573,13 @@ def copy_tool_folder(destination, tool_root=TOOL_ROOT, data_dir=None):
 
     Returns whether the folder is there now, its path, and why when it was left as it was."""
     destination, root = Path(os.path.abspath(destination)), Path(tool_root).resolve()
-    tool = destination / "Hopover"
+    tool = destination / TOOL_FOLDER
     if tool.exists():
         if tool.samefile(root):
             return ToolCopy(True, str(tool), "running-from-it")
         if not (tool / TOOL_COPY_MARKER).is_file() or (tool / "data").exists():
             return ToolCopy(False, str(tool), "not-hopover")
-    new = destination / f"Hopover.partial-{os.getpid()}"
+    new = destination / f"{TOOL_FOLDER}.partial-{os.getpid()}"
     try:
         if new.exists():
             shutil.rmtree(new)
@@ -619,16 +623,26 @@ def extract_clone(root, new):
 def copy_release(root, new, private):
     """A release copy's files, less its data folder and the folders in `private` (the data folder in
     use, and the save folder when it is inside), its Backups, the Hopover folders it holds, and the
-    __pycache__ that running it left. Only the files' contents are copied: a USB drive may refuse
+    __pycache__ that running it left. Copy-ToolFolder in lib/Backup.ps1 leaves out less: not a save
+    folder inside the tool, nor links. A folder that can't be read is an error, not a gap. Only the files' contents are copied: a USB drive may refuse
     their modes, and `bash hopover.sh` needs none."""
-    skip = {Path(p).resolve() for p in private}
-    for folder, dirs, files in os.walk(root):
+    skip = [Path(p) for p in private if Path(p).exists()]
+
+    def is_private(folder):
+        # Asked of the drive, not by name: FAT32 and exFAT open "Mine" as "mine".
+        return any(folder.samefile(p) for p in skip)
+
+    def unreadable(error):
+        raise error
+
+    for folder, dirs, files in os.walk(root, onerror=unreadable):
         here = Path(folder)
         if here == root:
-            dirs[:] = [d for d in dirs if d.lower() not in ("data", "hopover")]
+            dirs[:] = [d for d in dirs if d.lower() not in ("data", TOOL_FOLDER.lower())]
             dirs[:] = [d for d in dirs if not d.lower().startswith("hopover.partial-")]
-            files = [f for f in files if f != "START HERE.txt"]
-        dirs[:] = [d for d in dirs if d != "__pycache__" and here / d not in skip]
+            files = [f for f in files if f != START_HERE]
+        dirs[:] = [d for d in dirs if d != "__pycache__" and not (here / d).is_symlink()]
+        dirs[:] = [d for d in dirs if not is_private(here / d)]
         for f in files:
             source = here / f
             # A link could lead to anything of yours, and the release zip holds none.
@@ -655,8 +669,10 @@ def copy_pinned_seven_zip(root, new):
 def write_start_here(destination, tool_there):
     """START HERE.txt beside the Backups in a folder: each one there, with when it was made, and
     how to put one back on Windows and on Linux, from the Hopover folder beside them, or from the
-    download when there is none, in the words Write-StartHere in lib/Backup.ps1 writes. Its lines
-    end as Windows' Notepad has always read them. Each Back up into the folder writes it again."""
+    download when there is none, in the words Write-StartHere in lib/Backup.ps1 writes, with one
+    line more when the Hopover folder has no 7-Zip for Windows, as only one saved from Linux can
+    lack it. Its lines end as Windows' Notepad has always read them. Each Back up into the folder
+    writes it again."""
     destination = Path(destination)
     lines = [
         "Hopover Backups",
@@ -665,14 +681,16 @@ def write_start_here(destination, tool_there):
         "This folder holds these Backups of a PC, made by Hopover:",
         "",
     ]
-    there = [
+    backups = [
         (p.stat().st_mtime, p.name)
         for p in destination.iterdir()
         if p.name.lower().endswith((SUFFIX, SUFFIX + ".001")) and p.is_file()
     ]
-    for modified, name in sorted(there):
+    for modified, name in sorted(backups):
         split = name.endswith(".001")
         note = " (the first of its pieces: keep them all together)" if split else ""
+        # A name that isn't UTF-8 can't be written as it is.
+        name = name.encode("utf-8", "replace").decode("utf-8")
         lines.append(f"  {name}   made {datetime.fromtimestamp(modified):%Y-%m-%d %H:%M}{note}")
     lines.append("")
     if tool_there:
@@ -683,7 +701,7 @@ def write_start_here(destination, tool_there):
             "  3. Choose Restore. It lists the Backups in this folder; if one isn't listed,",
             "     use Choose file... and pick it here.",
         ]
-        if not (destination / "Hopover" / "lib" / "7zr.exe").is_file():
+        if not (destination / TOOL_FOLDER / "lib" / "7zr.exe").is_file():
             lines.append(
                 "  Hopover downloads 7-Zip there the first time, so that PC needs the network."
             )
@@ -705,7 +723,7 @@ def write_start_here(destination, tool_there):
         "A Backup made with a password is locked with it. Without that password nobody can open",
         "it, and a forgotten password can't be recovered.",
     ]
-    write_text(destination / "START HERE.txt", "\r\n".join(lines) + "\r\n")
+    write_text(destination / START_HERE, "\r\n".join(lines) + "\r\n")
 
 
 def write_text(path, text):

@@ -751,6 +751,18 @@ class MakesTheBackup(NeedsSevenZip):
         self.assertEqual(m.event_list()[-1]["code"], "backup-made")
         self.assertEqual(backup.test_backup(made.path, PASSWORD, SEVEN_ZIP).result, "ok")
 
+    @unittest.skipIf(os.name != "posix", "links need no rights on Linux only")
+    def test_puts_start_here_beside_the_backup_when_the_folder_is_given_through_a_link(self):
+        m = Machine(self)
+        elsewhere = m.root / "elsewhere" / "folder"
+        elsewhere.mkdir(parents=True)
+        (m.dest / "link").symlink_to(elsewhere)
+        usb, m.dest = m.dest, m.dest / "link" / ".."
+        made = m.back_up(steps=[])
+        self.assertEqual(Path(made.path).parent, usb)
+        self.assertTrue((usb / "START HERE.txt").is_file())
+        self.assertEqual([p.name for p in elsewhere.parent.iterdir()], ["folder"])
+
     def test_never_saves_your_data_folder_beside_the_backup(self):
         m = Machine(self)
         m.data = m.tool / "my-exports"

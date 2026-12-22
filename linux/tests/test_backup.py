@@ -746,6 +746,18 @@ class ToolFolderTests(TempDir):
         backup.copy_tool_folder(dest, tool)
         self.assertEqual(self.copied(dest), sorted([*self.RELEASE, ".hopover-copy"]))
 
+    @unittest.skipIf(os.name != "posix" or os.geteuid() == 0, "root reads every folder")
+    def test_refuses_a_copy_missing_a_folder_it_couldnt_read(self):
+        tool, dest = self.release(**{"ui/index.html": "the page"}), self.folder()
+        before = {"Hopover/.hopover-copy": b"ours", "Hopover/ui/index.html": b"the last copy"}
+        write_tree(dest, before)
+        (tool / "ui").chmod(0)
+        self.addCleanup((tool / "ui").chmod, 0o700)
+        with self.assertRaises(PermissionError):
+            backup.copy_tool_folder(dest, tool)
+        self.assertEqual(tree_of(dest), before)
+        self.assertEqual([p.name for p in dest.iterdir()], ["Hopover"], "no partial folder")
+
     def test_carries_only_the_7_zip_the_pin_names(self):
         tool, dest = self.release(**{"lib/7zr.exe": b"another program"}), self.folder()
         self.assertTrue(backup.copy_tool_folder(dest, tool).written)
@@ -871,6 +883,12 @@ class StartHereTests(TempDir):
                 " (the first of its pieces: keep them all together)",
             ],
         )
+
+    def test_lists_a_backup_whose_name_isnt_utf_8(self):
+        dest = self.folder()
+        # How Python reads a Latin-1 name from the drive.
+        write_tree(dest, {"Caf\udce9.hopover.7z": "a Backup"})
+        self.assertIn("  Caf?.hopover.7z   made ", self.start(dest))
 
     def test_points_to_the_download_when_hopover_isnt_beside_it(self):
         start = self.start(self.folder(), tool_there=False)

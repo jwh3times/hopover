@@ -144,12 +144,12 @@ def make_linux_backup(
 def save_tool_beside(folder, tool, data, event):
     """The tool and START HERE.txt beside the Backup in `folder`, so a fresh PC can open it. The
     Backup is made by now: what goes wrong here is a problem to say, not a failed Backup."""
-    there = False
-    beside = Path(folder) / "Hopover"
+    tool_there = False
+    tool_folder = folder / backup.TOOL_FOLDER
     try:
         copied = backup.copy_tool_folder(folder, tool, data_dir=data)
-        there = copied.written
-        if not there:
+        tool_there = copied.written
+        if not tool_there:
             print(
                 f"  [!] There is a Hopover folder in {folder} that isn't Hopover's, so the tool "
                 "wasn't saved beside the Backup; START HERE.txt says where to download it.",
@@ -158,10 +158,14 @@ def save_tool_beside(folder, tool, data, event):
             event("message", code="tool-folder-taken", details={"path": copied.path})
     except Exception as e:
         print(f"  [!] Couldn't save the Hopover folder beside the Backup: {e}", flush=True)
-        event("message", code="tool-folder-failed", details={"path": str(beside), "reason": str(e)})
-    start = Path(folder) / "START HERE.txt"
+        event(
+            "message",
+            code="tool-folder-failed",
+            details={"path": str(tool_folder), "reason": str(e)},
+        )
+    start = folder / backup.START_HERE
     try:
-        backup.write_start_here(folder, there)
+        backup.write_start_here(folder, tool_there)
     except Exception as e:
         print(f"  [!] Couldn't write START HERE.txt beside the Backup: {e}", flush=True)
         event("message", code="start-here-failed", details={"path": str(start), "reason": str(e)})
@@ -192,6 +196,8 @@ def _make(
     unknown = [s for s in steps if s not in STEPS]
     if unknown:
         raise ValueError(f"Unknown step(s): {', '.join(unknown)}. Choose from: {', '.join(STEPS)}.")
+    # As make_backup reads it, so everything lands beside the Backup.
+    destination = Path(os.path.abspath(destination))
     data = Path(data or os.environ.get("HOPOVER_DATA") or TOOL / "data")
     home = Path(home or Path.home())
     options = restore_linux.load_options(data)
