@@ -138,8 +138,11 @@ newest Release and deploys it as a Cloudflare Worker; it runs after every `tag` 
 one that released nothing.
 
 - **A run that ends "main moved during this run" is not a failure**: the run queued behind it
-  releases both merges. Any other failed `tag` job leaves its merges untagged until a later run succeeds,
-  so re-run it once the cause is fixed.
+  releases both merges. Any other `tag` job that fails before its push leaves its merges untagged
+  until a later run succeeds, so re-run it once the cause is fixed.
+- **A `tag` job that fails at "Create GitHub Releases" has already pushed the tags and the stamp
+  commit.** A re-run finds every merge tagged and skips that step, so it doesn't create the missing
+  Release or attach its zip. Report which tags have no Release.
 - **A run that fails building the zip has pushed nothing.** A `build-release-zip:` error, such as a
   downloaded `7zr.exe` whose SHA-256 isn't the pinned one, stops the run before any tag or stamp
   commit is pushed, so nothing is published.
