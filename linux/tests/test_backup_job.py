@@ -6,9 +6,12 @@ runs it (#33). Each test captures a scratch home, with a stand-in for the system
     python3 -m unittest discover -s linux/tests
 """
 
+import contextlib
+import io
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -51,6 +54,9 @@ class Machine:
         self.write(self.data / "config.json", json.dumps({"linux": {"devRoot": str(self.dev)}}))
         self.events = self.jobs / "events.jsonl"
         self.staging_modes = []
+        # What stat calls the save folder's file system: "msdos" is FAT32, as coreutils and
+        # Ubuntu's uutils both say it.
+        self.file_system = "ext2/ext3"
         env = mock.patch.dict(os.environ, {"HOPOVER_OPTIONS": str(self.root / "no-options.json")})
         env.start()
         test.addCleanup(env.stop)
@@ -63,8 +69,11 @@ class Machine:
         self.write(self.home / rel, text)
 
     def run(self, args):
-        """The system's tools: none installed. While they run, the staging folder exists, so its
-        mode is noted then."""
+        """The system's tools: none installed but stat, which names the save folder's file system.
+        While they run, the staging folder exists, so its mode is noted then."""
+        if args[0] == "stat":
+            on_stick = Path(args[-1]) == self.dest and self.file_system
+            return (0, self.file_system + "\n") if on_stick else (1, "")
         for p in (self.jobs / "staging").glob("hopover-backup-*"):
             self.staging_modes.append(stat.S_IMODE(p.stat().st_mode))
         return 127, ""
@@ -608,6 +617,52 @@ class MakesTheBackup(NeedsSevenZip):
         }
         self.assertEqual(items["dev-folder-notes"]["Note"], "left out by the plan")
         self.assertEqual(json.loads((out / "data/restore-plan.json").read_text("utf-8")), plan)
+
+    def test_saves_in_pieces_on_a_fat32_drive_that_open_as_one_backup(self):
+        m = self.pc()
+        m.file_system = "msdos"
+        made = m.back_up()
+        self.assertEqual(made.path, str(m.dest / "Test PC.hopover.7z.001"))
+        self.assertEqual([p.name for p in m.dest.iterdir()], ["Test PC.hopover.7z.001"])
+        self.assertEqual(backup.test_backup(made.path, PASSWORD, SEVEN_ZIP).result, "ok")
+        found = backup.find_backups([m.dest])
+        self.assertEqual([(b.name, b.path, b.split) for b in found], [("Test PC", made.path, True)])
+
+    def test_says_a_fat32_drive_is_why_the_backup_is_in_pieces(self):
+        for file_system, split_mb, said in (
+            ("msdos", 0, True),
+            ("ext2/ext3", 0, False),
+            ("msdos", 1, False),
+        ):
+            with self.subTest(file_system=file_system, split_mb=split_mb):
+                m = Machine(self)
+                m.file_system = file_system
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    m.back_up(steps=[], split_mb=split_mb)
+                self.assertEqual("FAT32" in printed.getvalue(), said)
+                self.assertEqual("pieces of 4000 MB" in printed.getvalue(), said)
+
+    def test_split_mb_writes_pieces_of_that_size_that_unpack_whole(self):
+        m = Machine(self)
+        notes = os.urandom(2_500_000)
+        (m.data / "NOTES.md").write_bytes(notes)
+        args = ["--destination", m.dest, "--name", "Test PC", "--data", m.data, "--split-mb", "1"]
+        # No capture step: the data folder's notes alone fill the pieces.
+        args += ["--staging-dir", m.jobs / "staging", "--event-log", m.events, "--steps", ","]
+        stdin = SimpleNamespace(isatty=lambda: False, buffer=io.BytesIO(f"{PASSWORD}\n".encode()))
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        with (
+            mock.patch.object(sys, "stdin", stdin),
+            mock.patch.object(backup, "find_seven_zip", return_value=SEVEN_ZIP),
+        ):
+            self.assertEqual(backup_job.main([str(a) for a in args]), 0)
+        saved = sorted(m.dest.iterdir())
+        self.assertEqual([p.name for p in saved], [f"Test PC.hopover.7z.00{n}" for n in (1, 2, 3)])
+        self.assertEqual([p.stat().st_size for p in saved[:2]], [1_048_576, 1_048_576])
+        self.assertEqual(m.event_list()[-1]["details"]["pieces"], 3)
+        first = str(saved[0])
+        copy = backup.expand_backup(first, PASSWORD, m.root / "restore", seven_zip=SEVEN_ZIP)
+        self.assertEqual(Path(copy.folder, "data/NOTES.md").read_bytes(), notes)
 
     def test_says_how_it_goes_in_the_job_s_events(self):
         m = self.pc()

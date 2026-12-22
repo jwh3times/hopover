@@ -21,6 +21,8 @@ Options:
     --steps a,b             capture only these: catalog, settings, extras (default: all)
     --staging-dir           where to build it first (default: the system's temporary folder)
     --scan-dir              finished scan to use for the space estimate (otherwise measure now)
+    --split-mb n            write the Backup in pieces of n MB (.001, .002, ...); on FAT32, 4000 MB
+                            unless given
     --data                  data folder (default: $HOPOVER_DATA, else <tool>/data)
     --event-log             append progress events to this job event log (linux/jobs.py)
 
@@ -77,6 +79,14 @@ def check_room(estimate, staging, destination):
         raise NoRoom(estimate, short)
 
 
+def file_system(folder, run):
+    """The file system `folder` is on, "FAT32" named as Windows names it; "" when it can't be
+    read. stat calls every FAT "msdos"."""
+    _, out = run(["stat", "-f", "-c", "%T", "--", str(folder)])
+    kind = out.strip()
+    return "FAT32" if kind == "msdos" else kind
+
+
 def make_linux_backup(
     destination,
     name,
@@ -92,6 +102,7 @@ def make_linux_backup(
     event_log=None,
     seven_zip=None,
     scan_dir=None,
+    split_mb=0,
 ):
     """Makes <destination>/<name>.hopover.7z of this PC, as New-Backup.ps1 does, and returns
     backup.make_backup's Made. Its progress goes to `event_log`, ending with job-finished; a
@@ -117,6 +128,7 @@ def make_linux_backup(
             event=event,
             seven_zip=seven_zip,
             scan_dir=scan_dir,
+            split_mb=split_mb,
         )
     except NoRoom as e:
         event("job-finished", ok=False, code="no-room", details=e.details)
@@ -142,6 +154,7 @@ def _make(
     event,
     seven_zip,
     scan_dir,
+    split_mb,
 ):
     steps = [s.lower() for s in steps]
     if "all" in steps:
@@ -200,6 +213,13 @@ def _make(
 
     estimate = restore_plan.backup_estimate(measure(), plan, with_keys) if "extras" in steps else 0
     check_room(estimate, base, destination)
+    split_bytes = backup.auto_split_bytes([file_system(destination, run)], split_mb)
+    if split_bytes and not split_mb:
+        print(
+            "The place it's saved is FAT32, so the Backup is saved in pieces of "
+            f"{split_bytes // 2**20} MB (.001, .002, ...).",
+            flush=True,
+        )
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     staging = base / f"hopover-backup-{stamp}-{os.getpid()}"
@@ -269,6 +289,7 @@ def _make(
             name,
             password=password,
             passwords_and_keys=with_keys,
+            split_bytes=split_bytes,
             captured=captured,
             apps=found_apps,
             seven_zip=seven_zip,
@@ -329,6 +350,7 @@ def main(argv=None):
     ap.add_argument("--steps", default="all")
     ap.add_argument("--staging-dir")
     ap.add_argument("--scan-dir")
+    ap.add_argument("--split-mb", type=int, default=0)
     ap.add_argument("--data")
     ap.add_argument("--event-log")
     args = ap.parse_args(argv)
@@ -349,6 +371,7 @@ def main(argv=None):
             steps=[s for s in args.steps.split(",") if s],
             staging_dir=args.staging_dir,
             scan_dir=args.scan_dir,
+            split_mb=args.split_mb,
             data=args.data,
             event_log=args.event_log,
         )

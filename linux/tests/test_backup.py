@@ -651,6 +651,23 @@ class GroupsTests(TempDir):
         self.assertNotIn("your-files", self.groups_of([failed]))
 
 
+class AutoSplitTests(unittest.TestCase):
+    """The same cases as tests/SaveBackup.Tests.ps1 gives Get-AutoSplitBytes in lib/Backup.ps1."""
+
+    def test_writes_4000_mb_pieces_when_any_place_is_fat32_unless_told_a_size(self):
+        for file_systems, split_mb, size in (
+            (["FAT32"], 0, 4_194_304_000),
+            (["ext2/ext3"], 0, 0),
+            (["exfat"], 0, 0),
+            ([""], 0, 0),
+            (["ext2/ext3", "FAT32"], 0, 4_194_304_000),
+            (["FAT32"], 100, 104_857_600),
+            (["ext2/ext3"], 100, 104_857_600),
+        ):
+            with self.subTest(file_systems=file_systems, split_mb=split_mb):
+                self.assertEqual(backup.auto_split_bytes(file_systems, split_mb), size)
+
+
 class SecretExtrasTests(unittest.TestCase):
     def test_names_the_same_secret_extras_items_as_lib_backup_ps1(self):
         ps1 = (Path(__file__).resolve().parents[2] / "lib" / "Backup.ps1").read_text(
