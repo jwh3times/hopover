@@ -71,7 +71,8 @@ class Machine:
     def run(self, args):
         """The system's tools: none installed but stat, which names the save folder's file system.
         While they run, the staging folder exists, so its mode is noted then."""
-        if args[0] == "stat":
+        # Without -f, %T isn't the file system.
+        if args[:-1] == ["stat", "-f", "-c", "%T", "--"]:
             on_stick = Path(args[-1]) == self.dest
             return (0, self.file_system + "\n") if on_stick else (1, "")
         for p in (self.jobs / "staging").glob("hopover-backup-*"):
@@ -641,6 +642,7 @@ class MakesTheBackup(NeedsSevenZip):
                     m.back_up(steps=[], split_mb=split_mb)
                 self.assertEqual("FAT32" in printed.getvalue(), said)
                 self.assertEqual("pieces of 4000 MB" in printed.getvalue(), said)
+                self.assertNotIn(" pieces)", printed.getvalue(), "it is one file")
 
     def test_split_mb_writes_pieces_of_that_size_that_unpack_whole(self):
         m = Machine(self)
