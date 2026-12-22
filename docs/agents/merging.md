@@ -47,6 +47,9 @@ section of its own, and a merge that conflicts means the branch needs `main` fir
   `gh api "repos/jwh3times/hopover/code-scanning/alerts?ref=refs/pull/<N>/head&state=open"`. A job
   with no `permissions:` of its own, in a workflow with no top-level block, raises
   `actions/missing-workflow-permissions`; every workflow sets one, so a new workflow needs it too.
+- **No open alert either: check that CodeQL ran on the head at all.** The ruleset also waits for an
+  analysis that never started, which [A missing CodeQL run](#a-missing-codeql-run) tells apart from
+  a pending or failed one.
 - **CodeQL judges data by its key's name, test fixtures included.** A Python test fixture that
   read a list from a JSON key named `SecretNames` and wrote it back to a file raised a high
   `py/clear-text-storage-sensitive-data` alert, though the values were only variable names, and
@@ -57,6 +60,51 @@ section of its own, and a merge that conflicts means the branch needs `main` fir
   and a call to `has_secrets()`, and raised the same alert, until both were renamed
   (`keys_included`, `carries_keys`). A flag's name says what it holds without `password` or
   `secret` in it.
+
+### A missing CodeQL run
+
+CodeQL runs from the repository's default setup, so no workflow file here starts it, and
+sometimes it never starts for a push. The four CI jobs pass, no alert is open, and the PR still
+can't merge. Once CI has finished on the head, read these four (`<N>` is the PR):
+
+```bash
+gh pr view <N> --json headRefOid,isCrossRepository,mergeStateStatus
+gh api repos/jwh3times/hopover/code-scanning/default-setup --jq .state
+gh api "repos/jwh3times/hopover/actions/runs?head_sha=<headRefOid>" --jq '.workflow_runs[] | "\(.path) \(.status) \(.conclusion)"'
+gh api "repos/jwh3times/hopover/code-scanning/analyses?ref=refs/pull/<N>/head" --jq '.[] | "\(.commit_sha) \(.category)"'
+```
+
+Read the analyses again with `refs/pull/<N>/merge` before calling them missing. An analysis of an
+earlier commit doesn't count: its `commit_sha` must be the head's. The run to look for is
+`dynamic/github-code-scanning/codeql`:
+
+| The head has | It is | Do |
+| --- | --- | --- |
+| that run, not `completed` | a pending scan | Wait, with a bound. |
+| that run, `completed` without `success` | a failed scan | Read its log. A new commit isn't the fix. |
+| that run, `success`, and an open alert | an alert | Fix it, or ask the user, who alone may dismiss it. |
+| no such run, and no analysis of the head on either ref | a missing run | The steps below. |
+
+The `CodeQL` check only hints at a missing run: it was absent on #160, and neutral with the title
+"3 configurations not found" on #161. A neutral check doesn't read as red, so don't take it for a
+pass.
+
+For a missing run, when `isCrossRepository` is `false` and default setup is `configured`:
+
+1. **The branch is behind `main`:** catch it up (`gh pr update-branch <N>`), which it needs anyway.
+   That started the scan on #161.
+2. **The branch is up to date:** stop and ask the user to approve an empty commit on it, since a
+   push to the PR's branch is not covered by an approval to merge. On #160 one
+   (`git commit --allow-empty`, then a plain push) started the scan.
+3. **Then wait for fresh checks on the new head**, CI and CodeQL both. The old head's results don't
+   carry over.
+
+Each worked once, so neither is certain. If the new head has no run either, stop and report it:
+don't push again, and never get past the block with `--admin` or by changing the ruleset or the
+CodeQL setup. If default setup isn't `configured`, stop and report that too.
+
+A PR from a fork (`isCrossRepository` is `true`) is a different case: default setup never analyzes
+one, so neither step starts a scan. Follow the `land` skill's step for a `blocked` fork PR.
 
 ## Merging several PRs
 
