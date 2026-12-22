@@ -65,43 +65,46 @@ section of its own, and a merge that conflicts means the branch needs `main` fir
 
 CodeQL runs from the repository's default setup, so no workflow file here starts it, and
 sometimes it never starts for a push. The four CI jobs pass, no alert is open, and the PR still
-can't merge. Once CI has finished on the head, read these four (`<N>` is the PR):
+can't merge. Once CI has finished on the head, read these (`<N>` is the PR):
 
 ```bash
-gh pr view <N> --json headRefOid,isCrossRepository,mergeStateStatus
+gh pr view <N> --json headRefOid,isCrossRepository
+gh api repos/jwh3times/hopover/compare/main...<headRefOid> --jq .behind_by
 gh api repos/jwh3times/hopover/code-scanning/default-setup --jq .state
 gh api "repos/jwh3times/hopover/actions/runs?head_sha=<headRefOid>" --jq '.workflow_runs[] | "\(.path) \(.status) \(.conclusion)"'
 gh api "repos/jwh3times/hopover/code-scanning/analyses?ref=refs/pull/<N>/head" --jq '.[] | "\(.commit_sha) \(.category)"'
 ```
 
-Read the analyses again with `refs/pull/<N>/merge` before calling them missing. An analysis of an
-earlier commit doesn't count: its `commit_sha` must be the head's. The run to look for is
+On the `head` ref, an analysis counts only when its `commit_sha` is the head's: an earlier commit's
+doesn't. Read the analyses again with `refs/pull/<N>/merge` before calling them missing; one there
+carries the test merge's sha, not the head's. The run to look for is
 `dynamic/github-code-scanning/codeql`:
 
 | The head has | It is | Do |
 | --- | --- | --- |
 | that run, not `completed` | a pending scan | Wait, with a bound. |
 | that run, `completed` without `success` | a failed scan | Read its log. A new commit isn't the fix. |
-| that run, `success`, and an open alert | an alert | Fix it, or ask the user, who alone may dismiss it. |
-| no such run, and no analysis of the head on either ref | a missing run | The steps below. |
+| that run, `success`, and an open alert | an alert | Report it and stop. A fix changes the branch, and only the user may dismiss it. |
+| no such run, and no analysis on either ref | a missing run | The steps below. |
 
 The `CodeQL` check only hints at a missing run: it was absent on #160, and neutral with the title
 "3 configurations not found" on #161. A neutral check doesn't read as red, so don't take it for a
 pass.
 
-For a missing run, when `isCrossRepository` is `false` and default setup is `configured`:
+For a missing run, when `isCrossRepository` is `false` and default setup is `configured`, try one of
+these, once:
 
-1. **The branch is behind `main`:** catch it up (`gh pr update-branch <N>`), which it needs anyway.
-   That started the scan on #161.
-2. **The branch is up to date:** stop and ask the user to approve an empty commit on it, since a
-   push to the PR's branch is not covered by an approval to merge. On #160 one
-   (`git commit --allow-empty`, then a plain push) started the scan.
-3. **Then wait for fresh checks on the new head**, CI and CodeQL both. The old head's results don't
-   carry over.
+- **Behind `main`** (`behind_by` above 0): catch the branch up (`gh pr update-branch <N>`), which it
+  needs anyway. That started the scan on #161.
+- **Up to date** (`behind_by` 0): stop and ask the user to approve an empty commit on the branch.
+  Here an approval to merge doesn't cover it. On #160 one (`git commit --allow-empty`, then a plain
+  push) started the scan.
 
-Each worked once, so neither is certain. If the new head has no run either, stop and report it:
-don't push again, and never get past the block with `--admin` or by changing the ruleset or the
-CodeQL setup. If default setup isn't `configured`, stop and report that too.
+Then wait for fresh checks on the new head, CI and CodeQL both: the old head's results don't carry
+over. Each retry worked once, so neither is certain. If the new head has no run either, stop and
+report it: don't go on to the other retry, and never get past the block with `--admin` or by
+changing the ruleset or the CodeQL setup. If default setup isn't `configured`, stop and report that
+too.
 
 A PR from a fork (`isCrossRepository` is `true`) is a different case: default setup never analyzes
 one, so neither step starts a scan. Follow the `land` skill's step for a `blocked` fork PR.
