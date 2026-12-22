@@ -47,6 +47,9 @@ section of its own, and a merge that conflicts means the branch needs `main` fir
   `gh api "repos/jwh3times/hopover/code-scanning/alerts?ref=refs/pull/<N>/head&state=open"`. A job
   with no `permissions:` of its own, in a workflow with no top-level block, raises
   `actions/missing-workflow-permissions`; every workflow sets one, so a new workflow needs it too.
+- **No open alert either: check that CodeQL ran on the head at all.** The ruleset also waits for an
+  analysis that never started, which [A missing CodeQL run](#a-missing-codeql-run) tells apart from
+  a pending or failed one.
 - **CodeQL judges data by its key's name, test fixtures included.** A Python test fixture that
   read a list from a JSON key named `SecretNames` and wrote it back to a file raised a high
   `py/clear-text-storage-sensitive-data` alert, though the values were only variable names, and
@@ -57,6 +60,54 @@ section of its own, and a merge that conflicts means the branch needs `main` fir
   and a call to `has_secrets()`, and raised the same alert, until both were renamed
   (`keys_included`, `carries_keys`). A flag's name says what it holds without `password` or
   `secret` in it.
+
+### A missing CodeQL run
+
+CodeQL runs from the repository's default setup, so no workflow file here starts it, and
+sometimes it never starts for a push. The four CI jobs pass, no alert is open, and the PR still
+can't merge. Once CI has finished on the head, read these (`<N>` is the PR):
+
+```bash
+gh pr view <N> --json headRefOid,isCrossRepository
+gh api repos/jwh3times/hopover/compare/main...<headRefOid> --jq .behind_by
+gh api repos/jwh3times/hopover/code-scanning/default-setup --jq .state
+gh api "repos/jwh3times/hopover/actions/runs?head_sha=<headRefOid>" --jq '.workflow_runs[] | "\(.path) \(.status) \(.conclusion)"'
+gh api "repos/jwh3times/hopover/code-scanning/analyses?ref=refs/pull/<N>/head" --jq '.[] | "\(.commit_sha) \(.category)"'
+```
+
+On the `head` ref, an analysis counts only when its `commit_sha` is the head's: an earlier commit's
+doesn't. Read the analyses again with `refs/pull/<N>/merge` before calling them missing; one there
+carries the test merge's sha, not the head's. The run to look for is
+`dynamic/github-code-scanning/codeql`:
+
+| The head has | It is | Do |
+| --- | --- | --- |
+| that run, not `completed` | a pending scan | Wait, with a bound. |
+| that run, `completed` without `success` | a failed scan | Read its log. A new commit isn't the fix. |
+| that run, `success`, and an open alert | an alert | Report it and stop. A fix changes the branch, and only the user may dismiss it. |
+| no such run, and no analysis on either ref | a missing run | The steps below. |
+
+The `CodeQL` check only hints at a missing run: it was absent on #160, and neutral with the title
+"3 configurations not found" on #161. A neutral check doesn't read as red, so don't take it for a
+pass.
+
+For a missing run, when `isCrossRepository` is `false` and default setup is `configured`, try one of
+these, once:
+
+- **Behind `main`** (`behind_by` above 0): catch the branch up (`gh pr update-branch <N>`), which it
+  needs anyway. That started the scan on #161.
+- **Up to date** (`behind_by` 0): stop and ask the user to approve an empty commit on the branch.
+  Here an approval to merge doesn't cover it. On #160 one (`git commit --allow-empty`, then a plain
+  push) started the scan.
+
+Then wait for fresh checks on the new head, CI and CodeQL both: the old head's results don't carry
+over. Each retry worked once, so neither is certain. If the new head has no run either, stop and
+report it: don't go on to the other retry, and never get past the block with `--admin` or by
+changing the ruleset or the CodeQL setup. If default setup isn't `configured`, stop and report that
+too.
+
+A PR from a fork (`isCrossRepository` is `true`) is a different case: default setup never analyzes
+one, so neither step starts a scan. Follow the `land` skill's step for a `blocked` fork PR.
 
 ## Merging several PRs
 
@@ -87,8 +138,11 @@ newest Release and deploys it as a Cloudflare Worker; it runs after every `tag` 
 one that released nothing.
 
 - **A run that ends "main moved during this run" is not a failure**: the run queued behind it
-  releases both merges. Any other failed `tag` job leaves its merges untagged until a later run succeeds,
-  so re-run it once the cause is fixed.
+  releases both merges. Any other `tag` job that fails before its push leaves its merges untagged
+  until a later run succeeds, so re-run it once the cause is fixed.
+- **A `tag` job that fails at "Create GitHub Releases" has already pushed the tags and the stamp
+  commit.** A re-run finds every merge tagged and skips that step, so it doesn't create the missing
+  Release or attach its zip. Report which tags have no Release.
 - **A run that fails building the zip has pushed nothing.** A `build-release-zip:` error, such as a
   downloaded `7zr.exe` whose SHA-256 isn't the pinned one, stops the run before any tag or stamp
   commit is pushed, so nothing is published.
