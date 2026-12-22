@@ -476,6 +476,15 @@ def write_manifest(source, encrypted, keys_included, captured, apps):
     write_json(Path(source) / "hopover.json", manifest)
 
 
+def auto_split_bytes(file_systems, split_mb=0):
+    """The size of each piece of a Backup saved on drives of these file systems, as
+    Get-AutoSplitBytes in lib/Backup.ps1 works it out: `split_mb` when given, else 4000 MB when any
+    is FAT32 (no file there can pass 4 GB), else 0, for one whole file."""
+    if split_mb > 0:
+        return split_mb * 2**20
+    return 4000 * 2**20 if "FAT32" in file_systems else 0
+
+
 def make_backup(
     source,
     destination,

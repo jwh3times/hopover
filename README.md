@@ -55,6 +55,8 @@ It also backs up your apps (by their menu launchers), your developer settings, y
 
 **Room first.** Hopover uses the sizes from its latest look to estimate how much space your choices need before compression. It checks both the temporary folder and the folder where you save the Backup. If they share a filesystem, there must be room for both at once. If space is short, Hopover stops before backing anything up and shows how much space you need and how much is free. Allow extra room for Docker volumes and uncommitted changes in your repos, which the scan lists without sizes.
 
+**On a FAT32 drive**, such as most USB sticks, no file can pass 4 GB, so Hopover saves the Backup in pieces (`<name>.hopover.7z.001`, `.002`, ...). Keep the pieces together: a restore takes them as one Backup, by the first piece.
+
 Hopover builds the Backup first in a folder only you can read, and removes that folder when it's done; **Stop…** removes the part-written Backup too. Desktop settings aren't backed up on Linux yet, and there are no suggested places to save and no **Also save a copy to**. How it works: [hopover.sh](#hopoversh-linux).
 
 ## Check I'm ready
@@ -465,6 +467,7 @@ bash "/media/$USER/USB/Hopover/hopover.sh"
 - **What it needs.** It installs `python3`, `curl` and 7-Zip where they're missing, with the distro's package manager, and stops if `python3` is older than 3.10. `linux/bootstrap.sh` does this for both `hopover.sh` and `restore-linux.sh`.
 - **Back up** runs `linux/backup_job.py` as a job. That lists your apps by their menu launchers (`linux/apps.py`), lists CUPS printers and exports your developer settings (`linux/export_settings.py`), archives selected browser bookmarks and extension lists, your XDG folders, dev folders and Docker's named volumes (`linux/extras.py`), adds the data folder's Options, restore plan and notes, then packs it all into one encrypted `<name>.hopover.7z`, built first in a folder of the job's that only you can read. With passwords and keys included, it also saves the repos' gitignored local files and selected Wi-Fi profiles through NetworkManager’s `nmcli`. Its look through this PC is `linux/scan.py`, and its **Customize…** lists the items of the Linux restore's steps from `linux/plan.py`.
 - **Room first.** The page passes the finished scan to `linux/backup_job.py` with `--scan-dir`. Without a scan, the job measures the extras with `linux/extras.py` in list-only mode. For each of the staging folder (`--staging-dir`) and the destination, it adds 10% or 1 GiB to the estimate, whichever is larger.
+- **On a FAT32 drive** `linux/backup_job.py` saves the Backup in pieces of 4000 MB, as on Windows. `--split-mb <n>` gives another size, on any drive.
 - **Open** runs `linux/restore_job.py --open-only` as a job to unpack the Backup. **Restore** runs `linux/restore_job.py --from-copy` as a second job to run the [Linux restore](#linux-restore) with the copy's plan.
 - **The to-do list** is kept in `~/.local/state/hopover/todo.json` (under `$XDG_STATE_HOME` if set), with the jobs ([The to-do list](#the-to-do-list)).
 - **It runs in the background.** Closing the browser tab doesn't stop it, and opening the page again shows how it's going. Closing the terminal, or **Stop…** confirmed on the page, ends it, with everything it started.
