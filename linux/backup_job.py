@@ -20,6 +20,7 @@ Options:
     --no-passwords-and-keys leave passwords and keys out
     --steps a,b             capture only these: catalog, settings, extras (default: all)
     --staging-dir           where to build it first (default: the system's temporary folder)
+    --scan-dir              finished scan to use for the space estimate (otherwise measure now)
     --data                  data folder (default: $HOPOVER_DATA, else <tool>/data)
     --event-log             append progress events to this job event log (linux/jobs.py)
 
@@ -50,6 +51,32 @@ TOOL = HERE.parent
 STEPS = ("catalog", "settings", "extras")
 
 
+class NoRoom(backup.BackupError):
+    def __init__(self, estimate, drives):
+        self.details = {"bytes": estimate, "drives": drives}
+        shortages = " ".join(
+            f"{d['drive']} needs {d['needed']} bytes free and has {d['free']}." for d in drives
+        )
+        super().__init__(f"Not enough space. {shortages} Free space or choose another folder.")
+
+
+def check_room(estimate, staging, destination):
+    """Staging and the packed Backup coexist. Charge both to a shared filesystem."""
+    each = estimate + max(2**30, (estimate + 9) // 10)
+    needs = {}
+    for folder in (staging, Path(destination)):
+        device = folder.stat().st_dev
+        drive = needs.setdefault(device, {"drive": str(folder), "needed": 0})
+        drive["needed"] += each
+    short = []
+    for drive in needs.values():
+        free = shutil.disk_usage(drive["drive"]).free
+        if free < drive["needed"]:
+            short.append({**drive, "free": free})
+    if short:
+        raise NoRoom(estimate, short)
+
+
 def make_linux_backup(
     destination,
     name,
@@ -64,6 +91,7 @@ def make_linux_backup(
     run=export_settings.run_command,
     event_log=None,
     seven_zip=None,
+    scan_dir=None,
 ):
     """Makes <destination>/<name>.hopover.7z of this PC, as New-Backup.ps1 does, and returns
     backup.make_backup's Made. Its progress goes to `event_log`, ending with job-finished; a
@@ -88,7 +116,11 @@ def make_linux_backup(
             run=run,
             event=event,
             seven_zip=seven_zip,
+            scan_dir=scan_dir,
         )
+    except NoRoom as e:
+        event("job-finished", ok=False, code="no-room", details=e.details)
+        raise
     except Exception as e:
         event("job-finished", ok=False, code="backup-failed", details={"reason": str(e)})
         raise
@@ -109,6 +141,7 @@ def _make(
     run,
     event,
     seven_zip,
+    scan_dir,
 ):
     steps = [s.lower() for s in steps]
     if "all" in steps:
@@ -130,6 +163,44 @@ def _make(
 
     base = Path(staging_dir or tempfile.gettempdir())
     base.mkdir(parents=True, exist_ok=True)
+
+    def capture_extras(folder, settings, list_only=False):
+        optional = [n for n, _, _ in extras.OPTIONAL_APP_DATA] if with_keys else []
+        return extras.backup_extras(
+            folder,
+            dev_root=capture.dev_root,
+            settings_dir=settings,
+            home=home,
+            include=optional + capture.app_include,
+            exclude=capture.app_exclude + ([] if with_keys else list(backup.SECRET_EXTRAS)),
+            use_only=capture.use_only,
+            plan=plan,
+            wifi=bool(password and with_keys),
+            run=run,
+            list_only=list_only,
+        )
+
+    def measure():
+        if scan_dir:
+            saved = backup.read_json(Path(scan_dir) / "extras/manifest.json")
+            if isinstance(saved, dict) and isinstance(saved.get("Items"), list):
+                return saved
+        with tempfile.TemporaryDirectory(dir=base, prefix="hopover-measure-") as temp:
+            listing = Path(temp) / "extras"
+            settings_dir = Path(temp) / "settings"
+            if "settings" in steps and with_keys:
+                # The listing needs the repo inventory to count gitignored local files.
+                inventory = export_settings.Export(settings_dir)
+                export_settings.export_repos(
+                    inventory, capture.dev_root, capture.repo_depth, capture.use_only, run
+                )
+                inventory.find_leaks()
+            capture_extras(listing, settings_dir, list_only=True)
+            return backup.read_json(listing / "manifest.json")
+
+    estimate = restore_plan.backup_estimate(measure(), plan, with_keys) if "extras" in steps else 0
+    check_room(estimate, base, destination)
+
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     staging = base / f"hopover-backup-{stamp}-{os.getpid()}"
     # An unencrypted copy of everything until it's packed: for your eyes only.
@@ -170,22 +241,7 @@ def _make(
             return 1 if leaks else 0
 
         def archive():
-            # The optional items a Backup with passwords and keys adds, and those the Options
-            # name; never one that holds secrets in a Backup without them. What the plan turns off
-            # is left out, since no restore would put it back.
-            optional = [n for n, _, _ in extras.OPTIONAL_APP_DATA] if with_keys else []
-            bad = extras.backup_extras(
-                staging / "extras",
-                dev_root=capture.dev_root,
-                settings_dir=settings,
-                home=home,
-                include=optional + capture.app_include,
-                exclude=capture.app_exclude + ([] if with_keys else list(backup.SECRET_EXTRAS)),
-                use_only=capture.use_only,
-                plan=plan,
-                wifi=bool(password and with_keys),
-                run=run,
-            )
+            bad = capture_extras(staging / "extras", settings)
             return 1 if bad else 0
 
         runs = {"catalog": catalog, "settings": export, "extras": archive}
@@ -272,6 +328,7 @@ def main(argv=None):
     ap.add_argument("--no-passwords-and-keys", action="store_true")
     ap.add_argument("--steps", default="all")
     ap.add_argument("--staging-dir")
+    ap.add_argument("--scan-dir")
     ap.add_argument("--data")
     ap.add_argument("--event-log")
     args = ap.parse_args(argv)
@@ -291,6 +348,7 @@ def main(argv=None):
             with_keys=not args.no_passwords_and_keys,
             steps=[s for s in args.steps.split(",") if s],
             staging_dir=args.staging_dir,
+            scan_dir=args.scan_dir,
             data=args.data,
             event_log=args.event_log,
         )
