@@ -72,7 +72,7 @@ class Machine:
         """The system's tools: none installed but stat, which names the save folder's file system.
         While they run, the staging folder exists, so its mode is noted then."""
         if args[0] == "stat":
-            on_stick = Path(args[-1]) == self.dest and self.file_system
+            on_stick = Path(args[-1]) == self.dest
             return (0, self.file_system + "\n") if on_stick else (1, "")
         for p in (self.jobs / "staging").glob("hopover-backup-*"):
             self.staging_modes.append(stat.S_IMODE(p.stat().st_mode))
@@ -654,8 +654,10 @@ class MakesTheBackup(NeedsSevenZip):
         with (
             mock.patch.object(sys, "stdin", stdin),
             mock.patch.object(backup, "find_seven_zip", return_value=SEVEN_ZIP),
+            contextlib.redirect_stdout(io.StringIO()) as printed,
         ):
             self.assertEqual(backup_job.main([str(a) for a in args]), 0)
+        self.assertIn(" MB in 3 pieces)", printed.getvalue())
         saved = sorted(m.dest.iterdir())
         self.assertEqual([p.name for p in saved], [f"Test PC.hopover.7z.00{n}" for n in (1, 2, 3)])
         self.assertEqual([p.stat().st_size for p in saved[:2]], [1_048_576, 1_048_576])

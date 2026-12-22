@@ -306,7 +306,8 @@ def _make(
             event("message", code="staging-not-removed", details={"path": str(staging)})
 
     size = sum(Path(f).stat().st_size for f in made.files)
-    print(f"\nBackup made: {made.path} ({size / 1048576:.1f} MB)", flush=True)
+    pieces = f" in {len(made.files)} pieces" if len(made.files) > 1 else ""
+    print(f"\nBackup made: {made.path} ({size / 1048576:.1f} MB{pieces})", flush=True)
     print("It is encrypted. Without its password nobody can open it, including you.", flush=True)
     if not with_keys:
         print("  Passwords and keys were left out, as asked: set them up by hand on the new PC.")

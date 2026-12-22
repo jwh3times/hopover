@@ -660,9 +660,12 @@ class AutoSplitTests(unittest.TestCase):
             (["ext2/ext3"], 0, 0),
             (["exfat"], 0, 0),
             ([""], 0, 0),
-            (["ext2/ext3", "FAT32"], 0, 4_194_304_000),
             (["FAT32"], 100, 104_857_600),
             (["ext2/ext3"], 100, 104_857_600),
+            (["ext2/ext3", "FAT32"], 0, 4_194_304_000),
+            (["FAT32", "ext2/ext3"], 0, 4_194_304_000),
+            (["ext2/ext3", "exfat"], 0, 0),
+            (["ext2/ext3", "FAT32"], 100, 104_857_600),
         ):
             with self.subTest(file_systems=file_systems, split_mb=split_mb):
                 self.assertEqual(backup.auto_split_bytes(file_systems, split_mb), size)
