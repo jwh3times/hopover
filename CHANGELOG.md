@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.31.1] - 2026-12-22
+
+### Changed
+
+- ci(deps): bump `actions/create-github-app-token` from `3.4.0` to `3.5.0` in the actions-minor-and-patch group (#161)
+
 ## [0.31.0] - 2026-12-22
 
 ### Added
