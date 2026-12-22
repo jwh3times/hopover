@@ -642,6 +642,9 @@ class Hopover:
         script = self.backup_script or str(BACKUP_JOB)
         cmd = [sys.executable, script, "--destination", destination, "--name", name]
         cmd += ["--staging-dir", str(folder / "staging"), "--event-log", str(events)]
+        scan = self.scan_folder()
+        if scan:
+            cmd += ["--scan-dir", str(scan)]
         # "Include passwords and keys", ticked unless the page says false.
         if body.get("passwordsAndKeys") is False:
             cmd.append("--no-passwords-and-keys")

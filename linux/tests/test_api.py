@@ -673,6 +673,48 @@ class ServerOwnTests(ServerTest):
         self.assertFalse(any("horse" in c for c in lines), lines)
         self.api(server, "POST", f"/api/jobs/{job}/stop", {"confirm": True})
 
+    def test_room_check_uses_the_finished_scan_before_starting_capture(self):
+        profile = self.new_profile()
+        server = self.start_server(profile, backup_stub="real")
+        scan = self.api(server, "POST", "/api/scan", {}).json["job"]["id"]
+        done = self.wait_job(server, scan, lambda r: r["job"]["status"] != "running")
+        self.assertEqual(done["job"]["status"], "finished", done)
+        jobs = profile.state / "hopover/jobs"
+        manifest = jobs / scan / "scan/extras/manifest.json"
+        # A scan larger than the filesystem, without filling the test machine's disk.
+        listing = json.loads(manifest.read_text(encoding="utf-8"))
+        size = 1_000_000_000_000_001
+        listing["Items"][0]["Bytes"] = size
+        listing["Items"].extend(
+            [
+                {"Name": "app-ssh", "Bytes": 50, "Status": "listed"},
+                {
+                    "Name": "browsers",
+                    "Status": "listed",
+                    "Bytes": 42,
+                    "Profiles": [{"Key": "chrome/Default", "Bytes": 42}],
+                },
+            ]
+        )
+        manifest.write_text(json.dumps(listing), encoding="utf-8")
+        plan = {"SkipSteps": [], "Skip": {"browsers": ["chrome/Default"]}}
+        self.assertEqual(self.api(server, "POST", "/api/plan", plan).status, 200)
+        body = {
+            "name": "Big",
+            "passwordsAndKeys": False,
+            "destination": str(profile.out),
+            "password": PASSWORD,
+            "passwordAgain": PASSWORD,
+        }
+        job = self.api(server, "POST", "/api/backup", body).json["job"]["id"]
+        result = self.wait_job(server, job, lambda r: r["job"]["status"] != "running")
+        self.assertEqual(result["job"]["status"], "failed", result)
+        self.assertEqual([e["code"] for e in result["events"]], ["backup-started", "no-room"])
+        details = result["events"][-1]["details"]
+        self.assertEqual(details["bytes"], size)
+        self.assertEqual(details["drives"][0]["needed"], 2_200_000_000_000_004)
+        self.assertEqual(list(profile.out.iterdir()), [])
+
     def test_xdg_scan_and_saved_plan_control_the_real_backup(self):
         profile = self.new_profile()
         (profile.config / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/Inbox"\n')
