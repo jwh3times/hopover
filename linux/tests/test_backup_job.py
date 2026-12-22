@@ -7,6 +7,7 @@ runs it (#33). Each test captures a scratch home, with a stand-in for the system
 """
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -49,8 +50,17 @@ class Machine:
         self.data = self.root / "data"
         self.dest = self.root / "usb"
         self.jobs = self.root / "job"
-        for p in (self.dev, self.data, self.dest, self.jobs):
+        # The Hopover that runs the Back up: a release copy, small.
+        self.tool = self.root / "hopover-9.9.9"
+        for p in (self.dev, self.data, self.dest, self.jobs, self.tool / "lib"):
             p.mkdir(parents=True)
+        seven_zip = b"the pinned 7zr.exe"
+        (self.tool / "lib/7zr.exe").write_bytes(seven_zip)
+        pin = {"sha256": hashlib.sha256(seven_zip).hexdigest()}
+        self.write(self.tool / "lib/7zip.json", json.dumps(pin))
+        self.write(self.tool / "lib/version.txt", "v9.9.9\n")
+        self.write(self.tool / "Hopover.cmd", "@echo off\n")
+        self.write(self.tool / "hopover.sh", "#!/usr/bin/env bash\n")
         self.write(self.data / "config.json", json.dumps({"linux": {"devRoot": str(self.dev)}}))
         self.events = self.jobs / "events.jsonl"
         self.staging_modes = []
@@ -103,6 +113,7 @@ class Machine:
             staging_dir=self.jobs / "staging",
             event_log=self.events,
             seven_zip=SEVEN_ZIP,
+            tool=self.tool,
             **kw,
         )
 
@@ -624,7 +635,10 @@ class MakesTheBackup(NeedsSevenZip):
         m.file_system = "msdos"
         made = m.back_up()
         self.assertEqual(made.path, str(m.dest / "Test PC.hopover.7z.001"))
-        self.assertEqual([p.name for p in m.dest.iterdir()], ["Test PC.hopover.7z.001"])
+        self.assertEqual(
+            sorted(p.name for p in m.dest.iterdir()),
+            ["Hopover", "START HERE.txt", "Test PC.hopover.7z.001"],
+        )
         self.assertEqual(backup.test_backup(made.path, PASSWORD, SEVEN_ZIP).result, "ok")
         found = backup.find_backups([m.dest])
         self.assertEqual([(b.name, b.path, b.split) for b in found], [("Test PC", made.path, True)])
@@ -656,11 +670,12 @@ class MakesTheBackup(NeedsSevenZip):
         with (
             mock.patch.object(sys, "stdin", stdin),
             mock.patch.object(backup, "find_seven_zip", return_value=SEVEN_ZIP),
+            mock.patch.object(backup_job, "TOOL", m.tool),
             contextlib.redirect_stdout(io.StringIO()) as printed,
         ):
             self.assertEqual(backup_job.main([str(a) for a in args]), 0)
         self.assertIn(" MB in 3 pieces)", printed.getvalue())
-        saved = sorted(m.dest.iterdir())
+        saved = sorted(m.dest.glob("*.7z*"))
         self.assertEqual([p.name for p in saved], [f"Test PC.hopover.7z.00{n}" for n in (1, 2, 3)])
         self.assertEqual([p.stat().st_size for p in saved[:2]], [1_048_576, 1_048_576])
         self.assertEqual(m.event_list()[-1]["details"]["pieces"], 3)
@@ -694,6 +709,63 @@ class MakesTheBackup(NeedsSevenZip):
         self.assertEqual(end["details"]["path"], made.path)
         self.assertEqual(end["details"]["pieces"], 1)
         self.assertTrue(end["details"]["encrypted"])
+
+    def test_leaves_hopover_and_start_here_beside_the_backup(self):
+        m = self.pc()
+        m.back_up("Laptop before reinstall")
+        for f in ("Hopover.cmd", "hopover.sh", "lib/7zr.exe"):
+            self.assertEqual(
+                (m.dest / "Hopover" / f).read_bytes(), (m.tool / f).read_bytes(), f"{f} is whole"
+            )
+        start = (m.dest / "START HERE.txt").read_text("utf-8")
+        self.assertIn("  Laptop before reinstall.hopover.7z   made 20", start)
+        self.assertIn("  bash Hopover/hopover.sh", start)
+        self.assertIn("Hopover.cmd", start)
+        self.assertEqual(self.problems(m), [])
+
+    def test_leaves_your_own_hopover_folder_alone_and_says_so(self):
+        m = Machine(self)
+        m.write(m.dest / "Hopover" / "mine.txt", "yours")
+        made = m.back_up(steps=[])
+        self.assertEqual([p.name for p in (m.dest / "Hopover").iterdir()], ["mine.txt"])
+        self.assertEqual(self.problems(m), [("tool-folder-taken", str(m.dest / "Hopover"))])
+        self.assertEqual(m.event_list()[-1]["code"], "backup-made")
+        self.assertEqual(backup.test_backup(made.path, PASSWORD, SEVEN_ZIP).result, "ok")
+        self.assertIn("releases/latest", (m.dest / "START HERE.txt").read_text("utf-8"))
+
+    def test_keeps_the_backup_when_hopover_cant_be_saved_beside_it(self):
+        m = Machine(self)
+        # A clone git can't read.
+        (m.tool / ".git").mkdir()
+        made = m.back_up(steps=[])
+        self.assertEqual(self.problems(m), [("tool-folder-failed", str(m.dest / "Hopover"))])
+        self.assertEqual(m.event_list()[-1]["code"], "backup-made")
+        self.assertEqual(backup.test_backup(made.path, PASSWORD, SEVEN_ZIP).result, "ok")
+        self.assertIn("releases/latest", (m.dest / "START HERE.txt").read_text("utf-8"))
+
+    def test_keeps_the_backup_when_start_here_cant_be_written(self):
+        m = Machine(self)
+        (m.dest / "START HERE.txt").mkdir()
+        made = m.back_up(steps=[])
+        self.assertEqual(self.problems(m), [("start-here-failed", str(m.dest / "START HERE.txt"))])
+        self.assertEqual(m.event_list()[-1]["code"], "backup-made")
+        self.assertEqual(backup.test_backup(made.path, PASSWORD, SEVEN_ZIP).result, "ok")
+
+    def test_never_saves_your_data_folder_beside_the_backup(self):
+        m = Machine(self)
+        m.data = m.tool / "my-exports"
+        m.write(m.data / "config.json", json.dumps({"linux": {"devRoot": str(m.dev)}}))
+        m.back_up(steps=[])
+        self.assertTrue((m.dest / "Hopover" / "Hopover.cmd").is_file())
+        self.assertFalse((m.dest / "Hopover" / "my-exports").exists())
+
+    def problems(self, m):
+        """The job's messages about what goes beside the Backup, each with the path it names."""
+        return [
+            (e["code"], e["details"]["path"])
+            for e in m.event_list()
+            if e["type"] == "message" and "path" in e.get("details", {})
+        ]
 
     def test_captures_only_the_steps_asked_for_and_says_so(self):
         m = self.pc()

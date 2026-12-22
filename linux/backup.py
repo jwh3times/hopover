@@ -16,18 +16,23 @@ The password always goes in on standard input, never on 7-Zip's command line.
 import argparse
 import getpass
 import hashlib
+import io
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from collections import namedtuple
 from datetime import datetime, timezone
 from pathlib import Path
 
 # The suffix every Backup's file name ends with (split Backups add .001, .002, ...).
 SUFFIX = ".hopover.7z"
+# A Backup's file, or one piece of it.
+BACKUP_FILE = re.compile(re.escape(SUFFIX) + r"(\.\d{3})?$", re.I)
 
 # The hopover.json format this Hopover can restore, the newest first. Every older one stays
 # readable; raise this only with a reader for the new format. lib/Backup.ps1 has the same number.
@@ -542,6 +547,170 @@ def make_backup(
     first = f"{archive}.001" if split_bytes > 0 else str(archive)
     files = [str(p) for p in backup_files(destination, name)]
     return Made(first, files, encrypt, left_out)
+
+
+# The file Hopover writes in each Hopover folder it leaves beside a Backup, the same as
+# $ToolCopyMarker in lib/Backup.ps1: only a folder holding it is one Hopover replaces.
+TOOL_COPY_MARKER = ".hopover-copy"
+
+ToolCopy = namedtuple("ToolCopy", "written path reason")
+
+
+def copy_tool_folder(destination, tool_root=TOOL_ROOT, data_dir=None):
+    """The tool, left in a Hopover folder beside a Backup so a new PC can open it, by the rules of
+    Copy-ToolFolder in lib/Backup.ps1: what the release zip holds, with this Hopover's version in
+    lib/version.txt. From a clone that is what `git archive` gives; a clone git can't read gets no
+    folder (an error), never a copy of its whole tree. A Hopover folder already there is replaced
+    only when Hopover wrote it (TOOL_COPY_MARKER) and it holds no data folder; any other is left
+    alone. The new folder is built beside the old one and swapped in once whole.
+
+    lib/7zr.exe is the Windows 7-Zip, which this PC has no use for: it goes along when this Hopover
+    carries the pinned one, as the release zip does, and is never downloaded for it.
+
+    Returns whether the folder is there now, its path, and why when it was left as it was."""
+    destination, root = Path(os.path.abspath(destination)), Path(tool_root).resolve()
+    tool = destination / "Hopover"
+    if tool.exists():
+        if tool.samefile(root):
+            return ToolCopy(True, str(tool), "running-from-it")
+        if not (tool / TOOL_COPY_MARKER).is_file() or (tool / "data").exists():
+            return ToolCopy(False, str(tool), "not-hopover")
+    new = destination / f"Hopover.partial-{os.getpid()}"
+    try:
+        if new.exists():
+            shutil.rmtree(new)
+        new.mkdir()
+        if (root / ".git").exists():
+            extract_clone(root, new)
+        else:
+            copy_release(root, new, [p for p in (data_dir, destination) if p])
+        copy_pinned_seven_zip(root, new)
+        write_text(new / "lib" / "version.txt", hopover_version(root))
+        write_text(
+            new / TOOL_COPY_MARKER,
+            "Hopover saved this copy of itself beside a Backup. It replaces this folder when it "
+            "saves another Backup here.\r\n",
+        )
+        if tool.exists():
+            shutil.rmtree(tool)
+        new.rename(tool)
+    except BaseException:
+        # Stopped part-way too: half a copy is no use.
+        shutil.rmtree(new, ignore_errors=True)
+        raise
+    return ToolCopy(True, str(tool), "")
+
+
+def extract_clone(root, new):
+    """The files of a clone's last commit that the release zip holds, by .gitattributes' rules."""
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(root), "archive", "--format=zip", "HEAD"], capture_output=True
+        )
+    except OSError as e:
+        raise BackupError(f"git couldn't give the tool's files in {root}: {e.strerror}") from e
+    if r.returncode != 0:
+        why = r.stderr.decode("utf-8", "replace").strip()
+        raise BackupError(f"git couldn't give the tool's files in {root}: {why}")
+    with zipfile.ZipFile(io.BytesIO(r.stdout)) as z:
+        z.extractall(new)
+
+
+def copy_release(root, new, private):
+    """A release copy's files, less its data folder and the folders in `private` (the data folder in
+    use, and the save folder when it is inside), its Backups, the Hopover folders it holds, and the
+    __pycache__ that running it left. Only the files' contents are copied: a USB drive may refuse
+    their modes, and `bash hopover.sh` needs none."""
+    skip = {Path(p).resolve() for p in private}
+    for folder, dirs, files in os.walk(root):
+        here = Path(folder)
+        if here == root:
+            dirs[:] = [d for d in dirs if d.lower() not in ("data", "hopover")]
+            dirs[:] = [d for d in dirs if not d.lower().startswith("hopover.partial-")]
+            files = [f for f in files if f != "START HERE.txt"]
+        dirs[:] = [d for d in dirs if d != "__pycache__" and here / d not in skip]
+        for f in files:
+            source = here / f
+            # A link could lead to anything of yours, and the release zip holds none.
+            if BACKUP_FILE.search(f) or source.is_symlink() or not source.is_file():
+                continue
+            to = new / source.relative_to(root)
+            to.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, to)
+
+
+def copy_pinned_seven_zip(root, new):
+    """lib/7zr.exe, only when it is the one lib/7zip.json pins; any other is left out."""
+    to = new / "lib" / "7zr.exe"
+    to.unlink(missing_ok=True)
+    try:
+        exe = (root / "lib" / "7zr.exe").read_bytes()
+    except OSError:
+        return
+    pin = read_json(root / "lib" / "7zip.json") or {}
+    if hashlib.sha256(exe).hexdigest() == str(pin.get("sha256")).lower():
+        to.write_bytes(exe)
+
+
+def write_start_here(destination, tool_there):
+    """START HERE.txt beside the Backups in a folder: each one there, with when it was made, and
+    how to put one back on Windows and on Linux, from the Hopover folder beside them, or from the
+    download when there is none, in the words Write-StartHere in lib/Backup.ps1 writes. Its lines
+    end as Windows' Notepad has always read them. Each Back up into the folder writes it again."""
+    destination = Path(destination)
+    lines = [
+        "Hopover Backups",
+        "===============",
+        "",
+        "This folder holds these Backups of a PC, made by Hopover:",
+        "",
+    ]
+    there = [
+        (p.stat().st_mtime, p.name)
+        for p in destination.iterdir()
+        if p.name.lower().endswith((SUFFIX, SUFFIX + ".001")) and p.is_file()
+    ]
+    for modified, name in sorted(there):
+        split = name.endswith(".001")
+        note = " (the first of its pieces: keep them all together)" if split else ""
+        lines.append(f"  {name}   made {datetime.fromtimestamp(modified):%Y-%m-%d %H:%M}{note}")
+    lines.append("")
+    if tool_there:
+        lines += [
+            "To put one back on a fresh Windows PC:",
+            "  1. Open the Hopover folder beside this file.",
+            "  2. Double-click Hopover.cmd. Your browser opens Hopover's page.",
+            "  3. Choose Restore. It lists the Backups in this folder; if one isn't listed,",
+            "     use Choose file... and pick it here.",
+        ]
+        if not (destination / "Hopover" / "lib" / "7zr.exe").is_file():
+            lines.append(
+                "  Hopover downloads 7-Zip there the first time, so that PC needs the network."
+            )
+        lines += [
+            "",
+            "To put one back on Linux, open a terminal in this folder and run:",
+            "  bash Hopover/hopover.sh",
+            "then choose Restore in the page it opens.",
+        ]
+    else:
+        lines += [
+            "There is no Hopover folder here. Download Hopover from",
+            "  https://github.com/jwh3times/hopover/releases/latest",
+            "and unzip it. On Windows, double-click Hopover.cmd in it; on Linux, run bash hopover.sh",
+            "in it. Then choose Restore, and Choose file... to pick a Backup from this folder.",
+        ]
+    lines += [
+        "",
+        "A Backup made with a password is locked with it. Without that password nobody can open",
+        "it, and a forgotten password can't be recovered.",
+    ]
+    write_text(destination / "START HERE.txt", "\r\n".join(lines) + "\r\n")
+
+
+def write_text(path, text):
+    """`text` as it is, line endings and all, in UTF-8 with no BOM."""
+    Path(path).write_text(text, encoding="utf-8", newline="")
 
 
 def backup_name(path):
