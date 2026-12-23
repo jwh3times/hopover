@@ -713,6 +713,7 @@ class ToolFolderTests(TempDir):
             "data/config.json": "{}",
             "mine/config.json": "{}",
             "old.hopover.7z": "a Backup",
+            "LOUD.HOPOVER.7Z": "a renamed Backup",
             "saved/old.hopover.7z.001": "a piece",
             "START HERE.txt": "Hopover Backups",
             "Hopover/Hopover.cmd": "an older copy",
@@ -724,6 +725,41 @@ class ToolFolderTests(TempDir):
         self.assertEqual(made, (True, str(dest / "Hopover"), ""))
         self.assertEqual(self.copied(dest), kept)
         self.assertEqual([p.name for p in dest.iterdir()], ["Hopover"])
+
+    def test_leaves_out_a_data_folder_in_capitals(self):
+        tool, dest = self.release(**{"DATA/config.json": "{}"}), self.folder()
+        backup.copy_tool_folder(dest, tool)
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, ".hopover-copy"]))
+
+    def test_copies_files_that_only_look_like_your_data_or_a_backup(self):
+        alike = {
+            "linux/data/table.json": "{}",
+            "linux/hopover/module.py": "",
+            "docs/old.hopover.7z.md": "about Backups",
+        }
+        tool, dest = self.release(**alike), self.folder()
+        backup.copy_tool_folder(dest, tool)
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, *alike, ".hopover-copy"]))
+
+    def test_copies_it_when_there_is_no_data_folder(self):
+        tool, dest = self.release(), self.folder()
+        self.assertTrue(backup.copy_tool_folder(dest, tool, data_dir=tool / "data").written)
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, ".hopover-copy"]))
+
+    @unittest.skipIf(os.name != "posix", "links need no rights on Linux only")
+    def test_leaves_out_a_data_folder_named_through_a_link(self):
+        tool, dest = self.release(**{"mine/config.json": "{}"}), self.folder()
+        link = self.tmp / "hopover-link"
+        link.symlink_to(tool)
+        backup.copy_tool_folder(dest, tool, data_dir=link / "mine")
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, ".hopover-copy"]))
+
+    @unittest.skipIf(os.name != "posix", "named pipes are POSIX")
+    def test_passes_over_a_named_pipe(self):
+        tool, dest = self.release(), self.folder()
+        os.mkfifo(tool / "pipe")
+        backup.copy_tool_folder(dest, tool)
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, ".hopover-copy"]))
 
     def test_copies_a_release_copy_whose_backups_are_saved_inside_it(self):
         for where in (".", "backups"):
@@ -811,24 +847,33 @@ class ToolFolderTests(TempDir):
             backup.copy_tool_folder(dest, clone)
         self.assertEqual(list(dest.iterdir()), [])
 
-    def test_a_drive_that_fills_part_way_keeps_the_last_copy_and_no_part_of_the_new_one(self):
+    def test_ended_part_way_it_keeps_the_last_copy_and_no_part_of_the_new_one(self):
+        # The drive fills, or a Stop ends the job (backup_job.py's _stopped).
+        for end in (OSError(errno.ENOSPC, "No space left on device"), SystemExit(143)):
+            with self.subTest(end=end):
+                tool, dest = self.release(), self.folder()
+                before = {"Hopover/.hopover-copy": b"ours", "Hopover/Hopover.cmd": b"the last copy"}
+                write_tree(dest, before)
+                copy, copied = shutil.copyfile, []
+
+                def ends(source, to, end=end, copy=copy, copied=copied):
+                    if len(copied) == 2:
+                        raise end
+                    copied.append(copy(source, to))
+
+                with (
+                    unittest.mock.patch.object(backup.shutil, "copyfile", ends),
+                    self.assertRaises(type(end)),
+                ):
+                    backup.copy_tool_folder(dest, tool)
+                self.assertEqual(len(copied), 2, "it ended with files already written")
+                self.assertEqual(tree_of(dest), before)
+
+    def test_starts_afresh_over_part_of_a_copy_left_by_a_job_with_its_number(self):
         tool, dest = self.release(), self.folder()
-        before = {"Hopover/.hopover-copy": b"ours", "Hopover/Hopover.cmd": b"the last copy"}
-        write_tree(dest, before)
-        copy, copied = shutil.copyfile, []
-
-        def fills(source, to):
-            if len(copied) == 2:
-                raise OSError(errno.ENOSPC, "No space left on device", str(to))
-            copied.append(copy(source, to))
-
-        with (
-            unittest.mock.patch.object(backup.shutil, "copyfile", fills),
-            self.assertRaises(OSError),
-        ):
-            backup.copy_tool_folder(dest, tool)
-        self.assertEqual(len(copied), 2, "it failed with files already written")
-        self.assertEqual(tree_of(dest), before)
+        write_tree(dest, {f"Hopover.partial-{os.getpid()}/stale.txt": "cut off"})
+        backup.copy_tool_folder(dest, tool)
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, ".hopover-copy"]))
 
     def test_replaces_its_own_folder(self):
         tool, dest = self.release(), self.folder()
@@ -873,6 +918,7 @@ class StartHereTests(TempDir):
             write_tree(dest, {name: "a Backup"})
             os.utime(dest / name, (noon + 3600 * hours,) * 2)
         write_tree(dest, {"holiday.7z": "not a Backup"})
+        (dest / "Folder.hopover.7z").mkdir()
         listed = [line for line in self.start(dest).split("\r\n") if "   made " in line]
         self.assertEqual(
             listed,
@@ -897,7 +943,10 @@ class StartHereTests(TempDir):
 
     def test_says_a_windows_pc_needs_the_network_only_when_the_copy_has_no_7_zip(self):
         dest = self.folder()
-        self.assertIn("needs the network", self.start(dest))
+        self.assertIn(
+            "\r\n  Hopover downloads 7-Zip there the first time, so that PC needs the network.\r\n",
+            self.start(dest),
+        )
         write_tree(dest, {"Hopover/lib/7zr.exe": b"7-Zip"})
         self.assertNotIn("network", self.start(dest))
 

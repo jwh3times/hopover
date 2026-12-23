@@ -572,7 +572,7 @@ def copy_tool_folder(destination, tool_root=TOOL_ROOT, data_dir=None):
     carries the pinned one, as the release zip does, and is never downloaded for it.
 
     Returns whether the folder is there now, its path, and why when it was left as it was."""
-    destination, root = Path(os.path.abspath(destination)), Path(tool_root).resolve()
+    destination, root = Path(destination), Path(tool_root).resolve()
     tool = destination / TOOL_FOLDER
     if tool.exists():
         if tool.samefile(root):
@@ -624,8 +624,9 @@ def copy_release(root, new, private):
     """A release copy's files, less its data folder and the folders in `private` (the data folder in
     use, and the save folder when it is inside), its Backups, the Hopover folders it holds, and the
     __pycache__ that running it left. Copy-ToolFolder in lib/Backup.ps1 leaves out less: not a save
-    folder inside the tool, nor links. A folder that can't be read is an error, not a gap. Only the files' contents are copied: a USB drive may refuse
-    their modes, and `bash hopover.sh` needs none."""
+    folder inside the tool, nor links. A folder that can't be read is an error, not a gap. Only the
+    files' contents are copied: a USB drive may refuse their modes, and `bash hopover.sh` needs
+    none."""
     skip = [Path(p) for p in private if Path(p).exists()]
 
     def is_private(folder):
@@ -641,8 +642,7 @@ def copy_release(root, new, private):
             dirs[:] = [d for d in dirs if d.lower() not in ("data", TOOL_FOLDER.lower())]
             dirs[:] = [d for d in dirs if not d.lower().startswith("hopover.partial-")]
             files = [f for f in files if f != START_HERE]
-        dirs[:] = [d for d in dirs if d != "__pycache__" and not (here / d).is_symlink()]
-        dirs[:] = [d for d in dirs if not is_private(here / d)]
+        dirs[:] = [d for d in dirs if d != "__pycache__" and not is_private(here / d)]
         for f in files:
             source = here / f
             # A link could lead to anything of yours, and the release zip holds none.
