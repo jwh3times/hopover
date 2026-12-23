@@ -909,6 +909,18 @@ class MakesTheBackup(NeedsSevenZip):
         self.assertEqual([d["needed"] for d in end["details"]["drives"]], [needed])
         self.assertFalse(m.copy.exists())
 
+    def test_room_asks_which_places_share_a_drive_not_their_folders_devices(self):
+        # Two btrfs subvolumes have devices of their own on one drive, so drive_of is what counts.
+        # Here it says the reverse: three drives, for folders that share a device.
+        m = Machine(self)
+        each = SimpleNamespace(free=2**30)
+        with (
+            mock.patch.object(backup_job.probe, "drive_of", str),
+            mock.patch.object(shutil, "disk_usage", return_value=each),
+        ):
+            m.back_up(steps=[], copy_to=m.copy)
+        self.assertEqual(m.event_list()[-1]["code"], "backup-made")
+
     def test_makes_a_save_folder_when_the_folder_it_goes_in_is_there(self):
         m = Machine(self)
         usb, m.dest = m.dest, m.dest / "Backups"

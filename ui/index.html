@@ -792,8 +792,8 @@ const MSG = {
   'backup-newer': () => 'This Backup was made by a newer Hopover. Download the latest Hopover, and restore with that.',
   'backup-path-missing': () => 'Choose the Backup to restore.',
   'backup-path-not-whole': d => onLinux() ? `Give the Backup's whole path, starting with /, not "${d.path}".` : `Give the Backup's whole path, starting with its drive, not "${d.path}".`,
-  'looking-for-backups': () => onLinux() ? 'Looking for Backups on the mounted drives, and in Downloads…' : 'Looking for Backups on this PC\'s drives, and in Desktop, Documents, Downloads and OneDrive…',
-  'no-backups-found': () => `Hopover found no Backup ${onLinux() ? 'on the mounted drives or in Downloads' : 'on this PC\'s drives or in your folders'}. Connect the drive it's on and look again, or use Choose file… for one kept anywhere else, or renamed.`,
+  'looking-for-backups': () => onLinux() ? 'Looking for Backups on the mounted drives, and in Downloads and Dropbox…' : 'Looking for Backups on this PC\'s drives, and in Desktop, Documents, Downloads and OneDrive…',
+  'no-backups-found': () => `Hopover found no Backup ${onLinux() ? 'on the mounted drives or in Downloads or Dropbox' : 'on this PC\'s drives or in your folders'}. Connect the drive it's on and look again, or use Choose file… for one kept anywhere else, or renamed.`,
   'restore-admin-note': () => onLinux() ? 'Hopover installs the Linux versions of your apps with the sudo password you typed when it started, so nothing asks for it again, then restores their settings and your developer setup. If you didn\'t give it, the steps that install apps fail, and the restore says which.'
     : 'Windows asks for administrator rights once, as the restore starts: choose Yes. Hopover then restores the drivers and Windows settings, your apps and their settings, then the app data that needs the apps installed first.',
   'restore-intro': () => onLinux() ? 'Hopover puts a Windows PC\'s Backup onto this Linux install: the Linux versions of your apps, their settings, and your developer setup. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.'

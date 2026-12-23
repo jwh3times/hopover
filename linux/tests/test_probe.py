@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -102,13 +103,29 @@ class SavePlacesTests(unittest.TestCase):
             self.device("home"),
             self.device("boot/efi", kind="msdos"),
             self.device("srv/files"),
+            self.device("srv/media/usb"),
             self.device("mnt"),
             # Restore doesn't look in this one.
             self.device("mnt/deep/er"),
             self.device(),
             self.device("mnt/kept"),
         ]
+        # lsblk's word for the swap partition, which has no folder.
+        self.devices.append({"label": None, "mountpoints": ["[SWAP]"]})
         self.assertEqual(self.paths(), ["mnt/kept"])
+
+    def test_leaves_out_a_drive_mounted_on_any_of_the_systems_folders_too(self):
+        for folder in ("boot", "boot/efi", "efi", "home", "usr", "var"):
+            with self.subTest(folder=folder):
+                self.devices = [self.device(folder, "mnt/too")]
+                self.assertEqual(self.places(), [])
+
+    def test_waits_only_seconds_for_what_the_page_asks(self):
+        done = SimpleNamespace(returncode=0, stdout="")
+        for tool in ("lsblk", "stat"):
+            with mock.patch.object(subprocess, "run", return_value=done) as ran:
+                export_settings.run_command([tool])
+            self.assertEqual(ran.call_args.kwargs["timeout"], 10, tool)
 
     def test_suggests_a_drive_with_a_folder_mounted_elsewhere_too(self):
         self.devices = [self.device("home/me/Docs", "mnt/data"), self.device("home", "mnt/homes")]
@@ -227,12 +244,22 @@ class DriveOfTests(unittest.TestCase):
                 "23 22 0:30 /@home /home rw - btrfs /dev/sda2 rw\n"
                 "24 22 8:33 / /mnt/two\\040words rw - ext4 /dev/sdc1 rw\n"
                 "25 22 8:49 / /mnt/two rw - ext4 /dev/sdd1 rw\n"
+                # Mounted when first opened: the drive's own line comes after systemd's.
+                "26 22 0:50 / /mnt/usb rw - autofs systemd-1 rw\n"
+                "27 26 8:65 / /mnt/usb rw - ext4 /dev/sde1 rw\n"
             )
             drives = [
                 probe.drive_of(p, mounts)
-                for p in ("/tmp", "/home/me/x", "/homework", "/mnt/two words/a", "/mnt/two")
+                for p in (
+                    "/tmp",
+                    "/home/me/x",
+                    "/mnt/two words/a",
+                    "/mnt/two",
+                    "/mnt/usb",
+                    "/mnt/usb2",
+                )
             ]
-        self.assertEqual(drives, ["0:30", "0:30", "0:30", "8:33", "8:49"])
+        self.assertEqual(drives, ["0:30", "0:30", "8:33", "8:49", "8:65", "0:30"])
 
     def test_without_mountinfo_it_is_the_folder_s_own_device(self):
         self.assertEqual(probe.drive_of("/", "/not/there"), os.stat("/").st_dev)
