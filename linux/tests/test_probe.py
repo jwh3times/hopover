@@ -7,6 +7,7 @@ root, with a stand-in for lsblk and stat that prints what they print.
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -102,10 +103,25 @@ class SavePlacesTests(unittest.TestCase):
             self.device("boot/efi", kind="msdos"),
             self.device("srv/files"),
             self.device("mnt"),
+            # Restore doesn't look in this one.
+            self.device("mnt/deep/er"),
             self.device(),
             self.device("mnt/kept"),
         ]
         self.assertEqual(self.paths(), ["mnt/kept"])
+
+    def test_suggests_a_drive_with_a_folder_mounted_elsewhere_too(self):
+        self.devices = [self.device("home/me/Docs", "mnt/data"), self.device("home", "mnt/homes")]
+        self.assertEqual(self.paths(), ["mnt/data"])
+
+    def test_passes_over_a_drive_that_doesnt_say_what_it_is(self):
+        # stat gave up on it: asking for its free space could hold the page up.
+        self.devices = [self.device("mnt/hung", kind=""), self.device("mnt/here")]
+
+        def run(args):
+            return (127, "") if args[-1].endswith("hung") else self.run_tool(args)
+
+        self.assertEqual([Path(p["path"]).name for p in self.places(run)], ["here"])
 
     def test_leaves_out_a_disc(self):
         self.devices = [
@@ -159,6 +175,21 @@ class SavePlacesTests(unittest.TestCase):
             places = self.places(export_settings.run_command)
         self.assertEqual([p["label"] for p in places], ["Été"])
 
+    @unittest.skipIf(os.name != "posix", "the stand-in is a shell script")
+    def test_a_drive_name_that_isnt_utf_8_leaves_the_others_listed(self):
+        (self.root / "mnt/here").mkdir(parents=True)
+        self.devices = [self.device("mnt/ODD"), self.device("mnt/here")]
+        text = json.dumps({"blockdevices": self.devices}).encode().replace(b"ODD", b"\xff")
+        (self.root / "odd.json").write_bytes(text)
+        tools = self.root / "bin"
+        tools.mkdir()
+        (tools / "lsblk").write_text(f'#!/bin/sh\ncat "{self.root}/odd.json"\n')
+        (tools / "lsblk").chmod(0o755)
+        path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+        with mock.patch.dict(os.environ, {"PATH": path}):
+            places = self.places(export_settings.run_command)
+        self.assertEqual([Path(p["path"]).name for p in places], ["here"])
+
     def test_passes_over_a_dropbox_folder_that_isnt_there_or_cant_be_read(self):
         self.dropbox({"personal": {"path": str(self.home / "gone")}, "business": "?", "x": {}})
         self.assertEqual(self.places(), [])
@@ -177,6 +208,34 @@ class SavePlacesTests(unittest.TestCase):
         self.assertEqual(
             [p["label"] for p in self.places()], ["Dropbox (Personal)", "Dropbox (Work)"]
         )
+
+    def test_the_synced_folder_is_the_one_windows_uses(self):
+        common = Path(__file__).resolve().parents[2] / "lib" / "Common.ps1"
+        [name] = re.findall(r"^\$SyncedBackupFolder = '([^']+)'", common.read_text("utf-8"), re.M)
+        self.assertEqual(probe.SYNCED_BACKUP_FOLDER, name)
+
+
+@unittest.skipIf(os.name != "posix", "mountinfo is Linux's")
+class DriveOfTests(unittest.TestCase):
+    """drive_of, on a mountinfo as Linux writes it."""
+
+    def test_two_subvolumes_of_one_drive_are_one_drive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            mounts = Path(folder) / "mountinfo"
+            mounts.write_text(
+                "22 1 0:30 /@ / rw - btrfs /dev/sda2 rw\n"
+                "23 22 0:30 /@home /home rw - btrfs /dev/sda2 rw\n"
+                "24 22 8:33 / /mnt/two\\040words rw - ext4 /dev/sdc1 rw\n"
+                "25 22 8:49 / /mnt/two rw - ext4 /dev/sdd1 rw\n"
+            )
+            drives = [
+                probe.drive_of(p, mounts)
+                for p in ("/tmp", "/home/me/x", "/homework", "/mnt/two words/a", "/mnt/two")
+            ]
+        self.assertEqual(drives, ["0:30", "0:30", "0:30", "8:33", "8:49"])
+
+    def test_without_mountinfo_it_is_the_folder_s_own_device(self):
+        self.assertEqual(probe.drive_of("/", "/not/there"), os.stat("/").st_dev)
 
 
 if __name__ == "__main__":

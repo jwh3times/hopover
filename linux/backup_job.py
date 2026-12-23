@@ -78,7 +78,7 @@ class CopyFailed(backup.BackupError):
         )
 
 
-def there(folder):
+def existing_folder(folder):
     """The folder itself, or the one it will be made in: what's there to ask about its drive."""
     return folder if folder.is_dir() else folder.parent
 
@@ -89,8 +89,8 @@ def check_room(estimate, staging, places):
     each = estimate + max(2**30, (estimate + 9) // 10)
     needs = {}
     for folder in (staging, *places):
-        on = there(folder)
-        need = needs.setdefault(on.stat().st_dev, {"on": on, "drive": str(folder), "needed": 0})
+        on = existing_folder(folder)
+        need = needs.setdefault(probe.drive_of(on), {"on": on, "drive": str(folder), "needed": 0})
         need["needed"] += each
     short = []
     for need in needs.values():
@@ -159,13 +159,13 @@ def make_linux_backup(
         raise
 
 
-def save_tool_beside(folder, tool, data, event):
-    """The tool and START HERE.txt beside the Backup in `folder`, so a fresh PC can open it. The
+def save_tool_beside(folder, places, tool, data, event):
+    """The tool and START HERE.txt beside the Backup in `folder`, one of the `places` it is saved, so a fresh PC can open it. The
     Backup is made by now: what goes wrong here is a problem to say, not a failed Backup."""
     tool_there = False
     tool_folder = folder / backup.TOOL_FOLDER
     try:
-        copied = backup.copy_tool_folder(folder, tool, data_dir=data)
+        copied = backup.copy_tool_folder(folder, tool, data_dir=data, save_folders=places)
         tool_there = copied.written
         if not tool_there:
             print(
@@ -226,11 +226,11 @@ def _make(
     plan = restore_plan.load_plan(data)
     seven_zip = backup.need_seven_zip(seven_zip)
     # Refused before anything is captured, as New-Backup.ps1 refuses it.
+    one_folder = backup.BackupError(
+        f"The copy needs a folder of its own, not the Backup's: {copy_to}. Nothing was backed up."
+    )
     if copy_to and backup.same_folder(destination, copy_to):
-        raise backup.BackupError(
-            f"The copy needs a folder of its own, not the Backup's: {copy_to}. "
-            "Nothing was backed up."
-        )
+        raise one_folder
     for place in places:
         if not backup.save_folder_ready(place):
             raise backup.BackupError(
@@ -281,7 +281,7 @@ def _make(
     estimate = restore_plan.backup_estimate(measure(), plan, with_keys) if "extras" in steps else 0
     check_room(estimate, base, places)
     # No file on FAT32 can pass 4 GB: the Backup goes in pieces when either place is.
-    file_systems = [probe.file_system(there(p), run) for p in places]
+    file_systems = [probe.file_system(existing_folder(p), run) for p in places]
     split_bytes = backup.auto_split_bytes(file_systems, split_mb)
     if split_bytes and not split_mb:
         print(
@@ -290,7 +290,12 @@ def _make(
             flush=True,
         )
 
+    new = not destination.is_dir()
     destination.mkdir(exist_ok=True)
+    # On a drive that ignores case, two names can turn out to be one folder once it's there.
+    if copy_to and new and backup.same_folder(destination, copy_to):
+        destination.rmdir()
+        raise one_folder
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     staging = base / f"hopover-backup-{stamp}-{os.getpid()}"
     # An unencrypted copy of everything until it's packed: for your eyes only.
@@ -375,7 +380,7 @@ def _make(
             )
             event("message", code="staging-not-removed", details={"path": str(staging)})
 
-    save_tool_beside(destination, tool, data, event)
+    save_tool_beside(destination, places, tool, data, event)
 
     # Tested where it landed before the job says it finished: the Backup is made, whatever comes
     # of its copy.
@@ -389,7 +394,7 @@ def _make(
             copy_failed = CopyFailed(made, copy_to / Path(made.path).name, e)
         event("step-finished", step="copy", ok=not copy_failed)
         if not copy_failed:
-            save_tool_beside(copy_to, tool, data, event)
+            save_tool_beside(copy_to, places, tool, data, event)
 
     size = sum(Path(f).stat().st_size for f in made.files)
     pieces = f" in {len(made.files)} pieces" if len(made.files) > 1 else ""

@@ -251,12 +251,18 @@ def capture_options(data=None, dev_root=None):
     )
 
 
+# What the page's suggested places to save read (probe.py): a drive that doesn't answer mustn't
+# hold the page up for long, nor one with an odd name hide the others.
+PAGE_WAITS_FOR = ("lsblk", "stat")
+
+
 def run_command(args):
     """Runs a command and returns its exit code and output; 127 when it isn't installed."""
     try:
+        options = {"timeout": 300}
+        if args[0] in PAGE_WAITS_FOR:
+            options = {"timeout": 10, "errors": "replace"}
         # Parse stable English fields from these, retaining UTF-8 names.
-        # The page waits for lsblk, so a disk that doesn't answer mustn't hold it up long.
-        options = {"timeout": 10 if args[0] == "lsblk" else 300}
         if args[0] in ("nmcli", "lpstat", "lsblk"):
             options.update(
                 env=dict(os.environ, LC_ALL="C.UTF-8", NO_COLOR="1"),

@@ -558,7 +558,7 @@ def save_folder_ready(folder):
     if folder.is_dir():
         return True
     parent = folder.parent
-    return not folder.exists() and parent.is_dir() and os.access(parent, os.W_OK | os.X_OK)
+    return not os.path.lexists(folder) and parent.is_dir() and os.access(parent, os.W_OK | os.X_OK)
 
 
 def same_folder(a, b):
@@ -573,11 +573,11 @@ def same_folder(a, b):
 COPY_CHUNK = 16 * 2**20
 
 
-def copy_file(source, to, started):
-    """Copies a file, all of it on the drive before this returns, and says so to `started` once
+def copy_file(source, to, on_created):
+    """Copies a file, all of it on the drive before this returns, and calls `on_created` once
     the new file is there. Refuses to write over one."""
     with open(source, "rb") as src, open(to, "xb") as dst:
-        started()
+        on_created()
         while chunk := src.read(COPY_CHUNK):
             dst.write(chunk)
             dst.flush()
@@ -630,7 +630,7 @@ START_HERE = "START HERE.txt"
 ToolCopy = namedtuple("ToolCopy", "written path reason")
 
 
-def copy_tool_folder(destination, tool_root=TOOL_ROOT, data_dir=None):
+def copy_tool_folder(destination, tool_root=TOOL_ROOT, data_dir=None, save_folders=()):
     """The tool, left in a Hopover folder beside a Backup so a new PC can open it, by the rules of
     Copy-ToolFolder in lib/Backup.ps1: what the release zip holds, with this Hopover's version in
     lib/version.txt. From a clone that is what `git archive` gives; a clone git can't read gets no
@@ -640,6 +640,8 @@ def copy_tool_folder(destination, tool_root=TOOL_ROOT, data_dir=None):
 
     lib/7zr.exe is the Windows 7-Zip, which this PC has no use for: it goes along when this Hopover
     carries the pinned one, as the release zip does, and is never downloaded for it.
+
+    `save_folders` are the other places this Back up saves in: what is in them isn't the tool's.
 
     Returns whether the folder is there now, its path, and why when it was left as it was."""
     destination, root = Path(destination), Path(tool_root).resolve()
@@ -657,7 +659,7 @@ def copy_tool_folder(destination, tool_root=TOOL_ROOT, data_dir=None):
         if (root / ".git").exists():
             extract_clone(root, new)
         else:
-            copy_release(root, new, [p for p in (data_dir, destination) if p])
+            copy_release(root, new, [p for p in (data_dir, destination, *save_folders) if p])
         copy_pinned_seven_zip(root, new)
         write_text(new / "lib" / "version.txt", hopover_version(root))
         write_text(
@@ -692,7 +694,7 @@ def extract_clone(root, new):
 
 def copy_release(root, new, private):
     """A release copy's files, less its data folder and the folders in `private` (the data folder in
-    use, and the save folder when it is inside), its Backups, the Hopover folders it holds, and the
+    use, and the save folders when they are inside), its Backups, the Hopover folders it holds, and the
     __pycache__ that running it left. Copy-ToolFolder in lib/Backup.ps1 leaves out less: not a save
     folder inside the tool, nor links. A folder that can't be read is an error, not a gap. Only the
     files' contents are copied: a USB drive may refuse their modes, and `bash hopover.sh` needs

@@ -745,6 +745,12 @@ class SaveFolderTests(TempDir):
         media.chmod(0o555)
         self.assertFalse(backup.save_folder_ready(media / "USB"))
 
+    @unittest.skipIf(os.name != "posix", "links need no rights on Linux only")
+    def test_a_link_to_a_folder_that_is_gone_isnt_ready(self):
+        root = self.folder()
+        (root / "usb").symlink_to(root / "unplugged")
+        self.assertFalse(backup.save_folder_ready(root / "usb"))
+
     def test_knows_one_folder_by_two_paths(self):
         root = self.folder()
         (root / "a").mkdir()

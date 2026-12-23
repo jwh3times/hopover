@@ -825,6 +825,33 @@ class MakesTheBackup(NeedsSevenZip):
         self.assertEqual((events[-1]["code"], events[-1]["ok"]), ("backup-made", True))
         self.assertEqual(events[-1]["details"]["copies"], [made.path, copy])
 
+    def test_neither_place_s_files_go_into_the_other_s_hopover_folder(self):
+        # A release copy that is backed up into: its own save folder isn't part of the tool.
+        for inside in ("dest", "copy"):
+            with self.subTest(inside=inside):
+                m = Machine(self)
+                setattr(m, inside, m.tool / "Mine")
+                m.write(m.tool / "Mine" / "private.txt", "yours")
+                m.back_up(steps=[], copy_to=m.copy)
+                for place in (m.dest, m.copy):
+                    self.assertTrue((place / "Hopover" / "Hopover.cmd").is_file())
+                    self.assertFalse((place / "Hopover" / "Mine").exists(), place)
+
+    def test_refuses_one_folder_in_two_cases_on_a_drive_that_ignores_case(self):
+        # FAT32 opens "Same" as "same", which nothing shows until one of them is there.
+        def same(a, b):
+            return Path(a).is_dir() and str(a).casefold() == str(b).casefold()
+
+        m = Machine(self)
+        usb, m.dest = m.dest, m.dest / "Same"
+        with (
+            mock.patch.object(backup, "same_folder", same),
+            self.assertRaisesRegex(backup.BackupError, "folder of its own"),
+        ):
+            m.back_up(steps=[], copy_to=usb / "same")
+        self.assertIsNone(m.handed, "nothing was captured")
+        self.assertEqual(list(usb.iterdir()), [])
+
     def test_lists_the_backup_alone_when_no_copy_was_asked_for(self):
         m = Machine(self)
         made = m.back_up(steps=[])

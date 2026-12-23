@@ -120,7 +120,7 @@ def mounted_drives(root="/"):
     too, since nothing tells it from a drive mounted there."""
     r = Path(root)
     found = []
-    for pattern in ("media/*", "media/*/*", "run/media/*/*", "mnt/*"):
+    for pattern in probe.DRIVE_FOLDERS:
         found += sorted(p for p in r.glob(pattern) if p.is_dir())
     return found
 
