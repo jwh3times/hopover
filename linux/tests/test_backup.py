@@ -9,6 +9,8 @@ where they fail: CI's Linux runner installs the 7zip package.
 """
 
 import contextlib
+import errno
+import hashlib
 import io
 import json
 import os
@@ -669,6 +671,299 @@ class AutoSplitTests(unittest.TestCase):
         ):
             with self.subTest(file_systems=file_systems, split_mb=split_mb):
                 self.assertEqual(backup.auto_split_bytes(file_systems, split_mb), size)
+
+
+def git(folder, *args):
+    """git in a scratch repository, with nobody's settings and no signing."""
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    who = ["-c", "user.name=test", "-c", "user.email=test@example.invalid"]
+    subprocess.run(
+        ["git", "-C", str(folder), "-c", "core.autocrlf=false", *who, *args],
+        check=True,
+        capture_output=True,
+        env=env,
+    )
+
+
+class ToolFolderTests(TempDir):
+    """copy_tool_folder, with the cases tests/SaveBackup.Tests.ps1 gives Copy-ToolFolder in
+    lib/Backup.ps1."""
+
+    SEVEN_ZIP_EXE = b"the pinned 7zr.exe"
+    RELEASE = {
+        "Hopover.cmd": "@echo off\n",
+        "README.md": "# Hopover\n",
+        "lib/7zip.json": json.dumps({"sha256": hashlib.sha256(SEVEN_ZIP_EXE).hexdigest()}),
+        "lib/7zr.exe": SEVEN_ZIP_EXE,
+        "lib/version.txt": "v9.9.9\n",
+        "linux/backup.py": "# the module\n",
+    }
+
+    def release(self, **more):
+        tool = self.folder()
+        write_tree(tool, {**self.RELEASE, **more})
+        return tool
+
+    def copied(self, dest):
+        return sorted(tree_of(dest / "Hopover"))
+
+    def test_copies_a_release_copy_less_its_data_its_backups_and_what_running_it_left(self):
+        kept = sorted([*self.RELEASE, ".hopover-copy"])
+        left_out = {
+            "data/config.json": "{}",
+            "mine/config.json": "{}",
+            "old.hopover.7z": "a Backup",
+            "LOUD.HOPOVER.7Z": "a renamed Backup",
+            "saved/old.hopover.7z.001": "a piece",
+            "START HERE.txt": "Hopover Backups",
+            "Hopover/Hopover.cmd": "an older copy",
+            "Hopover.partial-12/Hopover.cmd": "a copy that was stopped",
+            "linux/__pycache__/backup.cpython-310.pyc": "compiled",
+        }
+        tool, dest = self.release(**left_out), self.folder()
+        made = backup.copy_tool_folder(dest, tool, data_dir=tool / "mine")
+        self.assertEqual(made, (True, str(dest / "Hopover"), ""))
+        self.assertEqual(self.copied(dest), kept)
+        self.assertEqual([p.name for p in dest.iterdir()], ["Hopover"])
+
+    def test_leaves_out_a_data_folder_in_capitals(self):
+        tool, dest = self.release(**{"DATA/config.json": "{}"}), self.folder()
+        backup.copy_tool_folder(dest, tool)
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, ".hopover-copy"]))
+
+    def test_copies_files_that_only_look_like_your_data_or_a_backup(self):
+        alike = {
+            "linux/data/table.json": "{}",
+            "linux/hopover/module.py": "",
+            "docs/old.hopover.7z.md": "about Backups",
+        }
+        tool, dest = self.release(**alike), self.folder()
+        backup.copy_tool_folder(dest, tool)
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, *alike, ".hopover-copy"]))
+
+    def test_copies_it_when_there_is_no_data_folder(self):
+        tool, dest = self.release(), self.folder()
+        self.assertTrue(backup.copy_tool_folder(dest, tool, data_dir=tool / "data").written)
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, ".hopover-copy"]))
+
+    @unittest.skipIf(os.name != "posix", "links need no rights on Linux only")
+    def test_leaves_out_a_data_folder_named_through_a_link(self):
+        tool, dest = self.release(**{"mine/config.json": "{}"}), self.folder()
+        link = self.tmp / "hopover-link"
+        link.symlink_to(tool)
+        backup.copy_tool_folder(dest, tool, data_dir=link / "mine")
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, ".hopover-copy"]))
+
+    @unittest.skipIf(os.name != "posix", "named pipes are POSIX")
+    def test_passes_over_a_named_pipe(self):
+        tool, dest = self.release(), self.folder()
+        os.mkfifo(tool / "pipe")
+        backup.copy_tool_folder(dest, tool)
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, ".hopover-copy"]))
+
+    def test_copies_a_release_copy_whose_backups_are_saved_inside_it(self):
+        for where in (".", "backups"):
+            with self.subTest(where=where):
+                tool = self.release(**{f"{where}/holiday.jpg": "yours"})
+                dest = tool / where
+                backup.copy_tool_folder(dest, tool)
+                self.assertIn("Hopover.cmd", self.copied(dest))
+                self.assertNotIn("backups/holiday.jpg", self.copied(dest))
+                self.assertFalse(
+                    [f for f in self.copied(dest) if "Hopover/" in f or "partial" in f]
+                )
+
+    @unittest.skipIf(os.name != "posix", "links need no rights on Linux only")
+    def test_never_follows_a_link_out_of_the_tool(self):
+        tool, dest, private = self.release(), self.folder(), self.folder()
+        write_tree(private, {"id_ed25519": "a private key"})
+        (tool / "keys").symlink_to(private)
+        (tool / "key").symlink_to(private / "id_ed25519")
+        backup.copy_tool_folder(dest, tool)
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, ".hopover-copy"]))
+
+    @unittest.skipIf(os.name != "posix" or os.geteuid() == 0, "root reads every folder")
+    def test_refuses_a_copy_missing_a_folder_it_couldnt_read(self):
+        tool, dest = self.release(**{"ui/index.html": "the page"}), self.folder()
+        before = {"Hopover/.hopover-copy": b"ours", "Hopover/ui/index.html": b"the last copy"}
+        write_tree(dest, before)
+        (tool / "ui").chmod(0)
+        self.addCleanup((tool / "ui").chmod, 0o700)
+        with self.assertRaises(PermissionError):
+            backup.copy_tool_folder(dest, tool)
+        self.assertEqual(tree_of(dest), before)
+        self.assertEqual([p.name for p in dest.iterdir()], ["Hopover"], "no partial folder")
+
+    def test_carries_only_the_7_zip_the_pin_names(self):
+        tool, dest = self.release(**{"lib/7zr.exe": b"another program"}), self.folder()
+        self.assertTrue(backup.copy_tool_folder(dest, tool).written)
+        self.assertNotIn("lib/7zr.exe", self.copied(dest))
+        self.assertIn("lib/7zip.json", self.copied(dest))
+
+    def clone(self):
+        clone = self.folder()
+        write_tree(
+            clone,
+            {
+                **self.RELEASE,
+                "lib/version.txt": "$Format:%(describe:tags=true)$\n",
+                "docs/guide.md": "for developers",
+                "untracked.txt": "not Hopover's",
+                ".env": "TOKEN=secret",
+                "data/config.json": "{}",
+                ".gitattributes": "/.gitattributes export-ignore\n/.gitignore export-ignore\n"
+                "/docs export-ignore\n",
+                ".gitignore": "/.env\n/data/\n/lib/7zr.exe\n",
+            },
+        )
+        git(clone, "init", "-q")
+        tracked = [f for f in self.RELEASE if f != "lib/7zr.exe"]
+        git(clone, "add", ".gitattributes", ".gitignore", "docs/guide.md", *tracked)
+        git(clone, "commit", "-q", "-m", "test")
+        git(clone, "tag", "v1.2.3")
+        return clone
+
+    def test_copies_from_a_clone_what_the_release_zip_holds_with_the_version(self):
+        clone, dest = self.clone(), self.folder()
+        self.assertTrue(backup.copy_tool_folder(dest, clone).written)
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, ".hopover-copy"]))
+        self.assertEqual((dest / "Hopover/lib/version.txt").read_text("utf-8"), "v1.2.3")
+
+    def test_changes_nothing_when_git_cant_read_the_clone(self):
+        tool, dest = self.release(**{".git/broken": "", ".env": "TOKEN=secret"}), self.folder()
+        before = {"Hopover/.hopover-copy": b"ours", "Hopover/Hopover.cmd": b"the last copy"}
+        write_tree(dest, before)
+        with self.assertRaisesRegex(backup.BackupError, "git"):
+            backup.copy_tool_folder(dest, tool)
+        self.assertEqual(tree_of(dest), before)
+        self.assertEqual([p.name for p in dest.iterdir()], ["Hopover"], "no partial folder")
+
+    def test_says_so_when_a_clone_has_no_git_to_read_it(self):
+        clone, dest = self.clone(), self.folder()
+        with (
+            unittest.mock.patch.dict(os.environ, {"PATH": str(self.folder())}),
+            self.assertRaisesRegex(backup.BackupError, "git couldn't give the tool's files"),
+        ):
+            backup.copy_tool_folder(dest, clone)
+        self.assertEqual(list(dest.iterdir()), [])
+
+    def test_ended_part_way_it_keeps_the_last_copy_and_no_part_of_the_new_one(self):
+        # The drive fills, or a Stop ends the job (backup_job.py's _stopped).
+        for end in (OSError(errno.ENOSPC, "No space left on device"), SystemExit(143)):
+            with self.subTest(end=end):
+                tool, dest = self.release(), self.folder()
+                before = {"Hopover/.hopover-copy": b"ours", "Hopover/Hopover.cmd": b"the last copy"}
+                write_tree(dest, before)
+                copy, copied = shutil.copyfile, []
+
+                def ends(source, to, end=end, copy=copy, copied=copied):
+                    if len(copied) == 2:
+                        raise end
+                    copied.append(copy(source, to))
+
+                with (
+                    unittest.mock.patch.object(backup.shutil, "copyfile", ends),
+                    self.assertRaises(type(end)),
+                ):
+                    backup.copy_tool_folder(dest, tool)
+                self.assertEqual(len(copied), 2, "it ended with files already written")
+                self.assertEqual(tree_of(dest), before)
+
+    def test_starts_afresh_over_part_of_a_copy_left_by_a_job_with_its_number(self):
+        tool, dest = self.release(), self.folder()
+        write_tree(dest, {f"Hopover.partial-{os.getpid()}/stale.txt": "cut off"})
+        backup.copy_tool_folder(dest, tool)
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, ".hopover-copy"]))
+
+    def test_replaces_its_own_folder(self):
+        tool, dest = self.release(), self.folder()
+        write_tree(dest, {"Hopover/.hopover-copy": "ours", "Hopover/stale.txt": "older"})
+        self.assertTrue(backup.copy_tool_folder(dest, tool).written)
+        self.assertEqual(self.copied(dest), sorted([*self.RELEASE, ".hopover-copy"]))
+
+    def test_leaves_alone_a_folder_it_didnt_write_or_one_holding_a_data_folder(self):
+        for there in (
+            {"Hopover/Hopover.cmd": b"a download"},
+            {"Hopover/.hopover-copy": b"ours", "Hopover/data/config.json": b"{}"},
+        ):
+            with self.subTest(there=sorted(there)):
+                dest = self.folder()
+                write_tree(dest, there)
+                made = backup.copy_tool_folder(dest, self.release())
+                self.assertEqual(made, (False, str(dest / "Hopover"), "not-hopover"))
+                self.assertEqual(tree_of(dest), there)
+
+    def test_leaves_the_copy_it_runs_from_in_place(self):
+        dest = self.folder()
+        write_tree(dest / "Hopover", {**self.RELEASE, ".hopover-copy": "ours"})
+        before = tree_of(dest)
+        made = backup.copy_tool_folder(dest, dest / "Hopover" / "lib" / "..")
+        self.assertEqual((made.written, made.reason), (True, "running-from-it"))
+        self.assertEqual(tree_of(dest), before)
+
+
+class StartHereTests(TempDir):
+    """write_start_here, whose words are Write-StartHere's in lib/Backup.ps1."""
+
+    def start(self, dest, tool_there=True):
+        backup.write_start_here(dest, tool_there)
+        return (dest / "START HERE.txt").read_bytes().decode("utf-8")
+
+    def test_lists_every_backup_there_oldest_first_and_a_split_one_by_its_first_piece(self):
+        dest = self.folder()
+        noon = datetime(2026, 12, 20, 12, 5).timestamp()
+        for hours, name in enumerate(
+            ("Zebra.hopover.7z", "Café.HOPOVER.7Z", "Big.hopover.7z.001", "Big.hopover.7z.002")
+        ):
+            write_tree(dest, {name: "a Backup"})
+            os.utime(dest / name, (noon + 3600 * hours,) * 2)
+        write_tree(dest, {"holiday.7z": "not a Backup"})
+        (dest / "Folder.hopover.7z").mkdir()
+        listed = [line for line in self.start(dest).split("\r\n") if "   made " in line]
+        self.assertEqual(
+            listed,
+            [
+                "  Zebra.hopover.7z   made 2026-12-20 12:05",
+                "  Café.HOPOVER.7Z   made 2026-12-20 13:05",
+                "  Big.hopover.7z.001   made 2026-12-20 14:05"
+                " (the first of its pieces: keep them all together)",
+            ],
+        )
+
+    def test_lists_a_backup_whose_name_isnt_utf_8(self):
+        dest = self.folder()
+        # How Python reads a Latin-1 name from the drive.
+        write_tree(dest, {"Caf\udce9.hopover.7z": "a Backup"})
+        self.assertIn("  Caf?.hopover.7z   made ", self.start(dest))
+
+    def test_points_to_the_download_when_hopover_isnt_beside_it(self):
+        start = self.start(self.folder(), tool_there=False)
+        self.assertIn("https://github.com/jwh3times/hopover/releases/latest", start)
+        self.assertNotIn("beside this file", start)
+
+    def test_says_a_windows_pc_needs_the_network_only_when_the_copy_has_no_7_zip(self):
+        dest = self.folder()
+        self.assertIn(
+            "\r\n  Hopover downloads 7-Zip there the first time, so that PC needs the network.\r\n",
+            self.start(dest),
+        )
+        write_tree(dest, {"Hopover/lib/7zr.exe": b"7-Zip"})
+        self.assertNotIn("network", self.start(dest))
+
+    def test_says_it_in_the_words_lib_backup_ps1_uses(self):
+        ps1 = (Path(__file__).resolve().parents[2] / "lib" / "Backup.ps1").read_text("utf-8")
+        body = ps1[ps1.index("function Write-StartHere") : ps1.index("function Find-Backup")]
+        header, there, download, footer = (
+            [line.replace("''", "'") for line in re.findall(r"'((?:[^']|'')*)'", array)]
+            for array in re.findall(r"\$lines \+?= @\((.*?)\)", body, re.S)
+        )
+        dest = self.folder()
+        write_tree(dest, {"Hopover/lib/7zr.exe": b"7-Zip"})
+        for tool_there, how in ((True, there), (False, download)):
+            with self.subTest(tool_there=tool_there):
+                self.assertEqual(
+                    self.start(dest, tool_there).split("\r\n"), [*header, "", *how, *footer, ""]
+                )
 
 
 class SecretExtrasTests(unittest.TestCase):

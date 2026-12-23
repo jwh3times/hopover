@@ -5,6 +5,7 @@ settings export (linux/export_settings.py) and the extras (linux/extras.py), wit
 Options, restore plan and notes, leaving out the extras the plan turns off (linux/plan.py's
 leaves_out), since no restore would put them back. Then it packs the lot with linux/backup.py into
 <name>.hopover.7z, AES-256 encrypted with its file names hidden, and removes the staging folder.
+Beside the Backup it leaves a Hopover folder, a copy of the tool, and START HERE.txt.
 
     python3 linux/backup_job.py --destination "/media/me/USB" --name "Laptop 2026-12-08"
 
@@ -103,6 +104,7 @@ def make_linux_backup(
     seven_zip=None,
     scan_dir=None,
     split_mb=0,
+    tool=None,
 ):
     """Makes <destination>/<name>.hopover.7z of this PC, as New-Backup.ps1 does, and returns
     backup.make_backup's Made. Its progress goes to `event_log`, ending with job-finished; a
@@ -129,6 +131,7 @@ def make_linux_backup(
             seven_zip=seven_zip,
             scan_dir=scan_dir,
             split_mb=split_mb,
+            tool=tool or TOOL,
         )
     except NoRoom as e:
         event("job-finished", ok=False, code="no-room", details=e.details)
@@ -136,6 +139,36 @@ def make_linux_backup(
     except Exception as e:
         event("job-finished", ok=False, code="backup-failed", details={"reason": str(e)})
         raise
+
+
+def save_tool_beside(folder, tool, data, event):
+    """The tool and START HERE.txt beside the Backup in `folder`, so a fresh PC can open it. The
+    Backup is made by now: what goes wrong here is a problem to say, not a failed Backup."""
+    tool_there = False
+    tool_folder = folder / backup.TOOL_FOLDER
+    try:
+        copied = backup.copy_tool_folder(folder, tool, data_dir=data)
+        tool_there = copied.written
+        if not tool_there:
+            print(
+                f"  [!] There is a Hopover folder in {folder} that isn't Hopover's, so the tool "
+                "wasn't saved beside the Backup; START HERE.txt says where to download it.",
+                flush=True,
+            )
+            event("message", code="tool-folder-taken", details={"path": copied.path})
+    except Exception as e:
+        print(f"  [!] Couldn't save the Hopover folder beside the Backup: {e}", flush=True)
+        event(
+            "message",
+            code="tool-folder-failed",
+            details={"path": str(tool_folder), "reason": str(e)},
+        )
+    start = folder / backup.START_HERE
+    try:
+        backup.write_start_here(folder, tool_there)
+    except Exception as e:
+        print(f"  [!] Couldn't write START HERE.txt beside the Backup: {e}", flush=True)
+        event("message", code="start-here-failed", details={"path": str(start), "reason": str(e)})
 
 
 def _make(
@@ -155,6 +188,7 @@ def _make(
     seven_zip,
     scan_dir,
     split_mb,
+    tool,
 ):
     steps = [s.lower() for s in steps]
     if "all" in steps:
@@ -162,6 +196,8 @@ def _make(
     unknown = [s for s in steps if s not in STEPS]
     if unknown:
         raise ValueError(f"Unknown step(s): {', '.join(unknown)}. Choose from: {', '.join(STEPS)}.")
+    # As make_backup reads it, so everything lands beside the Backup.
+    destination = Path(os.path.abspath(destination))
     data = Path(data or os.environ.get("HOPOVER_DATA") or TOOL / "data")
     home = Path(home or Path.home())
     options = restore_linux.load_options(data)
@@ -304,6 +340,8 @@ def _make(
                 file=sys.stderr,
             )
             event("message", code="staging-not-removed", details={"path": str(staging)})
+
+    save_tool_beside(destination, tool, data, event)
 
     size = sum(Path(f).stat().st_size for f in made.files)
     pieces = f" in {len(made.files)} pieces" if len(made.files) > 1 else ""
