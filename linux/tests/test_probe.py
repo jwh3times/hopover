@@ -1,0 +1,183 @@
+"""Tests for linux/probe.py: the places Back up suggests saving a Backup on Linux, as
+tests/SaveBackup.Tests.ps1 tests Get-SavePlaces in lib/Probe.ps1. Each reads a scratch filesystem
+root, with a stand-in for lsblk and stat that prints what they print.
+
+    python3 -m unittest discover -s linux/tests
+"""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import export_settings  # noqa: E402
+import probe  # noqa: E402
+
+
+class SavePlacesTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="hopover-probe-"))
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.home = self.root / "home" / "me"
+        self.home.mkdir(parents=True)
+        self.devices = []
+        self.file_systems = {}
+
+    def device(self, *mounts, label=None, kind="ext2/ext3", children=(), **flags):
+        """One of lsblk's rows, mounted on folders made for it under the scratch root."""
+        paths = []
+        for m in mounts:
+            p = self.root / m if m else self.root
+            p.mkdir(parents=True, exist_ok=True)
+            self.file_systems[str(p)] = kind
+            paths.append(str(p))
+        row = {"label": label, "mountpoints": paths or [None], "hotplug": False, "rm": False}
+        return {**row, **flags, **({"children": list(children)} if children else {})}
+
+    def run_tool(self, args):
+        if args[0] == "lsblk":
+            return 0, json.dumps({"blockdevices": self.devices})
+        self.assertEqual(args[:-1], ["stat", "-f", "-c", "%T", "--"])
+        return 0, self.file_systems.get(args[-1], "ext2/ext3") + "\n"
+
+    def places(self, run=None):
+        with mock.patch.object(shutil, "disk_usage", lambda p: SimpleNamespace(free=5000)):
+            return probe.save_places(run or self.run_tool, self.home, self.root)
+
+    def paths(self):
+        return [Path(p["path"]).relative_to(self.root).as_posix() for p in self.places()]
+
+    def dropbox(self, info):
+        (self.home / ".dropbox").mkdir()
+        text = info if isinstance(info, str) else json.dumps(info)
+        (self.home / ".dropbox/info.json").write_text(text, encoding="utf-8")
+
+    def test_lists_removable_drives_then_synced_folders_then_other_drives(self):
+        box = self.home / "Dropbox"
+        box.mkdir()
+        self.dropbox({"personal": {"path": str(box), "host": 1}})
+        self.devices = [
+            self.device(children=[self.device("")]),
+            self.device(children=[self.device("mnt/data", label="Data")]),
+            self.device(
+                hotplug=True,
+                children=[self.device("media/me/STICK", label="STICK", kind="msdos")],
+            ),
+        ]
+        stick, synced, data = self.places()
+        self.assertEqual(
+            stick,
+            {
+                "path": str(self.root / "media/me/STICK"),
+                "kind": "removable",
+                "service": None,
+                "label": "STICK",
+                "freeBytes": 5000,
+                "fileSystem": "FAT32",
+                "wiped": False,
+            },
+        )
+        self.assertEqual((synced["kind"], synced["service"]), ("synced", "dropbox"))
+        self.assertEqual(synced["path"], str(box / "Hopover Backups"))
+        self.assertEqual((synced["label"], synced["freeBytes"]), ("Dropbox", 5000))
+        self.assertEqual((data["kind"], data["label"]), ("drive", "Data"))
+
+    def test_a_drive_is_removable_when_the_disk_it_is_on_is(self):
+        # A USB disk's partition, and an encrypted one opened: only the disk says so.
+        opened = self.device("run/media/me/Safe")
+        self.devices = [self.device(rm=True, children=[self.device(children=[opened])])]
+        self.assertEqual([p["kind"] for p in self.places()], ["removable"])
+
+    def test_leaves_out_the_system_and_what_isnt_where_drives_are_mounted(self):
+        self.devices = [
+            self.device("", "mnt/whole-disk"),
+            self.device("home"),
+            self.device("boot/efi", kind="msdos"),
+            self.device("srv/files"),
+            self.device("mnt"),
+            self.device(),
+            self.device("mnt/kept"),
+        ]
+        self.assertEqual(self.paths(), ["mnt/kept"])
+
+    def test_leaves_out_a_disc(self):
+        self.devices = [
+            self.device("media/me/INSTALL", kind="isofs", rm=True),
+            self.device("media/me/FILM", kind="udf", rm=True),
+        ]
+        self.assertEqual(self.places(), [])
+
+    @unittest.skipIf(os.name != "posix" or os.geteuid() == 0, "a folder's mode binds only a user")
+    def test_leaves_out_a_drive_you_cant_write_to(self):
+        self.devices = [self.device("mnt/roots"), self.device("mnt/yours")]
+        (self.root / "mnt/roots").chmod(0o555)
+        self.assertEqual(self.paths(), ["mnt/yours"])
+
+    def test_lists_a_drive_once_in_order_of_its_folder(self):
+        # A RAID's file system shows under each of its disks, and one drive can be mounted twice.
+        raid = self.device("mnt/raid")
+        self.devices = [
+            self.device("mnt/twice-b", "mnt/twice-a"),
+            self.device(children=[raid]),
+            self.device(children=[raid]),
+        ]
+        self.assertEqual(self.paths(), ["mnt/raid", "mnt/twice-a"])
+
+    def test_a_drive_gone_since_lsblk_saw_it_is_passed_over(self):
+        self.devices = [self.device("media/me/GONE", rm=True), self.device("mnt/here")]
+        (self.root / "media/me/GONE").rmdir()
+        self.assertEqual(self.paths(), ["mnt/here"])
+
+    def test_suggests_nothing_without_lsblk_or_with_output_it_cant_read(self):
+        for out in ((127, ""), (0, "not json"), (0, "[]"), (0, '{"blockdevices": null}')):
+            with self.subTest(out=out):
+                self.assertEqual(self.places(lambda args, out=out: out), [])
+
+    @unittest.skipIf(os.name != "posix", "the stand-in is a shell script")
+    def test_reads_a_drives_name_as_utf_8_whatever_the_pcs_language(self):
+        # The real run_command, and a stand-in lsblk that prints as lsblk does: in its locale.
+        (self.root / "mnt/musique").mkdir(parents=True)
+        self.devices = [self.device("mnt/musique", label="Été")]
+        text = json.dumps({"blockdevices": self.devices}, ensure_ascii=False)
+        (self.root / "utf-8.json").write_text(text, encoding="utf-8")
+        tools = self.root / "bin"
+        tools.mkdir()
+        lsblk = tools / "lsblk"
+        lsblk.write_text(
+            f'#!/bin/sh\n[ "$LC_ALL" = C.UTF-8 ] && cat "{self.root}/utf-8.json" || echo "{{}}"\n'
+        )
+        lsblk.chmod(0o755)
+        path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+        with mock.patch.dict(os.environ, {"PATH": path, "LC_ALL": "POSIX"}):
+            places = self.places(export_settings.run_command)
+        self.assertEqual([p["label"] for p in places], ["Été"])
+
+    def test_passes_over_a_dropbox_folder_that_isnt_there_or_cant_be_read(self):
+        self.dropbox({"personal": {"path": str(self.home / "gone")}, "business": "?", "x": {}})
+        self.assertEqual(self.places(), [])
+        (self.home / ".dropbox/info.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.places(), [])
+
+    def test_lists_both_of_a_works_and_a_personal_dropbox(self):
+        for name in ("Dropbox (Personal)", "Dropbox (Work)"):
+            (self.home / name).mkdir()
+        self.dropbox(
+            {
+                "personal": {"path": str(self.home / "Dropbox (Personal)")},
+                "business": {"path": str(self.home / "Dropbox (Work)")},
+            }
+        )
+        self.assertEqual(
+            [p["label"] for p in self.places()], ["Dropbox (Personal)", "Dropbox (Work)"]
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

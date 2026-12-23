@@ -7,11 +7,12 @@ hopover.sh starts it; on its own:
 
 Back up first looks through this PC (scan.py, a job of its own) for the groups and items a Back up
 would hold, which its "What to back up" and Customize show and turn off in the restore plan
-(plan.py); then it makes a Backup of this PC with its password, as a job in a child process
+(plan.py), and suggests places to save (probe.py): mounted drives and Dropbox. Then it makes a
+Backup of this PC with its password, and a second copy when asked, as a job in a child process
 (backup_job.py), leaving out what the plan turns off. Restore lists the Backups it finds on
-mounted drives (/media, /run/media, /mnt), in the Downloads folder (XDG_DOWNLOAD_DIR, else
-~/Downloads) and beside Hopover's folder (or one chosen in a file dialog, or in the page's own
-folder browser where there is none). Open unpacks a Backup for Customize. Restore uses that copy
+mounted drives (/media, /run/media, /mnt), in Dropbox's Hopover Backups folder, in the Downloads
+folder (XDG_DOWNLOAD_DIR, else ~/Downloads) and beside Hopover's folder (or one chosen in a file
+dialog, or in the page's own folder browser where there is none). Open unpacks a Backup for Customize. Restore uses that copy
 and its plan. Both run as jobs (restore_job.py): closing the browser tab doesn't stop a job, and opening the page
 again reconnects to it; a confirmed Stop on the page, or closing this terminal, ends it. What's
 left for you to do is a to-do list the page shows every time Hopover opens, until each item is
@@ -57,6 +58,7 @@ import backup
 import export_settings
 import jobs
 import plan
+import probe
 import todo
 
 HERE = Path(__file__).resolve().parent
@@ -141,15 +143,30 @@ def download_folder(home):
 
 def search_places(started_from, root="/"):
     """Where Restore looks for Backups without the user browsing, each with how many folders down,
-    as lib/Backup.ps1's Get-BackupSearchPlaces does on Windows (which also looks in the synced
-    folders' Hopover Backups folders): each mounted drive's top folder and its Hopover folder, the Downloads folder, and Hopover's own folder and the one it is in
-    (Hopover is written beside a Backup)."""
+    as lib/Backup.ps1's Get-BackupSearchPlaces does on Windows: each mounted drive's top folder and
+    its Hopover folder, the Hopover Backups folder Back up suggests in each Dropbox account, the
+    Downloads folder, and Hopover's own folder and the one it is in (Hopover is written beside a
+    Backup)."""
     home = Path(os.path.expanduser("~"))
     started = Path(started_from)
     places = []
     for drive in mounted_drives(root):
         places += [(drive, 0), (drive / "Hopover", 1)]
+    places += [(d / probe.SYNCED_BACKUP_FOLDER, 1) for d in probe.dropbox_folders(home)]
     return places + [(download_folder(home), 2), (started, 1), (started.parent, 0)]
+
+
+def save_folder(given):
+    """A folder to save a Backup in, from what the user gave: its whole path, and None or the
+    refusal's code and details, as Hopover.ps1's Resolve-SaveFolder does."""
+    path = os.path.expandvars(os.path.expanduser(str(given or "").strip()))
+    # A whole path: anything else would be taken from wherever Hopover happens to run.
+    if not os.path.isabs(path):
+        return path, ("destination-not-whole", {"path": path})
+    path = os.path.normpath(path)
+    if not backup.save_folder_ready(path):
+        return path, ("destination-not-found", {"path": path})
+    return path, None
 
 
 def backup_entry(found):
@@ -592,9 +609,6 @@ class Hopover:
         if self.active_job():
             return req.send_error_code(409, "job-running")
         name = str(body.get("name") or "").strip()
-        destination = os.path.expandvars(
-            os.path.expanduser(str(body.get("destination") or "").strip())
-        )
         password = str(body.get("password") or "")
         if not name:
             return req.send_error_code(400, "name-missing")
@@ -604,19 +618,22 @@ class Hopover:
             or DEVICE_NAME.match(name.split(".")[0].strip())
         ):
             return req.send_error_code(400, "name-invalid", {"name": name})
-        if not destination:
+        if not str(body.get("destination") or "").strip():
             return req.send_error_code(400, "destination-missing")
-        # A whole path: anything else would be taken from wherever Hopover happens to run.
-        if not os.path.isabs(destination):
-            return req.send_error_code(400, "destination-not-whole", {"path": destination})
-        destination = os.path.normpath(destination)
-        if not os.path.isdir(destination):
-            return req.send_error_code(400, "destination-not-found", {"path": destination})
-        # A second copy is Windows-only for now (#21).
-        if str(body.get("copyTo") or "").strip():
-            return req.send_error_code(400, "copy-not-supported")
+        destination, problem = save_folder(body["destination"])
+        if problem:
+            return req.send_error_code(400, *problem)
         if backup.backup_files(destination, name):
             return req.send_error_code(400, "backup-exists", {"name": name, "path": destination})
+        copy_to = ""
+        if str(body.get("copyTo") or "").strip():
+            copy_to, problem = save_folder(body["copyTo"])
+            if problem:
+                return req.send_error_code(400, *problem)
+            if backup.same_folder(copy_to, destination):
+                return req.send_error_code(400, "copy-same-place", {"path": copy_to})
+            if backup.backup_files(copy_to, name):
+                return req.send_error_code(400, "backup-exists", {"name": name, "path": copy_to})
         if len(password) < 8:
             return req.send_error_code(400, "password-too-short")
         if password != str(body.get("passwordAgain") or ""):
@@ -637,11 +654,13 @@ class Hopover:
             events,
             "job-started",
             code="backup-started",
-            details={"name": name, "destination": destination},
+            details={"name": name, "destination": destination, "copyTo": copy_to},
         )
         script = self.backup_script or str(BACKUP_JOB)
         cmd = [sys.executable, script, "--destination", destination, "--name", name]
         cmd += ["--staging-dir", str(folder / "staging"), "--event-log", str(events)]
+        if copy_to:
+            cmd += ["--copy-to", copy_to]
         scan = self.scan_folder()
         if scan:
             cmd += ["--scan-dir", str(scan)]
@@ -783,8 +802,8 @@ class Hopover:
         if route == "GET /api/backups":
             return req.send_json({"backups": self.found_backups()})
         if route == "GET /api/destinations":
-            # Suggested places to save are Windows-only for now (#21): none here.
-            return req.send_json({"places": []})
+            home = os.path.expanduser("~")
+            return req.send_json({"places": probe.save_places(export_settings.run_command, home)})
         if route == "POST /api/pick-file":
             start = str(body.get("start") or "") if isinstance(body, dict) else ""
             entry, shown = picked_file(start)

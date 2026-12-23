@@ -14,6 +14,7 @@ The password always goes in on standard input, never on 7-Zip's command line.
 """
 
 import argparse
+import contextlib
 import getpass
 import hashlib
 import io
@@ -547,6 +548,75 @@ def make_backup(
     first = f"{archive}.001" if split_bytes > 0 else str(archive)
     files = [str(p) for p in backup_files(destination, name)]
     return Made(first, files, encrypt, left_out)
+
+
+def save_folder_ready(folder):
+    """Can a Backup be saved in `folder`: it is there, or the folder it would go in is, and takes
+    new folders. A USB drive's folder goes when it's unplugged, and the one above is root's, so
+    its place on this PC's own disk is never made instead."""
+    folder = Path(folder)
+    if folder.is_dir():
+        return True
+    parent = folder.parent
+    return not folder.exists() and parent.is_dir() and os.access(parent, os.W_OK | os.X_OK)
+
+
+def same_folder(a, b):
+    """Are these one folder, whatever path each is given by? Either may not be there yet."""
+    with contextlib.suppress(OSError):
+        return os.path.samefile(a, b)
+    return os.path.realpath(a) == os.path.realpath(b)
+
+
+# How much of a copy is written before it is pushed out to the drive: a slow stick then never has
+# much left to write when a Stop comes.
+COPY_CHUNK = 16 * 2**20
+
+
+def copy_file(source, to, started):
+    """Copies a file, all of it on the drive before this returns, and says so to `started` once
+    the new file is there. Refuses to write over one."""
+    with open(source, "rb") as src, open(to, "xb") as dst:
+        started()
+        while chunk := src.read(COPY_CHUNK):
+            dst.write(chunk)
+            dst.flush()
+            os.fsync(dst.fileno())
+        if hasattr(os, "posix_fadvise"):
+            # Forget what's in memory, so the copy's test reads the drive.
+            os.posix_fadvise(dst.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+    st = os.stat(source)
+    with contextlib.suppress(OSError):  # a drive may refuse a file's time
+        os.utime(to, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+
+def copy_backup(files, destination, password=None, seven_zip=None):
+    """Copies a Backup's files (every piece of a split one) into a second folder, made if missing,
+    and tests the copy there with the password, as Copy-BackupTo in lib/Backup.ps1 does. Returns
+    the path of the copy's first file. One that fails, or is stopped, is removed, with the folder
+    when this made it."""
+    destination = Path(os.path.abspath(destination))
+    made_folder = not destination.is_dir()
+    copied, done = [], False
+    try:
+        destination.mkdir(exist_ok=True)
+        for f in files:
+            to = destination / Path(f).name
+            copy_file(f, to, lambda to=to: copied.append(to))
+        tested = test_backup(copied[0], password, seven_zip)
+        if tested.result != "ok":
+            raise BackupError(f"the copy didn't pass its test ({tested.result}): {tested.message}")
+        done = True
+    finally:
+        if not done:
+            # A drive that's gone keeps what it has: say why the copy failed, not that.
+            for c in copied:
+                with contextlib.suppress(OSError):
+                    c.unlink()
+            if made_folder:
+                with contextlib.suppress(OSError):
+                    destination.rmdir()
+    return str(copied[0])
 
 
 # The file Hopover writes in each Hopover folder it leaves beside a Backup, the same as

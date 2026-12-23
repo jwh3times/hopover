@@ -1,7 +1,8 @@
 """A stand-in for backup_job.py, for linux/tests/test_api.py, as tests/fixtures/Stub-Backup.ps1 is
 for New-Backup.ps1: backup_job.py's parameters and the password on standard input, with events
 written the way backup_job.py writes them. HOPOVER_STUB says what it does: "finishes" (the default)
-makes a pretend Backup file and ends; "waits" leaves a staging file and a part-written Backup
+makes a pretend Backup file (and its copy, given --copy-to) and ends; "copy-fails" makes it and
+ends with its copy failed (copy-failed); "waits" leaves a staging file and a part-written Backup
 behind, then waits to be stopped; "packed" finishes the Backup but waits before saying so. It
 records what it was given in received.json beside its event log, so tests can see the password
 came on standard input only."""
@@ -25,6 +26,7 @@ ap.add_argument("--steps", default="all")
 ap.add_argument("--staging-dir")
 ap.add_argument("--scan-dir")
 ap.add_argument("--data")
+ap.add_argument("--copy-to")
 ap.add_argument("--event-log")
 args = ap.parse_args()
 mode = os.environ.get("HOPOVER_STUB") or "finishes"
@@ -39,6 +41,7 @@ received = {
 }
 Path(events).with_name("received.json").write_text(json.dumps(received), encoding="utf-8")
 
+Path(args.destination).mkdir(exist_ok=True)
 backup = Path(args.destination) / f"{args.name}.hopover.7z"
 if mode == "waits":
     # Left behind before the step says it started: tests wait for that event, then look for these.
@@ -59,10 +62,26 @@ backup.write_text("a pretend Backup\n")
 size = backup.stat().st_size
 jobs.add_job_event(events, "item", code="backup-file", details={"path": str(backup), "bytes": size})
 jobs.add_job_event(events, "percent", percent=100)
+copies = [str(backup)]
+if args.copy_to:
+    copy = Path(args.copy_to) / backup.name
+    if mode == "copy-fails":
+        details = {"path": str(backup), "copy": str(copy), "reason": "it didn't pass its test"}
+        jobs.add_job_event(events, "job-finished", ok=False, code="copy-failed", details=details)
+        sys.exit(1)
+    copy.parent.mkdir(exist_ok=True)
+    copy.write_bytes(backup.read_bytes())
+    copies.append(str(copy))
 jobs.add_job_event(
     events,
     "job-finished",
     ok=True,
     code="backup-made",
-    details={"path": str(backup), "bytes": size, "pieces": 1, "encrypted": True},
+    details={
+        "path": str(backup),
+        "bytes": size,
+        "pieces": 1,
+        "encrypted": True,
+        "copies": copies,
+    },
 )

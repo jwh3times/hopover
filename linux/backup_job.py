@@ -5,7 +5,9 @@ settings export (linux/export_settings.py) and the extras (linux/extras.py), wit
 Options, restore plan and notes, leaving out the extras the plan turns off (linux/plan.py's
 leaves_out), since no restore would put them back. Then it packs the lot with linux/backup.py into
 <name>.hopover.7z, AES-256 encrypted with its file names hidden, and removes the staging folder.
-Beside the Backup it leaves a Hopover folder, a copy of the tool, and START HERE.txt.
+Beside the Backup it leaves a Hopover folder, a copy of the tool, and START HERE.txt. With
+--copy-to it also saves the Backup in a second folder, tests that copy there with the password, and
+leaves the tool beside it too; if the copy fails, the Backup is kept.
 
     python3 linux/backup_job.py --destination "/media/me/USB" --name "Laptop 2026-12-08"
 
@@ -16,7 +18,8 @@ part of their own. --no-passwords-and-keys leaves them out. Your files come from
 XDG folders. Saved NetworkManager Wi-Fi profiles go only into a Backup with passwords and keys.
 
 Options:
-    --destination           the folder to save the Backup in
+    --destination           the folder to save the Backup in, made if the folder it goes in is there
+    --copy-to               also save a copy in this folder, tested there with the password
     --name                  the Backup's name (default: "<PC name> <yyyy-mm-dd>")
     --no-passwords-and-keys leave passwords and keys out
     --steps a,b             capture only these: catalog, settings, extras (default: all)
@@ -47,6 +50,7 @@ import export_settings
 import extras
 import jobs
 import plan as restore_plan
+import probe
 import restore_linux
 
 HERE = Path(__file__).resolve().parent
@@ -63,29 +67,38 @@ class NoRoom(backup.BackupError):
         super().__init__(f"Not enough space. {shortages} Free space or choose another folder.")
 
 
-def check_room(estimate, staging, destination):
-    """Staging and the packed Backup coexist. Charge both to a shared filesystem."""
+class CopyFailed(backup.BackupError):
+    """The Backup is made, but its second copy isn't."""
+
+    def __init__(self, made, copy, reason):
+        self.details = {"path": made.path, "copy": str(copy), "reason": str(reason)}
+        super().__init__(
+            f"The copy at {copy} failed, so it was removed: {reason}\n"
+            f"The Backup itself is saved at {made.path}. Copy it there yourself, or back up again."
+        )
+
+
+def there(folder):
+    """The folder itself, or the one it will be made in: what's there to ask about its drive."""
+    return folder if folder.is_dir() else folder.parent
+
+
+def check_room(estimate, staging, places):
+    """Staging and the packed Backup, in each of its places, coexist. Charge all of them to a
+    shared filesystem."""
     each = estimate + max(2**30, (estimate + 9) // 10)
     needs = {}
-    for folder in (staging, Path(destination)):
-        device = folder.stat().st_dev
-        drive = needs.setdefault(device, {"drive": str(folder), "needed": 0})
-        drive["needed"] += each
+    for folder in (staging, *places):
+        on = there(folder)
+        need = needs.setdefault(on.stat().st_dev, {"on": on, "drive": str(folder), "needed": 0})
+        need["needed"] += each
     short = []
-    for drive in needs.values():
-        free = shutil.disk_usage(drive["drive"]).free
-        if free < drive["needed"]:
-            short.append({**drive, "free": free})
+    for need in needs.values():
+        free = shutil.disk_usage(need["on"]).free
+        if free < need["needed"]:
+            short.append({"drive": need["drive"], "needed": need["needed"], "free": free})
     if short:
         raise NoRoom(estimate, short)
-
-
-def file_system(folder, run):
-    """The file system `folder` is on, "FAT32" named as Windows names it; "" when it can't be
-    read. stat calls every FAT "msdos"."""
-    _, out = run(["stat", "-f", "-c", "%T", "--", str(folder)])
-    kind = out.strip()
-    return "FAT32" if kind == "msdos" else kind
 
 
 def make_linux_backup(
@@ -105,10 +118,11 @@ def make_linux_backup(
     scan_dir=None,
     split_mb=0,
     tool=None,
+    copy_to=None,
 ):
-    """Makes <destination>/<name>.hopover.7z of this PC, as New-Backup.ps1 does, and returns
-    backup.make_backup's Made. Its progress goes to `event_log`, ending with job-finished; a
-    failure is said there too, then raised."""
+    """Makes <destination>/<name>.hopover.7z of this PC, as New-Backup.ps1 does, with a tested copy
+    of it in `copy_to` when given, and returns backup.make_backup's Made. Its progress goes to
+    `event_log`, ending with job-finished; a failure is said there too, then raised."""
 
     def event(kind, **kw):
         if event_log:
@@ -132,9 +146,13 @@ def make_linux_backup(
             scan_dir=scan_dir,
             split_mb=split_mb,
             tool=tool or TOOL,
+            copy_to=copy_to,
         )
     except NoRoom as e:
         event("job-finished", ok=False, code="no-room", details=e.details)
+        raise
+    except CopyFailed as e:
+        event("job-finished", ok=False, code="copy-failed", details=e.details)
         raise
     except Exception as e:
         event("job-finished", ok=False, code="backup-failed", details={"reason": str(e)})
@@ -189,6 +207,7 @@ def _make(
     scan_dir,
     split_mb,
     tool,
+    copy_to,
 ):
     steps = [s.lower() for s in steps]
     if "all" in steps:
@@ -198,6 +217,8 @@ def _make(
         raise ValueError(f"Unknown step(s): {', '.join(unknown)}. Choose from: {', '.join(STEPS)}.")
     # As make_backup reads it, so everything lands beside the Backup.
     destination = Path(os.path.abspath(destination))
+    copy_to = Path(os.path.abspath(copy_to)) if copy_to else None
+    places = [destination, copy_to] if copy_to else [destination]
     data = Path(data or os.environ.get("HOPOVER_DATA") or TOOL / "data")
     home = Path(home or Path.home())
     options = restore_linux.load_options(data)
@@ -205,10 +226,20 @@ def _make(
     plan = restore_plan.load_plan(data)
     seven_zip = backup.need_seven_zip(seven_zip)
     # Refused before anything is captured, as New-Backup.ps1 refuses it.
-    if backup.backup_files(destination, name):
+    if copy_to and backup.same_folder(destination, copy_to):
         raise backup.BackupError(
-            f'There is already a Backup called "{name}" in {destination}. Choose another name.'
+            f"The copy needs a folder of its own, not the Backup's: {copy_to}. "
+            "Nothing was backed up."
         )
+    for place in places:
+        if not backup.save_folder_ready(place):
+            raise backup.BackupError(
+                f"{place} isn't there, and Hopover can't make it. Nothing was backed up."
+            )
+        if backup.backup_files(place, name):
+            raise backup.BackupError(
+                f'There is already a Backup called "{name}" in {place}. Choose another name.'
+            )
 
     base = Path(staging_dir or tempfile.gettempdir())
     base.mkdir(parents=True, exist_ok=True)
@@ -248,15 +279,18 @@ def _make(
             return backup.read_json(listing / "manifest.json")
 
     estimate = restore_plan.backup_estimate(measure(), plan, with_keys) if "extras" in steps else 0
-    check_room(estimate, base, destination)
-    split_bytes = backup.auto_split_bytes([file_system(destination, run)], split_mb)
+    check_room(estimate, base, places)
+    # No file on FAT32 can pass 4 GB: the Backup goes in pieces when either place is.
+    file_systems = [probe.file_system(there(p), run) for p in places]
+    split_bytes = backup.auto_split_bytes(file_systems, split_mb)
     if split_bytes and not split_mb:
         print(
-            "The place it's saved is FAT32, so the Backup is saved in pieces of "
+            "A place it's saved is FAT32, so the Backup is saved in pieces of "
             f"{split_bytes // 2**20} MB (.001, .002, ...).",
             flush=True,
         )
 
+    destination.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     staging = base / f"hopover-backup-{stamp}-{os.getpid()}"
     # An unencrypted copy of everything until it's packed: for your eyes only.
@@ -343,9 +377,25 @@ def _make(
 
     save_tool_beside(destination, tool, data, event)
 
+    # Tested where it landed before the job says it finished: the Backup is made, whatever comes
+    # of its copy.
+    copies, copy_failed = [made.path], None
+    if copy_to:
+        print(f"\n== Backup: copying it to {copy_to} and testing the copy", flush=True)
+        event("step-started", step="copy")
+        try:
+            copies.append(backup.copy_backup(made.files, copy_to, password, seven_zip))
+        except Exception as e:
+            copy_failed = CopyFailed(made, copy_to / Path(made.path).name, e)
+        event("step-finished", step="copy", ok=not copy_failed)
+        if not copy_failed:
+            save_tool_beside(copy_to, tool, data, event)
+
     size = sum(Path(f).stat().st_size for f in made.files)
     pieces = f" in {len(made.files)} pieces" if len(made.files) > 1 else ""
     print(f"\nBackup made: {made.path} ({size / 1048576:.1f} MB{pieces})", flush=True)
+    if len(copies) > 1:
+        print(f"A copy, tested with the password: {copies[1]}", flush=True)
     print("It is encrypted. Without its password nobody can open it, including you.", flush=True)
     if not with_keys:
         print("  Passwords and keys were left out, as asked: set them up by hand on the new PC.")
@@ -354,11 +404,19 @@ def _make(
     for f in made.files:
         event("item", code="backup-file", details={"path": f, "bytes": Path(f).stat().st_size})
     event("percent", percent=100)
+    if copy_failed:
+        raise copy_failed
     event(
         "job-finished",
         ok=True,
         code="backup-made",
-        details={"path": made.path, "bytes": size, "pieces": len(made.files), "encrypted": True},
+        details={
+            "path": made.path,
+            "bytes": size,
+            "pieces": len(made.files),
+            "encrypted": True,
+            "copies": copies,
+        },
     )
     return made
 
@@ -384,6 +442,7 @@ def read_new_password():
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Make a Backup of this Linux PC in one go.")
     ap.add_argument("--destination", required=True)
+    ap.add_argument("--copy-to")
     ap.add_argument("--name")
     ap.add_argument("--no-passwords-and-keys", action="store_true")
     ap.add_argument("--steps", default="all")
@@ -413,7 +472,11 @@ def main(argv=None):
             split_mb=args.split_mb,
             data=args.data,
             event_log=args.event_log,
+            copy_to=args.copy_to,
         )
+    except CopyFailed as e:
+        print(e, file=sys.stderr)
+        return 1
     except Exception as e:
         print(f"No Backup was made: {e}", file=sys.stderr)
         return 1

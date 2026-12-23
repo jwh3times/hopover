@@ -254,15 +254,16 @@ def capture_options(data=None, dev_root=None):
 def run_command(args):
     """Runs a command and returns its exit code and output; 127 when it isn't installed."""
     try:
-        # Parse stable English fields from nmcli and lpstat, retaining UTF-8 names.
-        options = {}
-        if args[0] in ("nmcli", "lpstat"):
-            options = dict(
+        # Parse stable English fields from these, retaining UTF-8 names.
+        # The page waits for lsblk, so a disk that doesn't answer mustn't hold it up long.
+        options = {"timeout": 10 if args[0] == "lsblk" else 300}
+        if args[0] in ("nmcli", "lpstat", "lsblk"):
+            options.update(
                 env=dict(os.environ, LC_ALL="C.UTF-8", NO_COLOR="1"),
                 encoding="utf-8",
                 stdin=subprocess.DEVNULL,
             )
-        r = subprocess.run(args, capture_output=True, text=True, timeout=300, **options)
+        r = subprocess.run(args, capture_output=True, text=True, **options)
     except (OSError, subprocess.SubprocessError):
         return 127, ""
     return r.returncode, r.stdout
