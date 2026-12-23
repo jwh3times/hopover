@@ -14,7 +14,8 @@
   `linux/scan.py`), what a Back up captures of the browsers (`lib/Browsers.ps1` and
   `linux/browsers.py`), what the release
   zip holds (`.github/build-release-zip.sh`: getting Hopover, and the `Hopover` folder beside a
-  Backup), where the website is built and deployed (`site/`, `.github/workflows/site.yml`: its
+  Backup, which `Copy-ToolFolder` in `lib/Backup.ps1` and `copy_tool_folder` in `linux/backup.py`
+  leave), where the website is built and deployed (`site/`, `.github/workflows/site.yml`: its
   file-table entry, and where "Get Hopover" sends people), or what the page does (`ui/index.html`, the page API in `tests/api-cases.json`, the
   jobs in `lib/Jobs.ps1`, Back up's suggested places to save in `Get-SavePlaces` in
   `lib/Probe.ps1`, where Restore looks for Backups in `Get-BackupSearchPlaces` in

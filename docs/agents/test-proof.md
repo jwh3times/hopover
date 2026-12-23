@@ -15,11 +15,18 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   Its POSIX-only tests (permissions, sessions, finding `7z`/`7zz`/`7za` on `PATH`) skip on
   Windows: prove them in a Linux container, such as `docker run` of `ubuntu:22.04` with the
   worktree mounted, after `apt-get install -y python3 7zip`.
+  Its `ToolFolderTests` need no 7-Zip, but some make a real git repo, so they need `git`, and four
+  skip on Windows: the two about links, the one about a named pipe, and
+  `test_refuses_a_copy_missing_a_folder_it_couldnt_read`, which root skips too. Prove them all in
+  `python:3.10`, which has `git`, as a normal user:
+  `MSYS_NO_PATHCONV=1 docker run --rm --user 1000:1000 -e USER=me -v "$(cygpath -w "$PWD"):/src:ro" -w /src python:3.10 python -m unittest discover -s linux/tests -p test_backup.py -k ToolFolderTests -v`.
   `linux/tests/test_backup_job.py`'s `MakesTheBackup` opens real Backups the same way, so it
   needs a 7-Zip and `CI=1` too (and `HOPOVER_TEST_7Z` on Windows); its `ClearsWhatABackUpLeft`
   needs no 7-Zip. Its check that the staging folder is `0700` is made only on POSIX, inside the
   test, so on Windows the test passes without it, which proves nothing about that check: prove
-  it in that container.
+  it in the `ubuntu:22.04` container, with
+  `test_puts_start_here_beside_the_backup_when_the_folder_is_given_through_a_link`, which skips on
+  Windows.
   `linux/tests/test_restore_linux.py`'s POSIX-only tests (file modes, a bash read-back) skip on
   Windows too, and need no 7-Zip: run them in Docker from the checkout or worktree with
   `MSYS_NO_PATHCONV=1 docker run --rm -v "$(cygpath -w "$PWD"):/src:ro" -w /src python:3.10-slim python -m unittest linux/tests/test_restore_linux.py`
