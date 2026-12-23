@@ -49,10 +49,12 @@ class Machine:
         self.dev = self.home / "dev"
         self.data = self.root / "data"
         self.dest = self.root / "usb"
+        # Where a second copy goes, made by the Back up: the folder it is in is there.
+        self.copy = self.root / "cloud" / "Hopover Backups"
         self.jobs = self.root / "job"
         # The Hopover that runs the Back up: a release copy, small.
         self.tool = self.root / "hopover-9.9.9"
-        for p in (self.dev, self.data, self.dest, self.jobs, self.tool / "lib"):
+        for p in (self.dev, self.data, self.dest, self.copy.parent, self.jobs, self.tool / "lib"):
             p.mkdir(parents=True)
         seven_zip = b"the pinned 7zr.exe"
         (self.tool / "lib/7zr.exe").write_bytes(seven_zip)
@@ -67,6 +69,7 @@ class Machine:
         # What stat calls the save folder's file system: "msdos" is FAT32, as coreutils and
         # Ubuntu's uutils both say it.
         self.file_system = "ext2/ext3"
+        self.copy_file_system = "ext2/ext3"
         env = mock.patch.dict(os.environ, {"HOPOVER_OPTIONS": str(self.root / "no-options.json")})
         env.start()
         test.addCleanup(env.stop)
@@ -83,8 +86,15 @@ class Machine:
         While they run, the staging folder exists, so its mode is noted then."""
         # Without -f, %T isn't the file system.
         if args[:-1] == ["stat", "-f", "-c", "%T", "--"]:
-            on_stick = Path(args[-1]) == self.dest
-            return (0, self.file_system + "\n") if on_stick else (1, "")
+            # stat reads a folder that's there: the one a new folder goes in, until it's made.
+            places = {
+                self.dest: self.file_system,
+                self.copy: self.copy_file_system,
+                self.copy.parent: self.copy_file_system,
+            }
+            place = Path(args[-1])
+            there = place in places and place.is_dir()
+            return (0, places[place] + "\n") if there else (1, "")
         for p in (self.jobs / "staging").glob("hopover-backup-*"):
             self.staging_modes.append(stat.S_IMODE(p.stat().st_mode))
         return 127, ""
@@ -658,12 +668,9 @@ class MakesTheBackup(NeedsSevenZip):
                 self.assertEqual("pieces of 4000 MB" in printed.getvalue(), said)
                 self.assertNotIn(" pieces)", printed.getvalue(), "it is one file")
 
-    def test_split_mb_writes_pieces_of_that_size_that_unpack_whole(self):
-        m = Machine(self)
-        notes = os.urandom(2_500_000)
-        (m.data / "NOTES.md").write_bytes(notes)
-        args = ["--destination", m.dest, "--name", "Test PC", "--data", m.data, "--split-mb", "1"]
-        # No capture step: the data folder's notes alone fill the pieces.
+    def run_main(self, m, *args):
+        """backup_job.py's command line, capturing nothing: its exit code, output and errors."""
+        args = ["--destination", m.dest, "--name", "Test PC", "--data", m.data, *args]
         args += ["--staging-dir", m.jobs / "staging", "--event-log", m.events, "--steps", ","]
         stdin = SimpleNamespace(isatty=lambda: False, buffer=io.BytesIO(f"{PASSWORD}\n".encode()))
         self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
@@ -672,9 +679,31 @@ class MakesTheBackup(NeedsSevenZip):
             mock.patch.object(backup, "find_seven_zip", return_value=SEVEN_ZIP),
             mock.patch.object(backup_job, "TOOL", m.tool),
             contextlib.redirect_stdout(io.StringIO()) as printed,
+            contextlib.redirect_stderr(io.StringIO()) as errors,
         ):
-            self.assertEqual(backup_job.main([str(a) for a in args]), 0)
-        self.assertIn(" MB in 3 pieces)", printed.getvalue())
+            code = backup_job.main([str(a) for a in args])
+        return code, printed.getvalue(), errors.getvalue()
+
+    def test_says_where_the_backup_is_when_only_its_copy_failed(self):
+        m = Machine(self)
+        m.copy.mkdir()
+        failed = backup.BackupError("the drive is full")
+        with mock.patch.object(backup, "copy_backup", side_effect=failed):
+            code, _, errors = self.run_main(m, "--copy-to", m.copy)
+        self.assertEqual(code, 1)
+        self.assertIn("the drive is full", errors)
+        self.assertIn(f"The Backup itself is saved at {m.dest / 'Test PC.hopover.7z'}", errors)
+        self.assertNotIn("No Backup was made", errors)
+        self.assertEqual(list(m.copy.iterdir()), [], "no tool where there is no Backup")
+
+    def test_split_mb_writes_pieces_of_that_size_that_unpack_whole(self):
+        m = Machine(self)
+        notes = os.urandom(2_500_000)
+        (m.data / "NOTES.md").write_bytes(notes)
+        # No capture step: the data folder's notes alone fill the pieces.
+        code, printed, _ = self.run_main(m, "--split-mb", "1")
+        self.assertEqual(code, 0)
+        self.assertIn(" MB in 3 pieces)", printed)
         saved = sorted(m.dest.glob("*.7z*"))
         self.assertEqual([p.name for p in saved], [f"Test PC.hopover.7z.00{n}" for n in (1, 2, 3)])
         self.assertEqual([p.stat().st_size for p in saved[:2]], [1_048_576, 1_048_576])
@@ -778,6 +807,147 @@ class MakesTheBackup(NeedsSevenZip):
             for e in m.event_list()
             if e["type"] == "message" and "path" in e.get("details", {})
         ]
+
+    def test_saves_a_second_copy_that_starts_a_restore_on_its_own(self):
+        m = self.pc()
+        made = m.back_up(copy_to=m.copy)
+        copy = str(m.copy / "Test PC.hopover.7z")
+        for place in (m.dest, m.copy):
+            self.assertEqual(
+                sorted(p.name for p in place.iterdir()),
+                ["Hopover", "START HERE.txt", "Test PC.hopover.7z"],
+            )
+            self.assertTrue((place / "Hopover" / "Hopover.cmd").is_file())
+        self.assertEqual(Path(copy).read_bytes(), Path(made.path).read_bytes())
+        events = m.event_list()
+        steps = [(e["type"], e.get("ok")) for e in events if e.get("step") == "copy"]
+        self.assertEqual(steps, [("step-started", None), ("step-finished", True)])
+        self.assertEqual((events[-1]["code"], events[-1]["ok"]), ("backup-made", True))
+        self.assertEqual(events[-1]["details"]["copies"], [made.path, copy])
+
+    def test_neither_place_s_files_go_into_the_other_s_hopover_folder(self):
+        # A release copy that is backed up into: its own save folder isn't part of the tool.
+        for inside in ("dest", "copy"):
+            with self.subTest(inside=inside):
+                m = Machine(self)
+                setattr(m, inside, m.tool / "Mine")
+                m.write(m.tool / "Mine" / "private.txt", "yours")
+                m.back_up(steps=[], copy_to=m.copy)
+                for place in (m.dest, m.copy):
+                    self.assertTrue((place / "Hopover" / "Hopover.cmd").is_file())
+                    self.assertFalse((place / "Hopover" / "Mine").exists(), place)
+
+    def test_refuses_one_folder_in_two_cases_on_a_drive_that_ignores_case(self):
+        # FAT32 opens "Same" as "same", which nothing shows until one of them is there.
+        def same(a, b):
+            return Path(a).is_dir() and str(a).casefold() == str(b).casefold()
+
+        m = Machine(self)
+        usb, m.dest = m.dest, m.dest / "Same"
+        with (
+            mock.patch.object(backup, "same_folder", same),
+            self.assertRaisesRegex(backup.BackupError, "folder of its own"),
+        ):
+            m.back_up(steps=[], copy_to=usb / "same")
+        self.assertIsNone(m.handed, "nothing was captured")
+        self.assertEqual(list(usb.iterdir()), [])
+
+    def test_lists_the_backup_alone_when_no_copy_was_asked_for(self):
+        m = Machine(self)
+        made = m.back_up(steps=[])
+        end = m.event_list()[-1]
+        self.assertEqual(end["details"]["copies"], [made.path])
+        self.assertEqual([e for e in m.event_list() if e.get("step") == "copy"], [])
+
+    def test_a_copy_that_fails_ends_the_job_failed_with_the_backup_kept(self):
+        m = Machine(self)
+        test = backup.test_backup
+
+        def cut_short(path, *args):
+            # The copy loses its last byte before its test, as a failing drive might do.
+            if Path(path).parent == m.copy:
+                os.truncate(path, Path(path).stat().st_size - 1)
+            return test(path, *args)
+
+        with (
+            mock.patch.object(backup, "test_backup", cut_short),
+            self.assertRaises(backup_job.CopyFailed),
+        ):
+            m.back_up(steps=[], copy_to=m.copy)
+        made = m.dest / "Test PC.hopover.7z"
+        ends = [e for e in m.event_list() if e["type"] == "job-finished"]
+        self.assertEqual([(e["code"], e["ok"]) for e in ends], [("copy-failed", False)])
+        self.assertEqual(ends[0]["details"]["path"], str(made))
+        self.assertEqual(ends[0]["details"]["copy"], str(m.copy / made.name))
+        self.assertIn("damaged", ends[0]["details"]["reason"])
+        steps = [e.get("ok") for e in m.event_list() if e.get("step") == "copy"]
+        self.assertEqual(steps, [None, False])
+        self.assertEqual(backup.test_backup(made, PASSWORD, SEVEN_ZIP).result, "ok")
+        self.assertTrue((m.dest / "Hopover" / "Hopover.cmd").is_file())
+        self.assertFalse(m.copy.exists(), "it made this folder, for the copy alone")
+
+    def test_a_fat32_drive_for_either_place_saves_both_in_pieces(self):
+        for main, copy in (("msdos", "ext2/ext3"), ("ext2/ext3", "msdos")):
+            with self.subTest(main=main, copy=copy):
+                m = Machine(self)
+                m.file_system, m.copy_file_system = main, copy
+                m.back_up(steps=[], copy_to=m.copy)
+                for place in (m.dest, m.copy):
+                    self.assertTrue((place / "Test PC.hopover.7z.001").is_file(), place)
+
+    def test_room_counts_the_copys_place_too(self):
+        m = Machine(self)
+        # The staging copy, the Backup and its copy, all on this one drive.
+        needed = 3 * 2**30
+        with (
+            mock.patch.object(shutil, "disk_usage", return_value=SimpleNamespace(free=needed - 1)),
+            self.assertRaises(backup.BackupError),
+        ):
+            m.back_up(steps=[], copy_to=m.copy)
+        end = m.event_list()[-1]
+        self.assertEqual(end["code"], "no-room")
+        self.assertEqual([d["needed"] for d in end["details"]["drives"]], [needed])
+        self.assertFalse(m.copy.exists())
+
+    def test_room_asks_which_places_share_a_drive_not_their_folders_devices(self):
+        # Two btrfs subvolumes have devices of their own on one drive, so drive_of is what counts.
+        # Here it says the reverse: three drives, for folders that share a device.
+        m = Machine(self)
+        each = SimpleNamespace(free=2**30)
+        with (
+            mock.patch.object(backup_job.probe, "drive_of", str),
+            mock.patch.object(shutil, "disk_usage", return_value=each),
+        ):
+            m.back_up(steps=[], copy_to=m.copy)
+        self.assertEqual(m.event_list()[-1]["code"], "backup-made")
+
+    def test_makes_a_save_folder_when_the_folder_it_goes_in_is_there(self):
+        m = Machine(self)
+        usb, m.dest = m.dest, m.dest / "Backups"
+        made = m.back_up(steps=[])
+        self.assertEqual(Path(made.path), usb / "Backups" / "Test PC.hopover.7z")
+        self.assertTrue((usb / "Backups" / "START HERE.txt").is_file())
+
+    def test_refuses_a_place_it_cant_use_before_capturing_anything(self):
+        m = Machine(self)
+        taken = m.root / "taken"
+        m.write(taken / "Test PC.hopover.7z", "another Backup")
+        nowhere = m.root / "not" / "there"
+        for kw, why in (
+            ({"copy_to": f"{m.dest}{os.sep}"}, "folder of its own"),
+            ({"copy_to": taken}, "already a Backup"),
+            ({"copy_to": nowhere}, "isn't there"),
+            ({"dest": nowhere}, "isn't there"),
+        ):
+            with self.subTest(**kw):
+                usb = m.dest
+                m.dest = kw.pop("dest", usb)
+                with self.assertRaisesRegex(backup.BackupError, why):
+                    m.back_up(steps=[], **kw)
+                m.dest = usb
+                self.assertIsNone(m.handed)
+                self.assertEqual(list(m.dest.iterdir()), [])
+        self.assertEqual((taken / "Test PC.hopover.7z").read_text("utf-8"), "another Backup")
 
     def test_captures_only_the_steps_asked_for_and_says_so(self):
         m = self.pc()

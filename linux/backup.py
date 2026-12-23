@@ -14,6 +14,7 @@ The password always goes in on standard input, never on 7-Zip's command line.
 """
 
 import argparse
+import contextlib
 import getpass
 import hashlib
 import io
@@ -549,6 +550,75 @@ def make_backup(
     return Made(first, files, encrypt, left_out)
 
 
+def save_folder_ready(folder):
+    """Can a Backup be saved in `folder`: it is there, or the folder it would go in is, and takes
+    new folders. A USB drive's folder goes when it's unplugged, and the one above is root's, so
+    its place on this PC's own disk is never made instead."""
+    folder = Path(folder)
+    if folder.is_dir():
+        return True
+    parent = folder.parent
+    return not os.path.lexists(folder) and parent.is_dir() and os.access(parent, os.W_OK | os.X_OK)
+
+
+def same_folder(a, b):
+    """Are these one folder, whatever path each is given by? Either may not be there yet."""
+    with contextlib.suppress(OSError):
+        return os.path.samefile(a, b)
+    return os.path.realpath(a) == os.path.realpath(b)
+
+
+# How much of a copy is written before it is pushed out to the drive: a slow stick then never has
+# much left to write when a Stop comes.
+COPY_CHUNK = 16 * 2**20
+
+
+def copy_file(source, to, on_created):
+    """Copies a file, all of it on the drive before this returns, and calls `on_created` once
+    the new file is there. Refuses to write over one."""
+    with open(source, "rb") as src, open(to, "xb") as dst:
+        on_created()
+        while chunk := src.read(COPY_CHUNK):
+            dst.write(chunk)
+            dst.flush()
+            os.fsync(dst.fileno())
+        if hasattr(os, "posix_fadvise"):
+            # Forget what's in memory, so the copy's test reads the drive.
+            os.posix_fadvise(dst.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+    st = os.stat(source)
+    with contextlib.suppress(OSError):  # a drive may refuse a file's time
+        os.utime(to, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+
+def copy_backup(files, destination, password=None, seven_zip=None):
+    """Copies a Backup's files (every piece of a split one) into a second folder, made if missing,
+    and tests the copy there with the password, as Copy-BackupTo in lib/Backup.ps1 does. Returns
+    the path of the copy's first file. One that fails, or is stopped, is removed, with the folder
+    when this made it."""
+    destination = Path(os.path.abspath(destination))
+    made_folder = not destination.is_dir()
+    copied, done = [], False
+    try:
+        destination.mkdir(exist_ok=True)
+        for f in files:
+            to = destination / Path(f).name
+            copy_file(f, to, lambda to=to: copied.append(to))
+        tested = test_backup(copied[0], password, seven_zip)
+        if tested.result != "ok":
+            raise BackupError(f"the copy didn't pass its test ({tested.result}): {tested.message}")
+        done = True
+    finally:
+        if not done:
+            # A drive that's gone keeps what it has: say why the copy failed, not that.
+            for c in copied:
+                with contextlib.suppress(OSError):
+                    c.unlink()
+            if made_folder:
+                with contextlib.suppress(OSError):
+                    destination.rmdir()
+    return str(copied[0])
+
+
 # The file Hopover writes in each Hopover folder it leaves beside a Backup, the same as
 # $ToolCopyMarker in lib/Backup.ps1: only a folder holding it is one Hopover replaces.
 TOOL_COPY_MARKER = ".hopover-copy"
@@ -560,7 +630,7 @@ START_HERE = "START HERE.txt"
 ToolCopy = namedtuple("ToolCopy", "written path reason")
 
 
-def copy_tool_folder(destination, tool_root=TOOL_ROOT, data_dir=None):
+def copy_tool_folder(destination, tool_root=TOOL_ROOT, data_dir=None, save_folders=()):
     """The tool, left in a Hopover folder beside a Backup so a new PC can open it, by the rules of
     Copy-ToolFolder in lib/Backup.ps1: what the release zip holds, with this Hopover's version in
     lib/version.txt. From a clone that is what `git archive` gives; a clone git can't read gets no
@@ -570,6 +640,8 @@ def copy_tool_folder(destination, tool_root=TOOL_ROOT, data_dir=None):
 
     lib/7zr.exe is the Windows 7-Zip, which this PC has no use for: it goes along when this Hopover
     carries the pinned one, as the release zip does, and is never downloaded for it.
+
+    `save_folders` are the other places this Back up saves in: what is in them isn't the tool's.
 
     Returns whether the folder is there now, its path, and why when it was left as it was."""
     destination, root = Path(destination), Path(tool_root).resolve()
@@ -587,7 +659,7 @@ def copy_tool_folder(destination, tool_root=TOOL_ROOT, data_dir=None):
         if (root / ".git").exists():
             extract_clone(root, new)
         else:
-            copy_release(root, new, [p for p in (data_dir, destination) if p])
+            copy_release(root, new, [p for p in (data_dir, destination, *save_folders) if p])
         copy_pinned_seven_zip(root, new)
         write_text(new / "lib" / "version.txt", hopover_version(root))
         write_text(
@@ -622,7 +694,7 @@ def extract_clone(root, new):
 
 def copy_release(root, new, private):
     """A release copy's files, less its data folder and the folders in `private` (the data folder in
-    use, and the save folder when it is inside), its Backups, the Hopover folders it holds, and the
+    use, and the save folders when they are inside), its Backups, the Hopover folders it holds, and the
     __pycache__ that running it left. Copy-ToolFolder in lib/Backup.ps1 leaves out less: not a save
     folder inside the tool, nor links. A folder that can't be read is an error, not a gap. Only the
     files' contents are copied: a USB drive may refuse their modes, and `bash hopover.sh` needs

@@ -210,6 +210,8 @@ class ServerTest(unittest.TestCase):
         nmcli.write_text("#!/bin/sh\nexit 127\n", encoding="utf-8")
         nmcli.chmod(0o755)
         shutil.copy(nmcli, p.dir / "lpstat")
+        # Nor suggest its drives.
+        shutil.copy(nmcli, p.dir / "lsblk")
         p.env["PATH"] = f"{p.dir}:{p.env['PATH']}"
         # No display, so no file dialog: Choose file... opens the page's own folder browser.
         p.env.pop("DISPLAY", None)
@@ -761,6 +763,68 @@ class ServerOwnTests(ServerTest):
         self.assertIn("note", listing.text)
         self.assertNotIn("bill", listing.text)
 
+    def test_suggests_the_drives_and_dropbox_as_places_to_save(self):
+        profile = self.new_profile()
+        (profile.home / "Dropbox").mkdir()
+        (profile.home / ".dropbox").mkdir()
+        info = {"personal": {"path": str(profile.home / "Dropbox")}}
+        (profile.home / ".dropbox/info.json").write_text(json.dumps(info), encoding="utf-8")
+        # A drive is one mounted under /media, /run/media or /mnt, which a test can't add to.
+        rows = [{"label": "Disk", "mountpoints": [str(profile.out)], "hotplug": True, "rm": True}]
+        asked = profile.dir / "asked"
+        listing = profile.dir / "lsblk.json"
+        listing.write_text(json.dumps({"blockdevices": rows}), encoding="utf-8")
+        (profile.dir / "lsblk").write_text(f'#!/bin/sh\necho "$@" > "{asked}"\ncat "{listing}"\n')
+        server = self.start_server(profile)
+        r = self.api(server, "GET", "/api/destinations")
+        self.assertEqual(r.status, 200, r.text)
+        [place] = r.json["places"]
+        self.assertEqual(place["path"], str(profile.home / "Dropbox" / "Hopover Backups"))
+        self.assertEqual((place["kind"], place["service"]), ("synced", "dropbox"))
+        self.assertGreater(place["freeBytes"], 0)
+        self.assertIn("MOUNTPOINTS", asked.read_text("utf-8"))
+
+    def test_the_real_back_up_saves_and_tests_a_second_copy(self):
+        profile = self.new_profile()
+        server = self.start_server(profile, backup_stub="real")
+        body = {
+            "name": "Twice",
+            "destination": str(profile.out / "one"),
+            "copyTo": str(profile.out / "two"),
+            "steps": [],
+            "password": PASSWORD,
+            "passwordAgain": PASSWORD,
+        }
+        r = self.api(server, "POST", "/api/backup", body)
+        self.assertEqual(r.status, 200, r.text)
+        job = r.json["job"]["id"]
+        done = self.wait_job(server, job, lambda r: r["job"]["status"] != "running")
+        self.assertEqual(done["job"]["status"], "finished", done)
+        copies = done["events"][-1]["details"]["copies"]
+        self.assertEqual(
+            copies, [str(profile.out / place / "Twice.hopover.7z") for place in ("one", "two")]
+        )
+        for path in copies:
+            self.assertEqual(backup.test_backup(path, PASSWORD).result, "ok")
+
+    def test_refuses_a_copy_where_that_backup_is_already(self):
+        profile = self.new_profile()
+        there = profile.backups / "Fixture PC.hopover.7z"
+        whole = there.read_bytes()
+        server = self.start_server(profile)
+        body = {
+            "name": "Fixture PC",
+            "destination": str(profile.out),
+            "copyTo": str(profile.backups),
+            "password": PASSWORD,
+            "passwordAgain": PASSWORD,
+        }
+        r = self.api(server, "POST", "/api/backup", body)
+        self.assertEqual((r.status, r.json["error"]), (400, "backup-exists"))
+        self.assertEqual(r.json["details"]["path"], str(profile.backups))
+        self.assertEqual(there.read_bytes(), whole)
+        self.assertEqual(list(profile.out.iterdir()), [])
+
     def test_gives_a_backup_its_password_on_standard_input_never_on_its_command_line(self):
         profile = self.new_profile()
         server = self.start_server(profile, backup_stub="waits")
@@ -987,10 +1051,16 @@ class SearchPlacesTests(unittest.TestCase):
             "home/me/Téléchargements/Downloaded.hopover.7z": True,
             "home/me/Downloads/NotTheDownloads.hopover.7z": False,
             "opt/tools/Beside.hopover.7z": True,
+            "home/me/Dropbox/Hopover Backups/Synced.hopover.7z": True,
+            "home/me/Dropbox/photos/NotSuggested.hopover.7z": False,
         }
         for rel in files:
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_bytes(b"x")
+        (home / ".dropbox").mkdir()
+        (home / ".dropbox" / "info.json").write_text(
+            json.dumps({"personal": {"path": str(home / "Dropbox")}}), encoding="utf-8"
+        )
         (home / ".config").mkdir(parents=True)
         (home / ".config" / "user-dirs.dirs").write_text(
             '# written by xdg-user-dirs-update\nXDG_DOWNLOAD_DIR="$HOME/Téléchargements"\n',
@@ -1090,7 +1160,7 @@ class StringTableTests(unittest.TestCase):
         r'\bcode="([a-z][a-z-]+)"',
         r'"code": "([a-z][a-z-]+)"',
         r'send_error_code\(\s*\d+,\s*"([a-z][a-z-]+)"',
-        r'return None, \("([a-z][a-z-]+)"',
+        r'return \w+, \("([a-z][a-z-]+)"',
         r'close_ended_job\(\s*[\w.]+,\s*"([a-z][a-z-]+)"',
         r'\.todo\(\s*"([a-z][a-z-]+)"',
     )

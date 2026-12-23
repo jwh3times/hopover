@@ -251,18 +251,25 @@ def capture_options(data=None, dev_root=None):
     )
 
 
+# What the page's suggested places to save read (probe.py): a drive that doesn't answer mustn't
+# hold the page up for long, nor one with an odd name hide the others.
+PAGE_WAITS_FOR = ("lsblk", "stat")
+
+
 def run_command(args):
     """Runs a command and returns its exit code and output; 127 when it isn't installed."""
     try:
-        # Parse stable English fields from nmcli and lpstat, retaining UTF-8 names.
-        options = {}
-        if args[0] in ("nmcli", "lpstat"):
-            options = dict(
+        options = {"timeout": 300}
+        if args[0] in PAGE_WAITS_FOR:
+            options = {"timeout": 10, "errors": "replace"}
+        # Parse stable English fields from these, retaining UTF-8 names.
+        if args[0] in ("nmcli", "lpstat", "lsblk"):
+            options.update(
                 env=dict(os.environ, LC_ALL="C.UTF-8", NO_COLOR="1"),
                 encoding="utf-8",
                 stdin=subprocess.DEVNULL,
             )
-        r = subprocess.run(args, capture_output=True, text=True, timeout=300, **options)
+        r = subprocess.run(args, capture_output=True, text=True, **options)
     except (OSError, subprocess.SubprocessError):
         return 127, ""
     return r.returncode, r.stdout

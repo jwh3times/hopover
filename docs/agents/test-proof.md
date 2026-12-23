@@ -20,6 +20,12 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   `test_refuses_a_copy_missing_a_folder_it_couldnt_read`, which root skips too. Prove them all in
   `python:3.10`, which has `git`, as a normal user:
   `MSYS_NO_PATHCONV=1 docker run --rm --user 1000:1000 -e USER=me -v "$(cygpath -w "$PWD"):/src:ro" -w /src python:3.10 python -m unittest discover -s linux/tests -p test_backup.py -k ToolFolderTests -v`.
+  Its `SaveFolderTests` need no 7-Zip either, but three skip on Windows, one of which
+  (`test_a_folder_that_cant_be_made_isnt_ready_as_an_unplugged_drives`) root skips too: prove them
+  with the same command and `-k SaveFolderTests`.
+  `linux/tests/test_probe.py` needs no 7-Zip. On Windows its `DriveOfTests` and three
+  `SavePlacesTests` skip, one of which (`test_leaves_out_a_drive_you_cant_write_to`) root skips
+  too: prove them with the same command and `-p test_probe.py`, without its `-k`.
   `linux/tests/test_backup_job.py`'s `MakesTheBackup` opens real Backups the same way, so it
   needs a 7-Zip and `CI=1` too (and `HOPOVER_TEST_7Z` on Windows); its `ClearsWhatABackUpLeft`
   needs no 7-Zip. Its check that the staging folder is `0700` is made only on POSIX, inside the

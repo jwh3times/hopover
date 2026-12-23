@@ -653,6 +653,121 @@ class GroupsTests(TempDir):
         self.assertNotIn("your-files", self.groups_of([failed]))
 
 
+class CopyTests(NeedsSevenZip):
+    """copy_backup: a Backup's second copy, tested where it lands, as Copy-BackupTo in
+    lib/Backup.ps1 makes it."""
+
+    def split_backup(self):
+        """A Backup in more than one piece, as its files in order."""
+        first = self.make(files={**FILES, "extras/random.bin": os.urandom(5000)}, volume=2000)
+        files = backup.backup_files(first.parent, "Fixture PC")
+        self.assertGreater(len(files), 2)
+        return files
+
+    def test_copies_every_piece_to_a_folder_made_for_it_and_opens_there_on_its_own(self):
+        files = self.split_backup()
+        pieces = {f.name: f.read_bytes() for f in files}
+        to = self.folder() / "Hopover Backups"
+        first = backup.copy_backup(files, to, PASSWORD, SEVEN_ZIP)
+        self.assertEqual(first, str(to / "Fixture PC.hopover.7z.001"))
+        self.assertEqual(tree_of(to), pieces)
+        shutil.rmtree(files[0].parent)
+        self.assertEqual(backup.test_backup(first, PASSWORD, SEVEN_ZIP).result, "ok")
+
+    def test_a_copy_keeps_the_time_the_backup_was_made(self):
+        made = self.make()
+        os.utime(made, (1_800_000_000, 1_800_000_000))
+        first = backup.copy_backup([made], self.folder(), PASSWORD, SEVEN_ZIP)
+        self.assertEqual(int(Path(first).stat().st_mtime), 1_800_000_000)
+
+    def test_a_copy_that_fails_its_test_is_removed_and_its_folder_when_it_made_it(self):
+        made = self.make()
+        made.write_bytes(made.read_bytes()[:-1])
+        new, there = self.folder() / "new", self.folder()
+        write_tree(there, {"mine.txt": "yours"})
+        for to in (new, there):
+            with self.subTest(to=to.name):
+                with self.assertRaisesRegex(backup.BackupError, "damaged"):
+                    backup.copy_backup([made], to, PASSWORD, SEVEN_ZIP)
+                self.assertTrue(made.is_file())
+                self.assertFalse((to / made.name).exists())
+        self.assertFalse(new.exists())
+        self.assertEqual(tree_of(there), {"mine.txt": b"yours"})
+
+    def test_ended_part_way_it_leaves_nothing_of_the_copy(self):
+        # The drive fills, or a Stop ends the job (backup_job.py's _stopped).
+        files = self.split_backup()
+        for end in (OSError(errno.ENOSPC, "No space left on device"), SystemExit(143)):
+            with self.subTest(end=end):
+                to, written = self.folder(), []
+
+                def ends(fd, end=end, written=written):
+                    written.append(fd)
+                    if len(written) == 2:
+                        raise end
+
+                with (
+                    unittest.mock.patch.object(backup.os, "fsync", ends),
+                    self.assertRaises(type(end)),
+                ):
+                    backup.copy_backup(files, to, PASSWORD, SEVEN_ZIP)
+                self.assertEqual(len(written), 2, "it ended with a piece already written")
+                self.assertTrue(to.is_dir(), "it was there before the copy")
+                self.assertEqual(tree_of(to), {})
+                self.assertTrue(all(f.is_file() for f in files))
+
+    def test_never_replaces_or_removes_a_file_already_there(self):
+        made = self.make()
+        whole = made.read_bytes()
+        # Its own folder, as a drive that ignores case can turn out to be.
+        with self.assertRaises(FileExistsError):
+            backup.copy_backup([made], made.parent, PASSWORD, SEVEN_ZIP)
+        self.assertEqual(made.read_bytes(), whole)
+
+
+class SaveFolderTests(TempDir):
+    """save_folder_ready and same_folder: where a Back up may save."""
+
+    def test_a_folder_is_ready_when_it_or_the_folder_it_goes_in_is_there(self):
+        root = self.folder()
+        write_tree(root, {"file.txt": "x"})
+        (root / "file.txt").chmod(0o755)  # one that runs passes for a folder you may write in
+        self.assertTrue(backup.save_folder_ready(root))
+        self.assertTrue(backup.save_folder_ready(root / "Hopover Backups"))
+        self.assertFalse(backup.save_folder_ready(root / "not" / "there"))
+        self.assertFalse(backup.save_folder_ready(root / "file.txt"))
+        self.assertFalse(backup.save_folder_ready(root / "file.txt" / "in it"))
+
+    @unittest.skipIf(os.name != "posix" or os.geteuid() == 0, "a folder's mode binds only a user")
+    def test_a_folder_that_cant_be_made_isnt_ready_as_an_unplugged_drives(self):
+        # /media/<user> is root's: a USB drive's folder isn't there while it's unplugged.
+        media = self.folder()
+        media.chmod(0o555)
+        self.assertFalse(backup.save_folder_ready(media / "USB"))
+
+    @unittest.skipIf(os.name != "posix", "links need no rights on Linux only")
+    def test_a_link_to_a_folder_that_is_gone_isnt_ready(self):
+        root = self.folder()
+        (root / "usb").symlink_to(root / "unplugged")
+        self.assertFalse(backup.save_folder_ready(root / "usb"))
+
+    def test_knows_one_folder_by_two_paths(self):
+        root = self.folder()
+        (root / "a").mkdir()
+        self.assertTrue(backup.same_folder(root / "a", f"{root / 'a'}{os.sep}"))
+        self.assertTrue(backup.same_folder(root / "new", root / "a" / ".." / "new"))
+        self.assertFalse(backup.same_folder(root / "a", root))
+        self.assertFalse(backup.same_folder(root / "new", root / "a"))
+
+    @unittest.skipIf(os.name != "posix", "links need no rights on Linux only")
+    def test_knows_one_folder_through_a_link(self):
+        root = self.folder()
+        (root / "real").mkdir()
+        (root / "link").symlink_to(root / "real")
+        self.assertTrue(backup.same_folder(root / "link", root / "real"))
+        self.assertTrue(backup.same_folder(root / "link" / "new", root / "real" / "new"))
+
+
 class AutoSplitTests(unittest.TestCase):
     """The same cases as tests/SaveBackup.Tests.ps1 gives Get-AutoSplitBytes in lib/Backup.ps1."""
 

@@ -706,7 +706,6 @@ const MSG = {
   'destination-not-whole': d => onLinux() ? `Give the whole folder, starting with /: for example /media/you/USB, not "${d.path}".` : `Give the whole folder, starting with its drive: for example E:\\ or E:\\Backups, not "${d.path}".`,
   'backup-exists': d => `There is already a Backup called "${d.name}" in ${d.path}. Choose another name.`,
   'copy-same-place': d => `The copy needs a folder of its own, not the Backup's: ${d.path}.`,
-  'copy-not-supported': () => 'A second copy can only be saved on Windows for now.',
   'copy-folder-missing': () => 'Choose where to save the copy, or untick Also save a copy to.',
   'place-removable': () => 'USB drive',
   'place-drive': () => 'Drive',
@@ -793,8 +792,8 @@ const MSG = {
   'backup-newer': () => 'This Backup was made by a newer Hopover. Download the latest Hopover, and restore with that.',
   'backup-path-missing': () => 'Choose the Backup to restore.',
   'backup-path-not-whole': d => onLinux() ? `Give the Backup's whole path, starting with /, not "${d.path}".` : `Give the Backup's whole path, starting with its drive, not "${d.path}".`,
-  'looking-for-backups': () => onLinux() ? 'Looking for Backups on the mounted drives, and in Downloads…' : 'Looking for Backups on this PC\'s drives, and in Desktop, Documents, Downloads and OneDrive…',
-  'no-backups-found': () => `Hopover found no Backup ${onLinux() ? 'on the mounted drives or in Downloads' : 'on this PC\'s drives or in your folders'}. Connect the drive it's on and look again, or use Choose file… for one kept anywhere else, or renamed.`,
+  'looking-for-backups': () => onLinux() ? 'Looking for Backups on the mounted drives, and in Downloads and Dropbox…' : 'Looking for Backups on this PC\'s drives, and in Desktop, Documents, Downloads and OneDrive…',
+  'no-backups-found': () => `Hopover found no Backup ${onLinux() ? 'on the mounted drives or in Downloads or Dropbox' : 'on this PC\'s drives or in your folders'}. Connect the drive it's on and look again, or use Choose file… for one kept anywhere else, or renamed.`,
   'restore-admin-note': () => onLinux() ? 'Hopover installs the Linux versions of your apps with the sudo password you typed when it started, so nothing asks for it again, then restores their settings and your developer setup. If you didn\'t give it, the steps that install apps fail, and the restore says which.'
     : 'Windows asks for administrator rights once, as the restore starts: choose Yes. Hopover then restores the drivers and Windows settings, your apps and their settings, then the app data that needs the apps installed first.',
   'restore-intro': () => onLinux() ? 'Hopover puts a Windows PC\'s Backup onto this Linux install: the Linux versions of your apps, their settings, and your developer setup. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.'
@@ -1619,9 +1618,9 @@ function renderBackupForm(values) {
     return b;
   };
   const choose = chooser(dest);
-  // The places to save the server suggests (Windows only for now), under each save field.
+  // The places to save the server suggests, under each save field.
   const destPlaces = el('div', { class: 'places' });
-  const copyDest = el('input', { type: 'text', value: '', placeholder: 'For example F:\\  (another drive)', 'aria-label': 'Where to save the copy' });
+  const copyDest = el('input', { type: 'text', value: '', placeholder: linux ? 'For example /mnt/data  (another drive)' : 'For example F:\\  (another drive)', 'aria-label': 'Where to save the copy' });
   const copyPlaces = el('div', { class: 'places' });
   const copy = el('input', { type: 'checkbox' });
   const copyField = el('div', { class: 'row' }, copyDest, chooser(copyDest));
@@ -1638,21 +1637,19 @@ function renderBackupForm(values) {
       place.kind === 'synced' ? (place.label && place.label !== kind ? `${kind}: ${place.label}` : kind)
         : `${kind}: ${place.label ? `${place.label} (${place.path})` : place.path}`, el('small', {}, notes.join(' · ')));
   };
-  if (!linux) {
-    api('/api/destinations').then(r => r.json()).then(r => {
-      const places = r.places || [];
-      destPlaces.replaceChildren(...places.map(p => placeButton(p, dest)));
-      copyPlaces.replaceChildren(...places.map(p => placeButton(p, copyDest)));
-    }).catch(() => {});
-  }
+  api('/api/destinations').then(r => r.json()).then(r => {
+    const places = r.places || [];
+    destPlaces.replaceChildren(...places.map(p => placeButton(p, dest)));
+    copyPlaces.replaceChildren(...places.map(p => placeButton(p, copyDest)));
+  }).catch(() => {});
   const go = el('button', { class: 'btn primary', onclick: async () => {
     if (pw1.value.length < 8) { say(t('password-too-short')); return; }
     if (pw1.value !== pw2.value) { say(t('passwords-differ')); return; }
-    if (!linux && copy.checked && !copyDest.value.trim()) { say(t('copy-folder-missing')); return; }
+    if (copy.checked && !copyDest.value.trim()) { say(t('copy-folder-missing')); return; }
     go.disabled = true; say('');
     try {
       const r = await (await api('/api/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.value, destination: dest.value, copyTo: !linux && copy.checked ? copyDest.value : '', password: pw1.value, passwordAgain: pw2.value, passwordsAndKeys: keys.checked }) })).json();
+        body: JSON.stringify({ name: name.value, destination: dest.value, copyTo: copy.checked ? copyDest.value : '', password: pw1.value, passwordAgain: pw2.value, passwordsAndKeys: keys.checked }) })).json();
       pw1.value = pw2.value = '';
       followJob(r.job);
     } catch (e) { say(e.message); go.disabled = false; }
@@ -1666,7 +1663,7 @@ function renderBackupForm(values) {
       el('div', { class: 'field' }, el('label', {}, 'Name'), name, el('div', { class: 'hint' }, 'The file is called this, with .hopover.7z after it.')),
       el('div', { class: 'field' }, el('label', {}, 'Where to save it'), el('div', { class: 'row' }, dest, choose), destPlaces,
         el('div', { class: 'hint' }, 'Somewhere the reinstall won\'t erase: a USB drive, another drive, or a folder that syncs to the cloud.')),
-      linux ? null : el('div', { class: 'field' }, el('label', { class: 'tick' }, copy, 'Also save a copy to'), copyField, copyPlaces,
+      el('div', { class: 'field' }, el('label', { class: 'tick' }, copy, 'Also save a copy to'), copyField, copyPlaces,
         el('div', { class: 'hint' }, 'A second place, in case one fails. Hopover tests the copy with the password before it says the Back up is done.')),
       el('div', { class: 'field' }, el('label', {}, 'What to back up'), groups),
       el('div', { class: 'field' }, el('label', {}, 'Password'), el('div', { class: 'row' }, pw1,
