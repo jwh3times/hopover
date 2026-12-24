@@ -5,7 +5,7 @@ partition on it, because installers there offer to erase the disk: a Backup on a
 the system's disk goes with it. A wrong "no" costs the user one more copy, and a wrong "go" costs
 them the Backup.
 
-The disks that hold `/`, `/usr`, `/var` or `/home` are always wiped. `/boot` and the EFI partition
+The disks that hold `/`, `/usr`, `/var`, `/home` or the user's own home folder are always wiped. `/boot` and the EFI partition
 don't count: in a dual boot they can sit on the Windows disk, which the reinstall may leave alone.
 The user marks any other internal disk that will be wiped.
 

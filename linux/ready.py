@@ -35,18 +35,6 @@ import restore_linux
 
 TOOL = Path(__file__).resolve().parent.parent
 
-# The codes only Linux's check gives: why a copy doesn't count, and what to do about its drives.
-LINUX_ONLY = (
-    "copy-on-wiped-drive",
-    "copy-in-memory",
-    "copy-on-zfs",
-    "copy-place-unknown",
-    "copy-drive-no-id",
-    "system-drive-unknown",
-    "marked-drive-not-found",
-    "unplug-drive",
-)
-
 
 def result(status, rule, code, **details):
     return {"status": status, "rule": rule, "code": code, "details": details}
@@ -79,14 +67,23 @@ def marked_ids(options):
     return [i.strip().lower() for i in listed]
 
 
+def drive_state(d, options, probe):
+    """Whether a copy on this drive counts: "kept" when it does, else why not: "system" and "marked"
+    when the drive is wiped, "no-id" or "may-hold-system" when Hopover can't tell that it isn't."""
+    if d["system"]:
+        return "system"
+    # A drive with no ID can't be marked, so nothing says whether the user will erase it.
+    if not d["id"]:
+        return "no-id"
+    if d["id"].lower() in marked_ids(options):
+        return "marked"
+    return "kept" if probe["systemKnown"] or d["removable"] else "may-hold-system"
+
+
 def wiped_devices(options, probe):
     """The disks a reinstall wipes: those that hold the system, and those the user marked."""
-    marked = marked_ids(options)
-    return [
-        d["device"]
-        for d in probe["drives"]
-        if d["system"] or (d["id"] and d["id"].lower() in marked)
-    ]
+    wiped = ("system", "marked")
+    return [d["device"] for d in probe["drives"] if drive_state(d, options, probe) in wiped]
 
 
 def why_wiped(place, options, probe):
@@ -98,15 +95,16 @@ def why_wiped(place, options, probe):
     if kind != "disk" or not place["disks"]:
         code = {"memory": "copy-in-memory", "zfs": "copy-on-zfs"}.get(kind, "copy-place-unknown")
         return code, {"path": path, "fileSystem": place["fileSystem"]}
-    drives = [d for d in probe["drives"] if d["device"] in place["disks"]]
-    wiped = [d["name"] for d in drives if d["device"] in wiped_devices(options, probe)]
+    named = {}
+    for d in probe["drives"]:
+        if d["device"] in place["disks"]:
+            named.setdefault(drive_state(d, options, probe), []).append(d["name"])
+    wiped = named.get("system", []) + named.get("marked", [])
     if wiped:
         return "copy-on-wiped-drive", {"path": path, "drives": wiped}
-    # A drive with no ID can't be marked, so nothing says whether the user will erase it.
-    unnamed = [d["name"] for d in drives if not d["id"]]
-    if unnamed or len(drives) < len(place["disks"]):
-        return "copy-drive-no-id", {"path": path, "drives": unnamed}
-    if not probe["systemKnown"] and not all(d["removable"] for d in drives):
+    if "no-id" in named or sum(map(len, named.values())) < len(place["disks"]):
+        return "copy-drive-no-id", {"path": path, "drives": named.get("no-id", [])}
+    if "may-hold-system" in named:
         return "system-drive-unknown", {"path": path}
     return None
 
@@ -274,10 +272,6 @@ def test_copies(copies, password, seven_zip=None):
     return tested
 
 
-# Keep unittest from taking it for a test.
-test_copies.__test__ = False
-
-
 # ---------------------------------------------------------------------------
 # The command line
 # ---------------------------------------------------------------------------
@@ -363,21 +357,21 @@ def words(r):
     return WORDS[r["code"]].format(**said)
 
 
-def print_drives(probe, wiped, options_file):
+STATE_WORDS = {
+    "system": "wiped, always: it holds this system or your home folder",
+    "marked": "wiped: linux.wipedDrives lists it",
+    "no-id": "no ID, so no copy on it counts",
+    "may-hold-system": "it may hold this system, so no copy on it counts",
+    "kept": "kept",
+}
+
+
+def print_drives(probe, options, options_file):
     """The drives in this PC, which are wiped, and how to say another will be."""
     print("Drives in this PC:")
     for d in probe["drives"]:
         labels = ", ".join(v["label"] for v in d["volumes"] if v["label"])
-        if d["system"]:
-            state = "wiped: it holds this system, so it is always wiped"
-        elif d["device"] in wiped:
-            state = "wiped: linux.wipedDrives lists it"
-        elif not d["id"]:
-            state = "no ID, so no copy on it counts"
-        elif not probe["systemKnown"] and not d["removable"]:
-            state = "it may hold this system, so no copy on it counts"
-        else:
-            state = "kept"
+        state = STATE_WORDS[drive_state(d, options, probe)]
         print(f"  {d['name']}{f' ({labels})' if labels else ''}: {state} [{d['id'] or 'no ID'}]")
     if not probe["drives"]:
         print("  Hopover couldn't list them (is lsblk installed?).")
@@ -403,7 +397,7 @@ def check(args):
     found = judge(copies, options, probe, tested, datetime.now(timezone.utc), args.max_age_hours)
 
     print()
-    print_drives(probe, found["wiped"], restore_linux.options_path())
+    print_drives(probe, options, restore_linux.options_path())
     print()
     for r in found["results"]:
         tag = f"[{r['status'].upper()}] {RULE_NAMES[r['rule']]:<24}"

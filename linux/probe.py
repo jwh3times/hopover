@@ -6,7 +6,7 @@ of the same shape:
     drives          device (the kernel's name for it, which ties this probe's parts together and is
                     never saved: it can be another disk's after a restart), id (what an Option can
                     name it by, or None), name (its model and size), sizeBytes, system (it holds /,
-                    /usr, /var or /home), removable (a USB drive or a memory card),
+                    /usr, /var, /home or the user's home folder), removable (a USB drive or a memory card),
                     volumes (label, folder, fileSystem)
     systemKnown     whether every disk that holds the system was found
     copies          where each copy of the Backup is: path, kind (disk, network, memory, zfs,
@@ -23,11 +23,13 @@ Standard library only, Python 3.10+.
 """
 
 import contextlib
+import errno
 import json
 import os
 import platform
 import re
 import shutil
+import socket
 from collections import namedtuple
 from pathlib import Path
 
@@ -41,13 +43,23 @@ DRIVE_FOLDERS = ("media/*", "media/*/*", "run/media/*/*", "mnt/*")
 # A drive mounted on one of these is the system's, which a reinstall is likely to erase.
 SYSTEM_FOLDERS = ("", "boot", "boot/efi", "efi", "home", "usr", "var")
 
-# The folders whose disks a reinstall always wipes (docs/adr/0005-linux-wipes-whole-disks.md).
+# The folders whose disks a reinstall always wipes (docs/adr/0005-linux-wipes-whole-disks.md),
+# beside the user's home folder.
 # /boot and the EFI partition aren't among them: in a dual boot they can be on the Windows disk.
 WIPED_FOLDERS = ("", "usr", "var", "home")
 
 # The file systems of a network share, and of what is held in memory.
 NETWORK = ("nfs", "nfs4", "cifs", "smb3", "fuse.sshfs")
 MEMORY = ("tmpfs", "ramfs", "devtmpfs")
+
+# The file systems that are on the one device they are mounted from. bcachefs and f2fs aren't: they
+# can span disks, and the kernel's list of mounts gives only one of them a number.
+ONE_DEVICE = ("ext2", "ext3", "ext4", "xfs", "jfs", "reiserfs", "vfat", "msdos", "exfat")
+ONE_DEVICE += ("ntfs", "ntfs3", "fuseblk", "hfsplus", "udf", "iso9660", "squashfs", "erofs")
+
+# The kernel's names for a disk of this PC's own. Others are served by something else, whose own
+# disks lsblk doesn't show: a ZFS pool (zd0), a program (ublkb0) or another PC (nbd0, rbd0).
+OWN_DISK = re.compile(r"(sd|hd|vd|xvd)[a-z]+|nvme\d+n\d+|mmcblk\d+")
 
 # The folder a Backup goes in, inside a synced folder: $SyncedBackupFolder in lib/Common.ps1.
 SYNCED_BACKUP_FOLDER = "Hopover Backups"
@@ -69,13 +81,14 @@ def drive_of(folder, mountinfo="/proc/self/mountinfo"):
     return mount.device if mount else os.stat(folder).st_dev
 
 
-Mount = namedtuple("Mount", "device folder file_system source")
+# A mount: its own number and that of the mount it was made on, its device's (major:minor), where it
+# is, and the file system with what it was mounted from and how.
+Mount = namedtuple("Mount", "id on device folder file_system source options")
 
 
 def read_mounts(mountinfo):
-    """What is mounted, from the kernel's own list, in its order: each with its device's number
-    (major:minor). Nothing when any of it can't be read, since a folder would then seem to be on
-    the drive around it."""
+    """What is mounted, from the kernel's own list. Nothing when any of it can't be read, since a
+    folder would then seem to be on the drive around it."""
 
     def name(text):
         # A space in a mount's name is written \040.
@@ -86,21 +99,25 @@ def read_mounts(mountinfo):
         with open(mountinfo, encoding="utf-8", errors="surrogateescape", newline="\n") as f:
             for line in f:
                 fields = line.rstrip("\n").split(" ")
-                kind, source = fields[fields.index("-") + 1 :][:2]
-                mounts.append(Mount(fields[2], name(fields[4]), kind, name(source)))
-    except (OSError, ValueError, IndexError):
+                kind, source, options = fields[fields.index("-") + 1 :][:3]
+                own, on, device, _, folder = fields[:5]
+                mounts.append(Mount(own, on, device, name(folder), kind, name(source), options))
+    except (OSError, ValueError):
         return []
     return mounts
 
 
 def mount_of(path, mounts):
-    """The mount that holds `path`: the nearest above it, and the last made when a folder has
-    several, as one mounted when first opened has. None when there is none."""
-    found = None
-    for m in mounts:
-        inside = path == m.folder or path.startswith(m.folder.rstrip("/") + "/")
-        if inside and (found is None or len(m.folder) >= len(found.folder)):
-            found = m
+    """The mount that holds `path`, found as the kernel follows a path: from the root, onto each
+    mount made on the one it is in. A mount can hide others made before it on folders below its
+    own, and one on the same folder. None when there is none."""
+    ids = {m.id for m in mounts}
+    above = [m for m in mounts if path == m.folder or path.startswith(m.folder.rstrip("/") + "/")]
+    found, following = None, [m for m in above if m.on not in ids]
+    while following:
+        found = min(following, key=lambda m: len(m.folder))
+        above.remove(found)
+        following = [m for m in above if m.on == found.id]
     return found
 
 
@@ -223,7 +240,7 @@ def read_disks(run, root):
             return [], {}
         for row in json.loads(out)["blockdevices"]:
             device, held = row["kname"], []
-            disk = row["type"] == "disk" and not device.startswith(("zram", "ram", "nbd", "rbd"))
+            disk = row["type"] == "disk" and OWN_DISK.fullmatch(device) and row["tran"] != "iscsi"
             other = "memory" if device.startswith(("zram", "ram")) else "other"
             walk(row, device if disk else other, False, held)
             size = int(row["size"] or 0)
@@ -274,13 +291,37 @@ def btrfs_members(source, volumes, root):
     return None
 
 
-def is_this_pc(source):
-    """Is a network share's source, such as nas:/export, //nas/share or me@nas:/folder, this PC?
-    Then what it holds is on this PC's own disks."""
-    host = re.match(r"//([^/\\]+)|(?:[^@/]*@)?(\[[^\]]+\]|[^:/]+):", source)
-    name = (host.group(1) or host.group(2)).strip("[]").lower() if host else ""
-    here = platform.node().split(".")[0].lower()
-    return name in ("localhost", "::1", here) or name.startswith("127.")
+def is_own_address(address):
+    """Is this IP address one of this PC's? Only its own can be listened on, and asking sends
+    nothing. One it can't ask about might be."""
+    try:
+        family, kind, _, _, at = socket.getaddrinfo(
+            address, 0, type=socket.SOCK_STREAM, flags=socket.AI_NUMERICHOST
+        )[0]
+        with socket.socket(family, kind) as s:
+            if family == socket.AF_INET6:
+                # An IPv4 address can be written as an IPv6 one.
+                s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            s.bind(at)
+    except OSError as e:
+        return e.errno not in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT)
+    return True
+
+
+def is_on_another_pc(mount):
+    """Is a network share, mounted from nas:/export, //nas/share or me@nas:/folder, on another PC?
+    What this PC serves itself is on its own disks."""
+    host = re.match(r"//([^/\\]+)|(?:[^@/]*@)?(\[[^\]]+\]|[^:/]+):", mount.source)
+    if not host:
+        return False
+    name = (host.group(1) or host.group(2)).strip("[]").lower()
+    # The kernel says which address an NFS or SMB share's name led to.
+    addresses = re.findall(r"(?:^|,)addr=([^,]+)", mount.options)
+    if re.fullmatch(r"[\d.]+|.*:.*", name):
+        addresses.append(name)
+    elif name.split(".")[0] in ("localhost", platform.node().split(".")[0].lower()):
+        return False
+    return not any(map(is_own_address, addresses))
 
 
 def place_of(path, mounts, volumes, root):
@@ -288,14 +329,14 @@ def place_of(path, mounts, volumes, root):
     mount = mount_of(path, mounts)
     kind, on, fs = "unidentified", [], mount.file_system if mount else ""
     if fs in NETWORK:
-        kind = "unidentified" if is_this_pc(mount.source) else "network"
+        kind = "network" if is_on_another_pc(mount) else "unidentified"
     elif fs in MEMORY:
         kind = "memory"
     elif fs == "zfs":
         kind = "zfs"
     elif fs == "btrfs":
         on = btrfs_members(mount.source, volumes, root) or []
-    elif mount and mount.device in volumes:
+    elif fs in ONE_DEVICE and mount.device in volumes:
         on = [volumes[mount.device]]
     under = set().union(*(v.under for v in on))
     if under == {"memory"}:
@@ -353,15 +394,20 @@ def system_probe(run, home, options, copies, root="/"):
         inside = Path(os.path.realpath(path)).relative_to(top).as_posix()
         return "/" if inside == "." else "/" + inside
 
-    # The copies first: opening its folder is what mounts a drive that mounts itself.
+    # The copies first: opening its folder is what mounts a drive that mounts itself. stat asks,
+    # since it can be given up on: a share whose PC is off holds up whatever asks about it.
+    for c in copies:
+        if run(["stat", "--", str(c)])[0] == 127:
+            raise TimeoutError(f"{c} didn't answer. Is its drive or network share still there?")
     copies = [(str(c), real(c)) for c in copies]
     synced = [(str(f), real(f)) for f in dropbox_folders(home) if f.is_dir()]
     mounts = read_mounts(root / "proc/self/mountinfo")
     drives, volumes = read_disks(run, root)
 
-    system = [place_of(real(root / f), mounts, volumes, root) for f in WIPED_FOLDERS]
+    folders = [root / f for f in WIPED_FOLDERS] + [home]
+    system = [place_of(real(f), mounts, volumes, root) for f in folders]
     holding = {d for p in system for d in p["disks"]}
-    # /usr, /var and /home need no disk when they are held in memory or on another PC.
+    # The others need no disk when they are held in memory or on another PC.
     known = system[0]["kind"] == "disk" and all(
         p["kind"] in ("disk", "memory", "network") for p in system
     )

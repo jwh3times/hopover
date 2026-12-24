@@ -95,6 +95,18 @@ def codes(results, *rules):
     return [r["code"] for r in results if not rules or r["rule"] in rules]
 
 
+# The codes only Linux's check gives: why a copy doesn't count, and a mark on no drive.
+LINUX_ONLY = (
+    "copy-on-wiped-drive",
+    "copy-in-memory",
+    "copy-on-zfs",
+    "copy-place-unknown",
+    "copy-drive-no-id",
+    "system-drive-unknown",
+    "marked-drive-not-found",
+)
+
+
 class SharedCases(unittest.TestCase):
     """The rules both systems have, each case of tests/ready-cases.json (its $comment has the
     format) on this one's. tests/Ready.Tests.ps1 runs the same cases on lib/Ready.ps1."""
@@ -145,7 +157,7 @@ class SharedCases(unittest.TestCase):
             has["details"] = {k: actual["details"].get(k) for k in want["details"]}
             return want, has
 
-        shared = [r for r in found["results"] if r["code"] not in ready.LINUX_ONLY]
+        shared = [r for r in found["results"] if r["code"] not in LINUX_ONLY]
         expected = case["expect"]
         self.assertEqual(codes(shared), codes(expected["results"]))
         for want, has in map(said, expected["results"], shared):
@@ -254,18 +266,18 @@ class UseOnlyRepos(unittest.TestCase):
 class MarkedDrives(unittest.TestCase):
     """The linux.wipedDrives Option names disks by ID."""
 
-    def ready(self, options, drives=DRIVES, disk="sdc"):
+    def is_go(self, options, drives=DRIVES, disk="sdc"):
         found = check([place("/mnt/x", disks=[disk])], options, drives=[drive(**d) for d in drives])
         return found["ready"]
 
     def test_a_mark_is_a_drives_id_whatever_its_case(self):
-        self.assertTrue(self.ready({}))
-        self.assertFalse(self.ready({"linux": {"wipedDrives": ["ID-Kept"]}}))
+        self.assertTrue(self.is_go({}))
+        self.assertFalse(self.is_go({"linux": {"wipedDrives": ["ID-Kept"]}}))
         # A FAT file system's ID, for a stick with no partition table, is in capitals.
         fat = [{**DRIVES[0]}, {**DRIVES[2], "id": "9BFF-8E9B"}]
-        self.assertFalse(self.ready({"linux": {"wipedDrives": ["9bff-8e9b"]}}, fat))
+        self.assertFalse(self.is_go({"linux": {"wipedDrives": ["9bff-8e9b"]}}, fat))
         # A hand-edited file may name one with no list.
-        self.assertFalse(self.ready({"linux": {"wipedDrives": "id-kept"}}))
+        self.assertFalse(self.is_go({"linux": {"wipedDrives": "id-kept"}}))
 
     def test_a_mark_stays_with_its_drive_when_the_device_names_swap(self):
         options = {"linux": {"wipedDrives": ["id-kept"]}}
@@ -274,20 +286,20 @@ class MarkedDrives(unittest.TestCase):
             {**DRIVES[1], "device": "sdc"},
             {**DRIVES[2], "device": "sdb"},
         ]
-        self.assertTrue(self.ready(options, swapped, "sdc"))
-        self.assertFalse(self.ready(options, swapped, "sdb"))
+        self.assertTrue(self.is_go(options, swapped, "sdc"))
+        self.assertFalse(self.is_go(options, swapped, "sdb"))
 
     def test_marking_one_of_two_cloned_drives_marks_both(self):
         clones = [DRIVES[0], DRIVES[2], {**DRIVES[2], "device": "sde"}]
         for disk in ("sdc", "sde"):
-            self.assertFalse(self.ready({"linux": {"wipedDrives": ["id-kept"]}}, clones, disk))
+            self.assertFalse(self.is_go({"linux": {"wipedDrives": ["id-kept"]}}, clones, disk))
 
     def test_a_usb_drive_can_be_marked_too(self):
-        self.assertFalse(self.ready({"linux": {"wipedDrives": ["id-usb"]}}, disk="sdd"))
+        self.assertFalse(self.is_go({"linux": {"wipedDrives": ["id-usb"]}}, disk="sdd"))
 
     def test_ignores_windows_wiped_drives(self):
         for letters in (["id-kept"], ["sdc"], ["C", "D"]):
-            self.assertTrue(self.ready({"wipedDrives": letters}))
+            self.assertTrue(self.is_go({"wipedDrives": letters}))
 
     def test_warns_of_a_mark_that_is_on_no_drive_here(self):
         # A device name, or a mistyped ID, would otherwise leave its drive looking safe.
@@ -360,7 +372,7 @@ class WordsTests(unittest.TestCase):
     def test_words_every_result_the_check_can_give(self):
         shared = [r for c in CASES for r in c["expect"]["results"]]
         shared += [r for c in CASES for r in c["expect"].get("confirm", [])]
-        given = {*codes(shared), *ready.LINUX_ONLY, "copy-newer", "confirm-passphrase"}
+        given = {*codes(shared), *LINUX_ONLY, "copy-newer", "unplug-drive", "confirm-passphrase"}
         self.assertGreater(len(given), 30)
         details = {
             "path": "/mnt/x",
@@ -429,7 +441,7 @@ class CommandTests(Command):
         self.options.write_text(json.dumps(OPTIONS), encoding="utf-8")
         _, out, _ = self.run_command(self.tmp / "gone.hopover.7z")
         said = {n: line for line in out.splitlines() for n in ("Fast", "Old", "Big") if n in line}
-        self.assertIn(": wiped", said["Fast"])
+        self.assertIn(": wiped, always", said["Fast"])
         self.assertIn(": wiped", said["Old"])
         self.assertIn("linux.wipedDrives", said["Old"])
         self.assertIn("kept", said["Big"])

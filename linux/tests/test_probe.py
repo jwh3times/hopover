@@ -266,11 +266,19 @@ class SystemProbeTests(unittest.TestCase):
         values = {"ptuuid": f"table-{name}", "tran": "sata", "model": f"Model {name}", **values}
         self.disks.append(self.row(name, "disk", children, **values))
 
-    def mount(self, folder, device, fs="ext4", source=None):
-        """A line of mountinfo: `device` is a row's name, or the number of one lsblk hasn't got."""
+    def mount(self, folder, device, fs="ext4", source=None, options="rw"):
+        """A line of mountinfo: `device` is a row's name, or the number of one lsblk hasn't got.
+        Its first two numbers are its own and that of the mount it was made on."""
         number = self.numbers.get(device, device)
         folder = folder.replace(" ", "\\040")
-        self.lines.append(f"30 1 {number} / {folder} rw - {fs} {source or '/dev/' + device} rw\n")
+        on, nearest = 1, ""
+        for above in map(str.split, self.lines):
+            inside = f"{folder}/".startswith(above[4].rstrip("/") + "/")
+            if inside and len(above[4]) >= len(nearest):
+                on, nearest = above[0], above[4]
+        ids = f"{30 + len(self.lines)} {on}"
+        source = source or f"/dev/{device}"
+        self.lines.append(f"{ids} {number} / {folder} rw - {fs} {source} {options}\n")
 
     def btrfs(self, *members, uuid="b1"):
         for m in members:
@@ -288,6 +296,8 @@ class SystemProbeTests(unittest.TestCase):
     def run_tool(self, args):
         """lsblk, printing the columns it is asked for. It nests a disk's volumes under it only
         when NAME is one of them; else it lists every device by itself."""
+        if args[0] == "stat":
+            return 0, ""
         if args[0] != "lsblk":
             return 127, ""
         self.assertEqual(args[:-1], ["lsblk", "--json", "--bytes", "--output"])
@@ -342,10 +352,24 @@ class SystemProbeTests(unittest.TestCase):
             with self.subTest(folder=folder):
                 self.setUp()
                 self.usual_pc()
+                # The user's own home folder is elsewhere, so it isn't what makes /home count.
+                self.home = self.root / "srv/me"
+                self.home.mkdir(parents=True)
                 (self.root / folder[1:]).mkdir(exist_ok=True)
                 self.disk("sdc", self.row("sdc1"))
                 self.mount(folder, "sdc1")
                 self.assertEqual(self.drives("system"), {"sda": True, "sdb": False, "sdc": True})
+
+    def test_the_disk_of_the_users_home_folder_holds_the_system_too(self):
+        # A home folder can be mounted by itself, or be somewhere other than /home.
+        self.usual_pc()
+        self.mount("/home/me", "sdb1")
+        self.assertEqual(self.drives("system"), {"sda": True, "sdb": True})
+        self.setUp()
+        self.usual_pc()
+        self.home = self.root / "mnt/data/me"
+        self.home.mkdir(parents=True)
+        self.assertEqual(self.drives("system"), {"sda": True, "sdb": True})
 
     def test_a_disk_that_only_holds_boot_or_the_efi_partition_doesnt_hold_the_system(self):
         self.usual_pc()
@@ -429,12 +453,12 @@ class SystemProbeTests(unittest.TestCase):
             ("nfs", "nas:/export"),
             ("nfs4", "[fd00::2]:/export"),
             ("cifs", "//nas/backups"),
-            ("smb3", "//10.0.0.2/backups"),
+            ("smb3", "//192.0.2.2/backups"),
             ("fuse.sshfs", "me@nas:/backups"),
         ):
             with self.subTest(fs=fs):
                 self.lines = self.lines[:2]
-                self.mount("/mnt/nas", "0:50", fs, source)
+                self.mount("/mnt/nas", "0:50", fs, source, "rw,addr=192.0.2.2")
                 self.assertEqual(self.where("mnt/nas/x"), ("network", []))
 
     def test_a_share_this_pc_serves_itself_isnt_elsewhere(self):
@@ -446,11 +470,50 @@ class SystemProbeTests(unittest.TestCase):
             ("cifs", "//LOCALHOST/backups"),
             ("fuse.sshfs", "me@localhost:/backups"),
             ("cifs", "//this-pc/backups"),
+            ("cifs", "//This-PC.local/backups"),
+            ("nfs4", "0.0.0.0:/export"),
+            ("cifs", "//::ffff:127.0.0.1/backups"),
         ):
             with self.subTest(source=source), mock.patch("platform.node", lambda: "This-PC.lan"):
                 self.lines = self.lines[:2]
                 self.mount("/mnt/nas", "0:50", fs, source)
                 self.assertEqual(self.where("mnt/nas/x"), ("unidentified", []))
+
+    def test_a_share_at_one_of_this_pcs_own_addresses_isnt_elsewhere(self):
+        # Under a name of its own, which the address the kernel mounted shows to be this PC.
+        self.usual_pc()
+        for address in ("127.0.0.1", "one it can't ask about"):
+            with self.subTest(address=address):
+                self.lines = self.lines[:2]
+                options = f"rw,vers=4.2,addr={address.replace(' ', '-')}"
+                self.mount("/mnt/nas", "0:50", "nfs4", "files:/export", options)
+                self.assertEqual(self.where("mnt/nas/x"), ("unidentified", []))
+
+    def test_a_share_that_doesnt_name_its_pc_isnt_known(self):
+        self.usual_pc()
+        self.mount("/mnt/nas", "0:50", "fuse.sshfs", "my-backups")
+        self.assertEqual(self.where("mnt/nas/x"), ("unidentified", []))
+
+    def test_a_file_system_that_can_span_disks_isnt_known_by_one_of_them(self):
+        self.usual_pc()
+        for fs, source in (("bcachefs", "/dev/sdb1:/dev/sda1"), ("f2fs", "/dev/sdb1")):
+            with self.subTest(fs=fs):
+                self.lines = self.lines[:1]
+                self.mount("/mnt/data", "sdb1", fs, source)
+                self.assertEqual(self.where("mnt/data/x"), ("unidentified", []))
+
+    def test_a_disk_from_elsewhere_isnt_one_of_this_pcs(self):
+        # What a ZFS pool, a file or another PC serves as a disk, whose own disks don't show.
+        self.usual_pc()
+        self.disk("zd0", tran=None)
+        self.disk("ublkb0", tran=None)
+        self.disk("sdc", tran="iscsi")
+        for name in ("zd0", "ublkb0", "sdc"):
+            with self.subTest(name=name):
+                self.lines = self.lines[:2]
+                self.mount("/mnt/x", name)
+                self.assertEqual(self.where("mnt/x/y"), ("unidentified", []))
+        self.assertEqual(sorted(self.drives("id")), ["sda", "sdb"])
 
     def test_memory_zfs_and_a_mount_it_doesnt_know_are_no_disk(self):
         self.usual_pc()
@@ -497,6 +560,14 @@ class SystemProbeTests(unittest.TestCase):
         self.assertEqual(self.where("mnt/two words/x"), ("disk", ["sdc"]))
         self.assertEqual(self.where("mnt/database/x"), ("disk", ["sda"]))
         self.assertEqual(self.where("mnt/data/x"), ("disk", ["sdb"]))
+
+    def test_a_mount_that_another_hides_isnt_where_the_copy_is(self):
+        self.usual_pc()
+        self.disk("sdc", self.row("sdc1"))
+        self.mount("/mnt/x/usb", "sdc1")
+        self.assertEqual(self.where("mnt/x/usb/y"), ("disk", ["sdc"]))
+        self.mount("/mnt/x", "sda1")
+        self.assertEqual(self.where("mnt/x/usb/y"), ("disk", ["sda"]))
 
     # --- the system's disk ---
 
@@ -597,7 +668,7 @@ class SystemProbeTests(unittest.TestCase):
             (0, json.dumps({"blockdevices": [self.disks[0], odd]})),
         ):
             with self.subTest(out=out):
-                run = lambda args, out=out: out  # noqa: E731
+                run = lambda args, out=out: out if args[0] == "lsblk" else (0, "")  # noqa: E731
                 self.assertEqual(self.where("mnt/data/x", run), ("unidentified", []))
                 found = self.probe(run=run)
                 self.assertEqual((found["drives"], found["systemKnown"]), ([], False))
@@ -609,12 +680,19 @@ class SystemProbeTests(unittest.TestCase):
                 self.lines = lines
                 self.assertEqual(self.where("mnt/data/x")[0], "unidentified")
 
-    def test_waits_only_seconds_for_lsblk(self):
+    def test_stops_when_a_copys_place_doesnt_answer(self):
+        # A share whose PC is off holds up whatever asks about it.
+        self.usual_pc()
+        run = lambda args: (127, "") if "x" in args[-1][-1:] else self.run_tool(args)  # noqa: E731
+        with self.assertRaisesRegex(TimeoutError, "didn't answer"):
+            self.probe("mnt/data/x", run=run)
+
+    def test_waits_only_seconds_for_a_copys_place_and_lsblk(self):
         done = SimpleNamespace(returncode=0, stdout="")
         with mock.patch.object(subprocess, "run", return_value=done) as ran:
-            self.probe(run=export_settings.run_command)
+            self.probe("mnt/data/x", run=export_settings.run_command)
         waits = {c.args[0][0]: c.kwargs["timeout"] for c in ran.call_args_list}
-        self.assertEqual(waits["lsblk"], 10)
+        self.assertEqual((waits["lsblk"], waits["stat"]), (10, 10))
         self.assertNotIn("sudo", waits)
 
     # --- synced folders, the cloud backup service and repos ---
