@@ -39,7 +39,7 @@ The secrets a user owns, such as SSH keys, Wi-Fi passwords, secret environment v
 _Avoid_: credentials, secrets
 
 **Wiped drive**:
-A drive the user will erase when reinstalling. The Windows drive always is one.
+A drive the user will erase when reinstalling: on Windows a drive letter, on Linux a whole physical disk with every partition on it. The Windows drive always is one, and so is every Linux disk that holds the system or the home folders.
 _Avoid_: keep drive, target drive
 
 **Ready check**:
