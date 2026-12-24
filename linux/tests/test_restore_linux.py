@@ -145,6 +145,15 @@ class LoadOptionsTests(unittest.TestCase):
             self.assertEqual(restore_linux.load_options(self.data)["repoDepth"], 4)
 
 
+class LinuxDefaultsTests(unittest.TestCase):
+    def test_config_example_gives_each_linux_option_its_default(self):
+        example = json.loads(
+            (restore_linux.TOOL / "config.example.json").read_text(encoding="utf-8")
+        )["linux"]
+        self.assertEqual(example, {k: restore_linux.DEFAULT_LINUX.get(k) for k in example})
+        self.assertIn("wipedDrives", example)
+
+
 class UnpackedCopyCase(unittest.TestCase):
     """A Backup's unpacked copy that holds passwords and keys, restored into a scratch home: the
     exports redacted under data/settings, their originals under secrets/settings, and the .ssh

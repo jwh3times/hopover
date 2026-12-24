@@ -1,0 +1,354 @@
+{
+  "$comment": [
+    "The Ready check's rules that Windows and Linux share (seam 1 of the spec #175). tests/Ready.Tests.ps1 runs each case on lib/Ready.ps1 and linux/tests/test_ready.py on linux/ready.py, so the two can't drift apart: a change to a shared rule changes this file and both.",
+    "A case's 'copies' are the copies of a Backup, as the check found them, so no 7-Zip is needed: 'on' is where each is saved ('system': the drive that is always wiped, 'marked': one the user's Options mark as wiped, 'kept': an internal drive that isn't wiped, 'network': a network share, 'synced': Dropbox's folder, on the system's drive); 'result' and 'message' are what testing it gave (default 'ok'); 'hoursOld' (default 2), 'groups' (default your-files) and 'backup' (which Backup it is a copy of) come from its hopover.json, which only a copy that opened has. 'cloudBackup' (default none) and 'repos' (default none) are the system probe's, 'options' go over the default Options, and 'maxAgeHours' is the age limit.",
+    "'expect': 'ready' is go or no-go. 'results' are all the results of the shared rules, in order: each has the status, rule and code given, and at least the details given. A result only one system has (lib/Ready.ps1's installer media and dynamic volumes, linux/ready.py's reasons a copy doesn't count) isn't listed here, and its runner leaves it out. 'confirm' are items among those to confirm, in this order, with others allowed between them. '{0}' is the first copy's path, '{1}' the second's."
+  ],
+  "cases": [
+    {
+      "name": "passes a copy on a drive that isn't wiped",
+      "copies": [{"on":"kept"}],
+      "expect": {
+        "ready": true,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "fails when the only copy is on the system's drive, and still tests its password",
+      "copies": [{"on":"system"}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"fail","rule":"survives-wipe","code":"all-copies-wiped","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "fails when the only copy is on a drive the user marked",
+      "copies": [{"on":"marked"}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"fail","rule":"survives-wipe","code":"all-copies-wiped","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "fails when every copy is on a wiped drive, and tests each",
+      "copies": [{"on":"system"},{"on":"marked"}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"fail","rule":"survives-wipe","code":"all-copies-wiped","details":{"copies":["{0}","{1}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{1}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "passes a copy on a network share",
+      "copies": [{"on":"network"}],
+      "expect": {
+        "ready": true,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "passes a copy in a synced folder on the system's drive, once the user confirms its upload",
+      "copies": [{"on":"synced"}],
+      "expect": {
+        "ready": true,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ],
+        "confirm": [
+          {"code":"confirm-upload","details":{"path":"{0}","service":"dropbox"}}
+        ]
+      }
+    },
+    {
+      "name": "judges only the copies that survive when one does",
+      "copies": [{"on":"system","result":"damaged"},{"on":"kept"}],
+      "expect": {
+        "ready": true,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{1}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{1}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "fails when any copy that survives doesn't open",
+      "copies": [{"on":"kept"},{"on":"network","result":"damaged","message":"Data Error"}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}","{1}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"fail","rule":"opens","code":"copy-damaged","details":{"path":"{1}","message":"Data Error"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "fails when the password typed isn't the Backup's",
+      "copies": [{"on":"kept","result":"wrong-password"}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"fail","rule":"opens","code":"copy-wrong-password","details":{"path":"{0}"}},
+          {"status":"info","rule":"recent","code":"backup-age-unknown"},
+          {"status":"fail","rule":"your-files","code":"no-cloud-backup"}
+        ]
+      }
+    },
+    {
+      "name": "fails when no password was typed for an encrypted Backup",
+      "copies": [{"on":"kept","result":"password-needed"}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"fail","rule":"opens","code":"copy-password-needed","details":{"path":"{0}"}},
+          {"status":"info","rule":"recent","code":"backup-age-unknown"},
+          {"status":"fail","rule":"your-files","code":"no-cloud-backup"}
+        ]
+      }
+    },
+    {
+      "name": "fails when there is no Backup where the user said",
+      "copies": [{"on":"kept","result":"missing"}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"fail","rule":"opens","code":"copy-missing","details":{"path":"{0}"}},
+          {"status":"info","rule":"recent","code":"backup-age-unknown"},
+          {"status":"fail","rule":"your-files","code":"no-cloud-backup"}
+        ]
+      }
+    },
+    {
+      "name": "fails when the copy is damaged",
+      "copies": [{"on":"kept","result":"damaged"}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"fail","rule":"opens","code":"copy-damaged","details":{"path":"{0}"}},
+          {"status":"info","rule":"recent","code":"backup-age-unknown"},
+          {"status":"fail","rule":"your-files","code":"no-cloud-backup"}
+        ]
+      }
+    },
+    {
+      "name": "fails when the copies aren't one Backup",
+      "copies": [{"on":"kept","backup":"new"},{"on":"network","backup":"old"}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}","{1}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{1}"}},
+          {"status":"fail","rule":"same-backup","code":"copies-differ","details":{"copies":["{0}","{1}"]}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "passes a Backup made exactly 24 hours ago",
+      "copies": [{"on":"kept","hoursOld":24}],
+      "expect": {
+        "ready": true,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":24,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "fails a Backup made more than 24 hours ago",
+      "copies": [{"on":"kept","hoursOld":25}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"fail","rule":"recent","code":"backup-old","details":{"hours":25,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "rounds a Backup's age to a tenth of an hour before judging it",
+      "copies": [{"on":"kept","hoursOld":24.04}],
+      "expect": {
+        "ready": true,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":24,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "goes by the age limit it is given",
+      "copies": [{"on":"kept","hoursOld":30}],
+      "maxAgeHours": 48,
+      "expect": {
+        "ready": true,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":30,"limit":48}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "fails when the Backup leaves out Your files and no cloud backup service has them",
+      "copies": [{"on":"kept","groups":["settings"]}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"fail","rule":"your-files","code":"no-cloud-backup"}
+        ]
+      }
+    },
+    {
+      "name": "warns, without failing, about a cloud backup service it can't read",
+      "copies": [{"on":"kept","groups":["settings"]}],
+      "cloudBackup": {"service":"carbonite","supported":false},
+      "expect": {
+        "ready": true,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"warn","rule":"your-files","code":"cloud-backup-unsupported","details":{"service":"carbonite"}}
+        ],
+        "confirm": [
+          {"code":"confirm-cloud-backup-account"}
+        ]
+      }
+    },
+    {
+      "name": "passes repos that are committed and pushed",
+      "copies": [{"on":"kept"}],
+      "repos": [{"name":"a","readable":true,"remotes":1,"uncommitted":0,"unpushed":0,"stashes":0},{"name":"work/b","readable":true,"remotes":1,"uncommitted":0,"unpushed":0,"stashes":0}],
+      "expect": {
+        "ready": true,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"},
+          {"status":"pass","rule":"repos","code":"repos-saved","details":{"count":2}}
+        ]
+      }
+    },
+    {
+      "name": "fails for each repo with work its remotes don't hold, or none",
+      "copies": [{"on":"kept"}],
+      "repos": [{"name":"clean","readable":true,"remotes":1,"uncommitted":0,"unpushed":0,"stashes":0},{"name":"dirty","readable":true,"remotes":1,"uncommitted":2,"unpushed":0,"stashes":0},{"name":"ahead","readable":true,"remotes":1,"uncommitted":0,"unpushed":1,"stashes":0},{"name":"stashed","readable":true,"remotes":1,"uncommitted":0,"unpushed":0,"stashes":3},{"name":"local","readable":true,"remotes":0,"uncommitted":0,"unpushed":0,"stashes":0}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"},
+          {"status":"fail","rule":"repos","code":"repo-unsaved","details":{"name":"dirty","uncommitted":2,"unpushed":0,"stashes":0,"remotes":1}},
+          {"status":"fail","rule":"repos","code":"repo-unsaved","details":{"name":"ahead","unpushed":1}},
+          {"status":"fail","rule":"repos","code":"repo-unsaved","details":{"name":"stashed","stashes":3}},
+          {"status":"fail","rule":"repos","code":"repo-unsaved","details":{"name":"local","remotes":0}}
+        ]
+      }
+    },
+    {
+      "name": "fails for a repo git couldn't read",
+      "copies": [{"on":"kept"}],
+      "repos": [{"name":"odd","readable":false,"remotes":1,"uncommitted":0,"unpushed":0,"stashes":0}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"},
+          {"status":"fail","rule":"repos","code":"repo-unreadable","details":{"name":"odd"}}
+        ]
+      }
+    },
+    {
+      "name": "leaves out the repos useOnlyRepos names",
+      "copies": [{"on":"kept"}],
+      "repos": [{"name":"vendored","readable":true,"remotes":1,"uncommitted":5,"unpushed":0,"stashes":0},{"name":"mine","readable":true,"remotes":1,"uncommitted":0,"unpushed":0,"stashes":0}],
+      "options": {"useOnlyRepos":["vendored"]},
+      "expect": {
+        "ready": true,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"},
+          {"status":"pass","rule":"repos","code":"repos-saved","details":{"count":1}}
+        ]
+      }
+    },
+    {
+      "name": "lists what only the user can confirm, the confirm Option's lines last and once each",
+      "copies": [{"on":"kept"}],
+      "options": {"confirm":["The NAS has a snapshot","The NAS has a snapshot","Keys posted"]},
+      "expect": {
+        "ready": true,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":2,"limit":24}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ],
+        "confirm": [
+          {"code":"confirm-password-manager"},
+          {"code":"confirm-recovery-codes"},
+          {"code":"confirm-sync-clients"},
+          {"code":"confirm-licences"},
+          {"code":"confirm-custom","details":{"text":"The NAS has a snapshot"}},
+          {"code":"confirm-custom","details":{"text":"Keys posted"}}
+        ]
+      }
+    }
+  ]
+}

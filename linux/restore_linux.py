@@ -80,6 +80,7 @@ DEFAULT_LINUX = {
     "aur": "auto",
     "flatpak": True,
     "nodeMajor": 24,
+    "wipedDrives": [],
     "extra": [],
     "skip": [],
 }

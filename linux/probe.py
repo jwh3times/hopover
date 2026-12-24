@@ -1,6 +1,23 @@
-"""probe.py: what Hopover reads of this Linux PC's drives and synced folders, the counterpart of
-lib/Probe.ps1. So far that is what Back up's suggested places to save need (GET
-/api/destinations); Check I'm ready isn't on Linux yet.
+"""probe.py: what Hopover reads of this Linux PC, the counterpart of lib/Probe.ps1: Back up's
+suggested places to save (save_places, GET /api/destinations), and the system probe
+(system_probe), the only way the Ready check (ready.py) reads the PC. Tests give the check a probe
+of the same shape:
+
+    drives          device (the kernel's name for it, which ties this probe's parts together and is
+                    never saved: it can be another disk's after a restart), id (what an Option can
+                    name it by, or None), name (its model and size), sizeBytes, system (it holds /,
+                    /usr, /var or /home), removable (a USB drive or a memory card),
+                    volumes (label, folder, fileSystem)
+    systemKnown     whether every disk that holds the system was found
+    copies          where each copy of the Backup is: path, kind (disk, network, memory, zfs,
+                    unidentified), disks (the devices it is on), fileSystem, encrypted, synced (the
+                    service that keeps its folder online, or None)
+    syncedFolders   service (dropbox), path
+    cloudBackup     None, or service and supported (False: Hopover can read none on Linux)
+    repos           path, name (below the dev root), readable, remotes, uncommitted, unpushed, stashes
+
+It runs as the user and changes nothing. A tool that is missing, slow or prints something unknown
+leaves its part empty, and then no copy counts as being on a known disk.
 
 Standard library only, Python 3.10+.
 """
@@ -8,11 +25,14 @@ Standard library only, Python 3.10+.
 import contextlib
 import json
 import os
+import platform
 import re
 import shutil
+from collections import namedtuple
 from pathlib import Path
 
 import backup
+import export_settings
 
 # The folders desktops and people mount drives on. Restore looks for Backups on these too
 # (hopover_server.py's mounted_drives), so Back up suggests no other.
@@ -20,6 +40,14 @@ DRIVE_FOLDERS = ("media/*", "media/*/*", "run/media/*/*", "mnt/*")
 
 # A drive mounted on one of these is the system's, which a reinstall is likely to erase.
 SYSTEM_FOLDERS = ("", "boot", "boot/efi", "efi", "home", "usr", "var")
+
+# The folders whose disks a reinstall always wipes (docs/adr/0005-linux-wipes-whole-disks.md).
+# /boot and the EFI partition aren't among them: in a dual boot they can be on the Windows disk.
+WIPED_FOLDERS = ("", "usr", "var", "home")
+
+# The file systems of a network share, and of what is held in memory.
+NETWORK = ("nfs", "nfs4", "cifs", "smb3", "fuse.sshfs")
+MEMORY = ("tmpfs", "ramfs", "devtmpfs")
 
 # The folder a Backup goes in, inside a synced folder: $SyncedBackupFolder in lib/Common.ps1.
 SYNCED_BACKUP_FOLDER = "Hopover Backups"
@@ -37,19 +65,43 @@ def drive_of(folder, mountinfo="/proc/self/mountinfo"):
     """What tells the drive `folder` is on from another: the device of the file system mounted
     there. A folder's own st_dev won't do: each btrfs subvolume has one, and they share a drive's
     free space."""
-    path = os.path.realpath(folder)
-    drive, longest = None, 0
-    with (
-        contextlib.suppress(OSError),
-        open(mountinfo, encoding="utf-8", errors="surrogateescape") as f,
-    ):
-        for fields in map(str.split, f):
-            # A space in a mount's name is written \040.
-            at = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), fields[4])
-            inside = path == at or path.startswith(at.rstrip("/") + "/")
-            if inside and len(at) >= longest:
-                drive, longest = fields[2], len(at)
-    return drive or os.stat(folder).st_dev
+    mount = mount_of(os.path.realpath(folder), read_mounts(mountinfo))
+    return mount.device if mount else os.stat(folder).st_dev
+
+
+Mount = namedtuple("Mount", "device folder file_system source")
+
+
+def read_mounts(mountinfo):
+    """What is mounted, from the kernel's own list, in its order: each with its device's number
+    (major:minor). Nothing when any of it can't be read, since a folder would then seem to be on
+    the drive around it."""
+
+    def name(text):
+        # A space in a mount's name is written \040.
+        return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), text)
+
+    mounts = []
+    try:
+        with open(mountinfo, encoding="utf-8", errors="surrogateescape", newline="\n") as f:
+            for line in f:
+                fields = line.rstrip("\n").split(" ")
+                kind, source = fields[fields.index("-") + 1 :][:2]
+                mounts.append(Mount(fields[2], name(fields[4]), kind, name(source)))
+    except (OSError, ValueError, IndexError):
+        return []
+    return mounts
+
+
+def mount_of(path, mounts):
+    """The mount that holds `path`: the nearest above it, and the last made when a folder has
+    several, as one mounted when first opened has. None when there is none."""
+    found = None
+    for m in mounts:
+        inside = path == m.folder or path.startswith(m.folder.rstrip("/") + "/")
+        if inside and (found is None or len(m.folder) >= len(found.folder)):
+            found = m
+    return found
 
 
 def dropbox_folders(home):
@@ -131,3 +183,201 @@ def save_places(run, home, root="/"):
     for folder in dropbox_folders(home):
         add("synced", folder / SYNCED_BACKUP_FOLDER, folder, folder.name, "dropbox")
     return [found[kind][p] for kind in found for p in sorted(found[kind])]
+
+
+# lsblk's columns the system probe reads. NAME is what makes it nest a disk's volumes under it.
+LSBLK = "NAME,KNAME,PATH,MAJ:MIN,TYPE,SIZE,MODEL,TRAN,PTUUID,UUID,FSTYPE,LABEL,MOUNTPOINTS"
+
+# A block device and what it is on: `under` is each device at the bottom of it (a disk's name, or
+# "memory" or "other" for what is no disk), and `encrypted` those it is encrypted on.
+Volume = namedtuple("Volume", "name path under encrypted")
+
+
+def read_disks(run, root):
+    """This PC's disks (the probe's `drives`, less `system`), and every block device by its number,
+    from lsblk. A volume over several disks (LVM, RAID) is in its tree once under each. Nothing at
+    all when any of it can't be read: half a volume would seem to be the whole."""
+    code, out = run(["lsblk", "--json", "--bytes", "--output", LSBLK])
+    drives, volumes = [], {}
+
+    def walk(row, bottom, encrypted, held):
+        encrypted = encrypted or row["type"] == "crypt"
+        v = volumes.setdefault(row["maj:min"], Volume(row["kname"], row["path"], set(), set()))
+        v.under.add(bottom)
+        if encrypted:
+            v.encrypted.add(bottom)
+        folders = [m for m in row["mountpoints"] or [] if m and m.startswith("/")]
+        if row["label"] or folders:
+            held.append(
+                {
+                    "label": row["label"],
+                    "folder": folders[0] if folders else None,
+                    "fileSystem": row["fstype"],
+                }
+            )
+        for child in row.get("children") or []:
+            walk(child, bottom, encrypted, held)
+
+    try:
+        if code:
+            return [], {}
+        for row in json.loads(out)["blockdevices"]:
+            device, held = row["kname"], []
+            disk = row["type"] == "disk" and not device.startswith(("zram", "ram", "nbd", "rbd"))
+            other = "memory" if device.startswith(("zram", "ram")) else "other"
+            walk(row, device if disk else other, False, held)
+            size = int(row["size"] or 0)
+            if disk and size:
+                drives.append(drive(row, size, held, root))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return [], {}
+    return drives, volumes
+
+
+def drive(row, size, volumes, root):
+    """One of the probe's drives, from lsblk's row for the disk."""
+    device = row["kname"]
+    card = False
+    if device.startswith("mmcblk"):
+        # A memory card says SD here, and a small laptop's soldered storage MMC.
+        with contextlib.suppress(OSError):
+            card = (root / "sys/block" / device / "device/type").read_text().strip() == "SD"
+    usb = row["tran"] == "usb"
+    kind = "USB drive" if usb else "Memory card" if card else "Drive"
+    terabytes = size >= 999_500_000_000
+    text = f"{size / 1e12:.1f} TB" if terabytes else f"{size / 1e9:.0f} GB"
+    # The partition table's ID, or without a table the ID of what the whole disk holds. An old
+    # table can have none, written as zeros.
+    known = str(row["ptuuid"] or row["uuid"] or "").strip()
+    return {
+        "device": device,
+        "id": known if known.strip("0-") else None,
+        "name": f"{(row['model'] or '').strip() or kind}, {text}",
+        "sizeBytes": size,
+        "removable": usb or card,
+        "volumes": volumes,
+    }
+
+
+def btrfs_members(source, volumes, root):
+    """Every device of the btrfs volume mounted from `source`, from the kernel's own list: lsblk
+    shows its mount on one of them only. None when they can't all be told."""
+    names = {v.name: v for v in volumes.values()}
+    first = next((v.name for v in volumes.values() if source in (v.path, f"/dev/{v.name}")), None)
+    for folder in (root / "sys/fs/btrfs").glob("*/devices"):
+        try:
+            members = os.listdir(folder)
+        except OSError:
+            continue
+        if first in members:
+            return [names[m] for m in members] if names.keys() >= set(members) else None
+    return None
+
+
+def is_this_pc(source):
+    """Is a network share's source, such as nas:/export, //nas/share or me@nas:/folder, this PC?
+    Then what it holds is on this PC's own disks."""
+    host = re.match(r"//([^/\\]+)|(?:[^@/]*@)?(\[[^\]]+\]|[^:/]+):", source)
+    name = (host.group(1) or host.group(2)).strip("[]").lower() if host else ""
+    here = platform.node().split(".")[0].lower()
+    return name in ("localhost", "::1", here) or name.startswith("127.")
+
+
+def place_of(path, mounts, volumes, root):
+    """Where `path` is: the kind, disks, fileSystem and encrypted of the probe's `copies`."""
+    mount = mount_of(path, mounts)
+    kind, on, fs = "unidentified", [], mount.file_system if mount else ""
+    if fs in NETWORK:
+        kind = "unidentified" if is_this_pc(mount.source) else "network"
+    elif fs in MEMORY:
+        kind = "memory"
+    elif fs == "zfs":
+        kind = "zfs"
+    elif fs == "btrfs":
+        on = btrfs_members(mount.source, volumes, root) or []
+    elif mount and mount.device in volumes:
+        on = [volumes[mount.device]]
+    under = set().union(*(v.under for v in on))
+    if under == {"memory"}:
+        kind = "memory"
+    elif under and not under & {"memory", "other"}:
+        kind = "disk"
+    return {
+        "kind": kind,
+        "disks": sorted(under) if kind == "disk" else [],
+        "fileSystem": fs,
+        "encrypted": any(v.encrypted for v in on),
+    }
+
+
+def cloud_backup(options):
+    """The cloud backup service the Options name (backup.provider). Hopover can read none's status
+    on Linux, so it finds none by itself."""
+    section = options.get("backup")
+    provider = str((section.get("provider") if isinstance(section, dict) else None) or "auto")
+    if provider.lower() in ("auto", "none"):
+        return None
+    return {"service": provider, "supported": False}
+
+
+def repos_of(run, options):
+    """The repos under the Linux dev root (linux.devRoot, repoDepth), as Get-ProbeRepos in
+    lib/Probe.ps1 finds them, each with what its remotes don't hold."""
+    capture = export_settings.capture_options(options=options)
+    found = []
+    for top in sorted(export_settings.children(capture.dev_root)):
+        if not top.is_dir() or top.name in export_settings.SKIP_DIRS:
+            continue
+        for r in export_settings.find_repos(top, capture.repo_depth):
+            state = export_settings.repo_state(run, r)
+            found.append(
+                {
+                    "path": str(r),
+                    "name": r.relative_to(capture.dev_root).as_posix(),
+                    "readable": state["readable"],
+                    "remotes": len(state["remotes"]),
+                    **{k: state[k] for k in ("uncommitted", "unpushed", "stashes")},
+                }
+            )
+    return found
+
+
+def system_probe(run, home, options, copies, root="/"):
+    """What the Ready check needs to know about this PC, and where each of the `copies` of a
+    Backup is, in the shape above."""
+    root = Path(root)
+    top = os.path.realpath(root)
+
+    def real(path):
+        """Where a path leads, as the kernel names it."""
+        inside = Path(os.path.realpath(path)).relative_to(top).as_posix()
+        return "/" if inside == "." else "/" + inside
+
+    # The copies first: opening its folder is what mounts a drive that mounts itself.
+    copies = [(str(c), real(c)) for c in copies]
+    synced = [(str(f), real(f)) for f in dropbox_folders(home) if f.is_dir()]
+    mounts = read_mounts(root / "proc/self/mountinfo")
+    drives, volumes = read_disks(run, root)
+
+    system = [place_of(real(root / f), mounts, volumes, root) for f in WIPED_FOLDERS]
+    holding = {d for p in system for d in p["disks"]}
+    # /usr, /var and /home need no disk when they are held in memory or on another PC.
+    known = system[0]["kind"] == "disk" and all(
+        p["kind"] in ("disk", "memory", "network") for p in system
+    )
+
+    def service(path):
+        inside = any(path.startswith(folder + "/") for _, folder in synced)
+        return "dropbox" if inside else None
+
+    return {
+        "drives": [{**d, "system": d["device"] in holding} for d in drives],
+        "systemKnown": known,
+        "copies": [
+            {"path": given, **place_of(path, mounts, volumes, root), "synced": service(path)}
+            for given, path in copies
+        ],
+        "syncedFolders": [{"service": "dropbox", "path": path} for path, _ in synced],
+        "cloudBackup": cloud_backup(options),
+        "repos": repos_of(run, options),
+    }

@@ -74,7 +74,7 @@ function Get-ConfigDefaults {
         appData           = [ordered]@{ include = @(); exclude = @(); custom = @() }
         backup            = [ordered]@{ provider = 'auto'; maxRemainingMB = 1024 }
         confirm           = @()
-        linux             = [ordered]@{ devRoot = '~/dev'; prefer = @('vendor', 'distro', 'portable', 'flatpak'); aur = 'auto'; flatpak = $true; nodeMajor = 24 }
+        linux             = [ordered]@{ devRoot = '~/dev'; prefer = @('vendor', 'distro', 'portable', 'flatpak'); aur = 'auto'; flatpak = $true; nodeMajor = 24; wipedDrives = @() }
     }
 }
 
