@@ -31,10 +31,10 @@
   "_appData": "Backup-Extras.ps1 archives the app data of every app in catalog\\app-data.json that it finds. include adds optional entries (wildcards, e.g. \"app-thunderbird-*\"), exclude drops entries, custom adds your own. Paths may use * and ?: (any drive letter).",
 
   "backup": { "provider": "auto", "maxRemainingMB": 1024 },
-  "_backup": "The cloud backup service Test-WipeReady.ps1 checks, which must have caught up while a Backup leaves out Your files. provider: auto (Backblaze if installed), backblaze, or none. maxRemainingMB: how much may still be uploading.",
+  "_backup": "The cloud backup service Test-WipeReady.ps1 checks, which must have caught up while a Backup leaves out Your files. provider: auto (Backblaze if installed), backblaze, or none. maxRemainingMB: how much may still be uploading. On Linux, linux/ready.py can read no service's status: auto finds none, and one you name gives a warning to check it yourself.",
 
   "confirm": ["The NAS has a snapshot from today."],
-  "_confirm": "Extra lines for Test-WipeReady.ps1's \"confirm yourself\" list.",
+  "_confirm": "Extra lines for the \"confirm yourself\" list of Test-WipeReady.ps1, and of linux/ready.py on Linux.",
 
   "linux": {
     "devRoot": "~/dev",
