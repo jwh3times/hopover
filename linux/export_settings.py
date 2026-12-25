@@ -229,12 +229,14 @@ CaptureOptions = namedtuple(
 )
 
 
-def capture_options(data=None, dev_root=None):
+def capture_options(data=None, dev_root=None, options=None):
     """What the Options say a capture reads: the Linux dev root (linux.devRoot, ~/dev, unless
     `dev_root` is given), how deep to look for repos, the use-only repos, with /, and the optional
     app-data items to add or leave out (appData.include and appData.exclude, wildcards). `data` is
-    a data folder whose config.json is read under options.json."""
-    options = restore_linux.load_options(Path(data) if data else Path("/nonexistent"))
+    a data folder whose config.json is read under options.json; `options` are the Options when the
+    caller has them already."""
+    if options is None:
+        options = restore_linux.load_options(Path(data) if data else Path("/nonexistent"))
     linux = options.get("linux") if isinstance(options.get("linux"), dict) else {}
     app_data = options.get("appData") if isinstance(options.get("appData"), dict) else {}
 
@@ -727,8 +729,9 @@ def git_lines(run, repo, *args):
 def repo_state(run, repo, ignore_path=None):
     """What a repo holds that its remotes don't, as Get-RepoState in lib/Common.ps1 finds it:
     uncommitted changes, unpushed commits and stashes. Changes under `ignore_path` (a folder
-    inside the repo) aren't counted. When git can't read the repo, the counts are 0."""
-    _, remotes = git_lines(run, repo, "remote")
+    inside the repo) aren't counted. When git can't read the repo, the counts are 0. `readable`
+    says whether git answered for every one of them: a 0 it didn't answer for says nothing."""
+    listed, remotes = git_lines(run, repo, "remote")
     url = git_lines(run, repo, "remote", "get-url", remotes[0])[1] if remotes else []
     _, branch = git_lines(run, repo, "branch", "--show-current")
     code, status = git_lines(run, repo, "status", "--porcelain")
@@ -762,13 +765,15 @@ def repo_state(run, repo, ignore_path=None):
             sha = line.split()[0]
             if run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"])[0] == 0:
                 tips.append(sha)
-    unpushed = len(
-        git_lines(run, repo, "log", "--branches", "--not", "--remotes", *tips, "--oneline")[1]
+    logged, commits = git_lines(
+        run, repo, "log", "--branches", "--not", "--remotes", *tips, "--oneline"
     )
-    stashes = len(git_lines(run, repo, "stash", "list")[1])
+    stashed, stash_list = git_lines(run, repo, "stash", "list")
+    unpushed, stashes = len(commits), len(stash_list)
     if not readable:
         status, unpushed, stashes = [], 0, 0
     return {
+        "readable": not any((listed, code, logged, stashed)),
         "remotes": remotes,
         "url": url[0] if url else "",
         "branch": branch[0] if branch else "",

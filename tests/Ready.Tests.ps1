@@ -396,6 +396,102 @@ Describe 'The Ready check: repos are committed and pushed' {
     }
 }
 
+# The rules both systems have, each case of ready-cases.json on this one's (its $comment has the
+# format). linux\tests\test_ready.py runs the same cases on linux\ready.py.
+Describe 'The Ready check: the rules Windows and Linux share (ready-cases.json)' {
+    BeforeDiscovery {
+        # ForEach-Object: Windows PowerShell 5.1 hands a JSON array down the pipeline as one object.
+        $file = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'ready-cases.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $SharedCases = @($file.cases | ForEach-Object { @{ Title = $_.name; Case = $_ } })
+    }
+
+    BeforeAll {
+        # A made-up PC: W: is Windows', M: is marked in the Options, K: is kept.
+        $Places = @{ system = 'W:\Backups'; marked = 'M:'; kept = 'K:'; network = '\\nas\backups'; synced = 'W:\Users\me\Dropbox\Backups' }
+        function New-Letter([string]$Letter, [bool]$System) {
+            [pscustomobject]@{ letter = $Letter; label = "Drive $Letter"; sizeBytes = 1TB; freeBytes = 1TB; fileSystem = 'NTFS'; system = $System; removable = $false }
+        }
+        function Get-Prop($Object, [string]$Name, $Default) {
+            if ($Object.PSObject.Properties[$Name]) { return $Object.$Name }
+            return $Default
+        }
+        # What the case says of a result or a confirm item, as text to compare: its status, rule and
+        # code, and the details it names.
+        function Format-Expected($Expected, $Actual, [string[]]$Paths) {
+            $say = {
+                param($From, [bool]$Fill)
+                $details = foreach ($p in @($Expected.PSObject.Properties['details'].Value.PSObject.Properties | Where-Object { $_ })) {
+                    $values = @(@($From.details.($p.Name)) | ForEach-Object {
+                        $v = [string]$_
+                        if ($Fill) { for ($i = 0; $i -lt $Paths.Count; $i++) { $v = $v.Replace("{$i}", $Paths[$i]) } }
+                        $v
+                    })
+                    "$($p.Name)=$($values -join '|')"
+                }
+                "$($From.status) $($From.rule) $($From.code) $(@($details) -join '; ')"
+            }
+            return @{ Expected = (& $say $Expected $true); Actual = (& $say $Actual $false) }
+        }
+    }
+
+    It '<Title>' -ForEach $SharedCases {
+        $paths = @(); $tested = @()
+        foreach ($c in @($Case.copies)) {
+            $path = "$($Places[$c.on])\Laptop $($paths.Count).hopover.7z"
+            $paths += $path
+            $result = Get-Prop $c 'result' 'ok'
+            $made = $Now.AddHours(-[double](Get-Prop $c 'hoursOld' 2))
+            $ok = $result -eq 'ok'
+            $tested += [pscustomobject]@{
+                path = $path; result = $result; message = [string](Get-Prop $c 'message' '')
+                created = $(if ($ok) { $made.ToUniversalTime().ToString('o') }); groups = $(if ($ok) { @(Get-Prop $c 'groups' 'your-files') } else { @() })
+                identity = $(if ($ok) { Get-Prop $c 'backup' 'one' })
+            }
+        }
+        $probe = [pscustomobject]@{
+            drives = @((New-Letter 'W' $true), (New-Letter 'M' $false), (New-Letter 'K' $false))
+            syncedFolders = @([pscustomobject]@{ service = 'dropbox'; path = 'W:\Users\me\Dropbox' })
+            cloudBackup = Get-Prop $Case 'cloudBackup' $null
+            repos = @(Get-Prop $Case 'repos' @() | ForEach-Object { $_ | Add-Member -NotePropertyName path -NotePropertyValue "W:\dev\$($_.name)" -PassThru -Force })
+            installerMedia = @()
+        }
+        $options = Get-ConfigDefaults
+        $options['wipedDrives'] = @('M')
+        foreach ($p in @((Get-Prop $Case 'options' ([pscustomobject]@{})).PSObject.Properties | Where-Object { $_ })) { $options[$p.Name] = @($p.Value) }
+
+        # A 7-Zip that isn't there: the copies are already tested.
+        $check = Test-ReadyCheck -Copies $paths -Tested $tested -Options $options -Probe $probe -Now $Now -MaxAgeHours (Get-Prop $Case 'maxAgeHours' 24) -SevenZip (Join-Path $TestDrive 'no-7zip.exe')
+
+        $check.ready | Should -Be $Case.expect.ready
+        $shared = @($check.results | Where-Object { @('installer-media', 'dynamic-volumes') -notcontains $_.rule })
+        @($shared | ForEach-Object code) -join ', ' | Should -Be (@($Case.expect.results | ForEach-Object code) -join ', ')
+        for ($i = 0; $i -lt $shared.Count; $i++) {
+            $said = Format-Expected $Case.expect.results[$i] $shared[$i] $paths
+            $said.Actual | Should -BeExactly $said.Expected
+        }
+        $at = 0
+        foreach ($e in @(Get-Prop $Case.expect 'confirm' @())) {
+            $asked = $false
+            while (-not $asked -and $at -lt $check.confirm.Count) {
+                $said = Format-Expected $e $check.confirm[$at] $paths
+                $at++
+                # A case gives only an item's code and details; its status and rule are its own.
+                $asked = $said.Actual.EndsWith($said.Expected.TrimStart())
+            }
+            $asked | Should -BeTrue -Because "the check asks the user to confirm $($e.code)"
+        }
+    }
+}
+
+Describe 'The Ready check: the Options of the other system' {
+    It 'marks no drive for the disks linux.wipedDrives names' {
+        $options = Get-ConfigDefaults
+        $options['linux']['wipedDrives'] = @($Here)
+        $check = Test-ReadyCheck -Copies "${Here}:\Backups\Laptop.hopover.7z" -Options $options -Probe (New-Probe @{ drives = Get-DrivesWithDataDrive }) -Now $Now
+        (Get-Rule $check 'survives-wipe').code | Should -Be 'backup-survives'
+    }
+}
+
 Describe 'The Ready check: getting through the reinstall' {
     BeforeAll { $OneBackup = New-FixtureBackup }
 

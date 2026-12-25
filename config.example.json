@@ -31,17 +31,18 @@
   "_appData": "Backup-Extras.ps1 archives the app data of every app in catalog\\app-data.json that it finds. include adds optional entries (wildcards, e.g. \"app-thunderbird-*\"), exclude drops entries, custom adds your own. Paths may use * and ?: (any drive letter).",
 
   "backup": { "provider": "auto", "maxRemainingMB": 1024 },
-  "_backup": "The cloud backup service Test-WipeReady.ps1 checks, which must have caught up while a Backup leaves out Your files. provider: auto (Backblaze if installed), backblaze, or none. maxRemainingMB: how much may still be uploading.",
+  "_backup": "The cloud backup service Test-WipeReady.ps1 checks, which must have caught up while a Backup leaves out Your files. provider: auto (Backblaze if installed), backblaze, or none. maxRemainingMB: how much may still be uploading. On Linux, linux/ready.py can read no service's status: auto finds none, and one you name gives a warning to check it yourself.",
 
   "confirm": ["The NAS has a snapshot from today."],
-  "_confirm": "Extra lines for Test-WipeReady.ps1's \"confirm yourself\" list.",
+  "_confirm": "Extra lines for the \"confirm yourself\" list of Test-WipeReady.ps1, and of linux/ready.py on Linux.",
 
   "linux": {
     "devRoot": "~/dev",
     "prefer": ["vendor", "distro", "portable", "flatpak"],
     "aur": "auto",
     "flatpak": true,
-    "nodeMajor": 24
+    "nodeMajor": 24,
+    "wipedDrives": []
   },
-  "_linux": "linux/restore-linux.sh. prefer: order of install sources (vendor = the vendor's own repo, package or installer; distro = apt/dnf/pacman; portable = AppImage or tarball; flatpak = Flathub). aur: auto (use yay/paru if installed), never. nodeMajor: Node.js major version for the NodeSource repo."
+  "_linux": "linux/restore-linux.sh. prefer: order of install sources (vendor = the vendor's own repo, package or installer; distro = apt/dnf/pacman; portable = AppImage or tarball; flatpak = Flathub). aur: auto (use yay/paru if installed), never. nodeMajor: Node.js major version for the NodeSource repo. wipedDrives: the other drives you'll erase on a Linux PC, by the ID linux/ready.py lists for each; the drives that hold the system always count."
 }

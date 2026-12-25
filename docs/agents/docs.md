@@ -24,14 +24,14 @@
   `Restore-Backup.ps1`, the to-do list in `lib/Todo.ps1`, Check I'm ready's view in
   `lib/Ready.ps1` and its job in `Test-WipeReady.ps1`, the Windows dialogs in
   `lib/Picker.ps1`, and on Linux `hopover.sh`, `linux/bootstrap.sh`, `linux/backup.py`,
-  `linux/hopover_server.py`, `linux/probe.py`, `linux/backup_job.py`, `linux/restore_job.py`,
-  `linux/jobs.py` and `linux/todo.py`) changes, or what `linux/apps.py` finds or
+  `linux/hopover_server.py`, `linux/probe.py`, `linux/ready.py`, `linux/backup_job.py`,
+  `linux/restore_job.py`, `linux/jobs.py` and `linux/todo.py`) changes, or what `linux/apps.py` finds or
   `linux/export_settings.py` and `linux/extras.py` capture (their file-table entries).
 - `CHECKLIST.md`: the step-by-step order for moving a PC, from capture to wipe to restore. Update
   when a script is added or removed, when what a Back up leaves out changes (`lib/Plan.ps1`,
   `linux/plan.py`), or
   when the Ready check (`lib/Ready.ps1`, read through `lib/Probe.ps1`, with `Test-WipeReady.ps1`
-  its command line) checks something new, or when what a restore asks of the user changes
+  its command line, and `linux/ready.py` on Linux) checks something new, or when what a restore asks of the user changes
   (`Restore.ps1`'s steps and messages, `Restore-Backup.ps1`, the page's to-do list), such as a
   step that stops for a restart or a to-do item the page finishes with a button.
 - `CHANGELOG.md`: one dated section per version a merge mints, stamped by the release workflow's
@@ -100,6 +100,8 @@
   `linux/probe.py` (Back up's suggested places to save, and the drive and Dropbox folders Restore
   searches too), `linux/scan.py`, `linux/plan.py`, `linux/backup_job.py`, `linux/restore_job.py`
   and `linux/todo.py`.
+- The Ready check on Linux in `README.md` (`ready.py`): `python3 linux/ready.py --help`, and the
+  rules in `linux/ready.py` and `system_probe` in `linux/probe.py`.
 - Groups in `README.md`, `AGENTS.md` and `GLOSSARY.md`: `catalog/groups.json`.
 - CI jobs and their commands in `AGENTS.md` and `docs/agents/open-pr.md`:
   `.github/workflows/ci.yml`.

@@ -23,9 +23,15 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   Its `SaveFolderTests` need no 7-Zip either, but three skip on Windows, one of which
   (`test_a_folder_that_cant_be_made_isnt_ready_as_an_unplugged_drives`) root skips too: prove them
   with the same command and `-k SaveFolderTests`.
-  `linux/tests/test_probe.py` needs no 7-Zip. On Windows its `DriveOfTests` and three
-  `SavePlacesTests` skip, one of which (`test_leaves_out_a_drive_you_cant_write_to`) root skips
-  too: prove them with the same command and `-p test_probe.py`, without its `-k`.
+  `linux/tests/test_probe.py` needs no 7-Zip. On Windows its `DriveOfTests`, two
+  `SystemProbeTests` (symbolic links) and three `SavePlacesTests` skip, one of which
+  (`test_leaves_out_a_drive_you_cant_write_to`) root skips too: prove them with the same command
+  and `-p test_probe.py`, without its `-k`. Its stand-in for `lsblk` was checked against a real
+  one; a change to what the probe asks `lsblk` for needs checking there again.
+  `linux/tests/test_ready.py` needs no 7-Zip but for its `ChecksABackup`, which opens real Backups
+  as `test_backup.py` does (`CI=1`, and `HOPOVER_TEST_7Z` on Windows). Its `SharedCases` are
+  `tests/ready-cases.json`'s, each a method named as `test_api.py` names its cases;
+  `tests/Ready.Tests.ps1` runs the same cases as one data-driven `It`, `<Title>`.
   `linux/tests/test_backup_job.py`'s `MakesTheBackup` opens real Backups the same way, so it
   needs a 7-Zip and `CI=1` too (and `HOPOVER_TEST_7Z` on Windows); its `ClearsWhatABackUpLeft`
   needs no 7-Zip. Its check that the staging folder is `0700` is made only on POSIX, inside the

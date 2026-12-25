@@ -161,6 +161,9 @@ Describe 'Get-Options' {
         $opt['repoDepth'] | Should -Be 7
         $opt['linux']['aur'] | Should -Be 'never'
         $opt['linux']['nodeMajor'] | Should -Be 24
+        # A Linux PC's drives are named by ID, apart from the drive letters in wipedDrives.
+        $opt['linux'].Contains('wipedDrives') | Should -BeTrue
+        @($opt['linux']['wipedDrives']).Count | Should -Be 0
         $opt['_exists'] | Should -BeTrue
         $opt['_file'] | Should -Be $optionsFile
     }
