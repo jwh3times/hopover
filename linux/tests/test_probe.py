@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import export_settings  # noqa: E402
 import probe  # noqa: E402
+
+LOOK_UP = socket.getaddrinfo
 
 
 class SavePlacesTests(unittest.TestCase):
@@ -247,6 +250,22 @@ class SystemProbeTests(unittest.TestCase):
         self.numbers = {}
         self.kernel_names = {}
         self.options = {"linux": {"devRoot": str(self.root / "no-dev-root")}}
+        self.names = {}
+        looks_up = mock.patch("socket.getaddrinfo", self.look_up)
+        looks_up.start()
+        self.addCleanup(looks_up.stop)
+
+    def look_up(self, host, *args, **kwargs):
+        """getaddrinfo, which knows only the names in `names`: no test asks a real name server."""
+        if re.fullmatch(r"[\d.]+|.*:.*", host):
+            return LOOK_UP(host, *args, **kwargs)
+        host.encode("idna")  # as getaddrinfo does, which refuses a name too long to be one
+        if host not in self.names:
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        found = []
+        for address in self.names[host]:
+            found += LOOK_UP(address, *args, **kwargs)
+        return found
 
     def row(self, name, kind="part", children=(), **values):
         """One of lsblk's rows. A row under several disks has the same number under each."""
@@ -489,6 +508,31 @@ class SystemProbeTests(unittest.TestCase):
                 self.mount("/mnt/nas", "0:50", "nfs4", "files:/export", options)
                 self.assertEqual(self.where("mnt/nas/x"), ("unidentified", []))
 
+    def test_an_sshfs_share_is_where_its_name_leads(self):
+        # The kernel doesn't say which address an SSHFS share's name led to.
+        self.usual_pc()
+        self.names = {
+            "nas": ["192.0.2.2"],
+            "files": ["127.0.0.1"],
+            "both": ["192.0.2.2", "127.0.0.1"],
+        }
+        elsewhere, unknown = ("network", []), ("unidentified", [])
+        for name, expected in (
+            ("nas", elsewhere),
+            ("files", unknown),
+            ("both", unknown),
+            # A name only the user's SSH settings know.
+            ("alias", unknown),
+            # Longer than a name can be.
+            ("a" * 64, unknown),
+        ):
+            with self.subTest(name=name):
+                self.lines = self.lines[:2]
+                self.mount(
+                    "/mnt/nas", "0:50", "fuse.sshfs", f"me@{name}:/backups", "rw,user_id=1000"
+                )
+                self.assertEqual(self.where("mnt/nas/x"), expected)
+
     def test_a_share_that_doesnt_name_its_pc_isnt_known(self):
         self.usual_pc()
         self.mount("/mnt/nas", "0:50", "fuse.sshfs", "my-backups")
@@ -576,21 +620,29 @@ class SystemProbeTests(unittest.TestCase):
             with self.subTest(fs=fs):
                 self.setUp()
                 self.disk("sdb", self.row("sdb1"))
-                self.mount("/", "0:30", fs, "nas:/x")
+                self.mount("/", "0:30", fs, "nas:/x", "rw,addr=192.0.2.2")
                 found = self.probe()
                 self.assertFalse(found["systemKnown"])
 
     def test_the_system_isnt_known_when_part_of_it_isnt(self):
-        self.usual_pc()
-        self.mount("/home", "0:31", "zfs", "tank/home")
-        self.assertFalse(self.probe()["systemKnown"])
+        for folder in ("/usr", "/var", "/home"):
+            for fs, source in (
+                ("zfs", "tank/x"),
+                ("fuse.mergerfs", "a:b"),
+                ("btrfs", "/dev/sdb1"),
+            ):
+                with self.subTest(folder=folder, fs=fs):
+                    self.setUp()
+                    self.usual_pc()
+                    self.mount(folder, "0:31", fs, source)
+                    self.assertFalse(self.probe()["systemKnown"])
 
     def test_a_home_on_the_network_or_in_memory_needs_no_disk(self):
         for fs in ("nfs4", "tmpfs"):
             with self.subTest(fs=fs):
                 self.setUp()
                 self.usual_pc()
-                self.mount("/home", "0:31", fs, "nas:/home")
+                self.mount("/home", "0:31", fs, "nas:/home", "rw,addr=192.0.2.2")
                 self.assertTrue(self.probe()["systemKnown"])
 
     # --- naming a drive ---

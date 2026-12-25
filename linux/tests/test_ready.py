@@ -227,6 +227,11 @@ class WholeDiskRules(unittest.TestCase):
         found = check([place("/mnt/odd/x", disks=["sde"])], drives=[drive(**DRIVES[0]), *bare])
         self.assert_no(found, "copy-drive-no-id", path="/mnt/odd/x", drives=["Odd One, 8 GB"])
 
+    def test_a_copy_partly_on_a_drive_with_no_id_doesnt_survive(self):
+        drives = [*(drive(**d) for d in DRIVES), drive(device="sde", id=None, name="Odd One, 8 GB")]
+        found = check([place("/mnt/raid/x", disks=["sdc", "sde"])], drives=drives)
+        self.assert_no(found, "copy-drive-no-id", path="/mnt/raid/x", drives=["Odd One, 8 GB"])
+
     def test_a_copy_partly_on_a_drive_it_doesnt_list_doesnt_survive(self):
         found = check([place("/mnt/raid/x", disks=["sdc", "sdz"])])
         self.assert_no(found, "copy-drive-no-id", path="/mnt/raid/x", drives=[])
@@ -276,8 +281,9 @@ class MarkedDrives(unittest.TestCase):
         # A FAT file system's ID, for a stick with no partition table, is in capitals.
         fat = [{**DRIVES[0]}, {**DRIVES[2], "id": "9BFF-8E9B"}]
         self.assertFalse(self.is_go({"linux": {"wipedDrives": ["9bff-8e9b"]}}, fat))
-        # A hand-edited file may name one with no list.
+        # A hand-edited file may name one with no list, or with a space around it.
         self.assertFalse(self.is_go({"linux": {"wipedDrives": "id-kept"}}))
+        self.assertFalse(self.is_go({"linux": {"wipedDrives": [" id-kept "]}}))
 
     def test_a_mark_stays_with_its_drive_when_the_device_names_swap(self):
         options = {"linux": {"wipedDrives": ["id-kept"]}}
@@ -411,12 +417,15 @@ class Command(test_backup.TempDir):
         self.options.write_text("{}", encoding="utf-8")
 
     def run_command(self, *copies, typed="", where=None, probe=None, args=(), env=None):
-        """The command's exit code and what it printed, given the password on standard input."""
+        """The command's exit code and what it printed, given the password on standard input. With
+        `probe` "this PC", it reads the PC as a user's own run does."""
         where = where or {"disks": ["sdc"]}
         fixture = self.tmp / "probe.json"
-        probe = probe or pc([place(str(c), **where) for c in copies])
-        fixture.write_text(json.dumps(probe), encoding="utf-8")
-        argv = [*map(str, copies), "--probe-file", str(fixture), "--data", str(self.tmp), *args]
+        argv = [*map(str, copies), "--data", str(self.tmp), *args]
+        if probe != "this PC":
+            probe = probe or pc([place(str(c), **where) for c in copies])
+            fixture.write_text(json.dumps(probe), encoding="utf-8")
+            argv += ["--probe-file", str(fixture)]
         stdin = SimpleNamespace(isatty=lambda: False, buffer=io.BytesIO(f"{typed}\n".encode()))
         out, err = io.StringIO(), io.StringIO()
         with (
@@ -447,6 +456,20 @@ class CommandTests(Command):
         self.assertIn("kept", said["Big"])
         self.assertIn("id-kept", said["Big"])
         self.assertIn(str(self.options), out)
+
+    def test_reads_this_pc_with_the_users_options(self):
+        options = {"linux": {"devRoot": "~/work"}, "backup": {"provider": "restic"}}
+        self.options.write_text(json.dumps(options), encoding="utf-8")
+        copy = os.path.abspath(self.tmp / "gone.hopover.7z")
+        found = pc([place(copy, disks=["sdc"])])
+        with mock.patch.object(ready.system, "system_probe", return_value=found) as reads:
+            _, out, err = self.run_command(copy, probe="this PC")
+        self.assertEqual(err, "")
+        self.assertIn("Big One", out)
+        [(_, home, given, copies)] = [call.args for call in reads.call_args_list]
+        self.assertEqual((home, copies), (Path.home(), [copy]))
+        self.assertEqual(given["linux"]["devRoot"], "~/work")
+        self.assertEqual(given["backup"]["provider"], "restic")
 
     def test_calls_no_drive_inside_kept_when_it_cant_tell_which_holds_the_system(self):
         drives = [drive(**{**d, "system": False}) for d in DRIVES]

@@ -308,6 +308,14 @@ def is_own_address(address):
     return True
 
 
+def addresses_of(name):
+    """The IP addresses a PC's name leads to, or none when it can't be looked up."""
+    try:
+        return [at[0] for *_, at in socket.getaddrinfo(name, None, type=socket.SOCK_STREAM)]
+    except (OSError, UnicodeError):
+        return []
+
+
 def is_on_another_pc(mount):
     """Is a network share, mounted from nas:/export, //nas/share or me@nas:/folder, on another PC?
     What this PC serves itself is on its own disks."""
@@ -321,7 +329,9 @@ def is_on_another_pc(mount):
         addresses.append(name)
     elif name.split(".")[0] in ("localhost", platform.node().split(".")[0].lower()):
         return False
-    return not any(map(is_own_address, addresses))
+    # It says none for an SSHFS share. A name only the user's SSH settings know could be this PC's.
+    addresses = addresses or addresses_of(name)
+    return bool(addresses) and not any(map(is_own_address, addresses))
 
 
 def place_of(path, mounts, volumes, root):
