@@ -348,7 +348,7 @@ async function save() {
   if (r.groups) D.groups = r.groups;
   savedSnapshot = planJson();
   markDirty();
-  toast(START === 'home' ? (OPEN ? 'Saved. The restore skips what you turned off.' : 'Saved. The Back up leaves out what you turned off, and the restore skips it.')
+  toast(START === 'home' ? (OPEN ? 'Saved. The restore skips what you turned off.' : 'Saved. The Back up and the restore follow your choices.')
     : 'Saved restore-plan.json in the data folder. Commit and push it so the new PC uses it.');
 }
 
@@ -463,7 +463,7 @@ function renderOverview() {
           : el('li', {}, 'Pick a step on the left to see every item Hopover found on this PC, with its size. Untick anything you don\'t want back, or turn a whole step off.'),
         OPEN ? el('li', {}, 'Back to Restore keeps your choices, as the group switches keep theirs. The restore skips everything you turned off, and the Backup file itself stays as it is.')
           : el('li', {}, `Back to Back up keeps your choices, as the group switches keep theirs. The Back up leaves out the ${linux ? 'personal folders, Wi-Fi networks, browser profiles, printers, dev folders, SSH keys and Docker volumes you untick' : 'folders, app data, dev folders, Docker volumes, Wi-Fi networks, browser profiles and drivers you turned off'}, and the restore skips everything you turned off.`),
-        linux && !OPEN ? el('li', {}, 'Turning a whole step off here only stops a restore on Linux: the Backup keeps its items for a restore on Windows. To leave them out, untick them, or turn their group off on Back up.') : null,
+        OPEN ? null : el('li', {}, `On its own, turning a whole step off here keeps ${linux ? 'those items' : 'your files, dev folders, SSH keys, Docker volumes, Wi-Fi networks and browser profiles'} in the Backup, for a restore on ${linux ? 'Windows' : 'Linux'}. To leave them out, untick them, or turn their group off on Back up.`),
         linux ? null : el('li', {}, 'Preview restore shows what a restore onto this PC would change, and changes nothing.')),
       'Items over 50 GB are marked in amber: check you have room for them.') :
     el('div', { class: 'note steps-help' },
