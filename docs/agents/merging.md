@@ -164,8 +164,9 @@ one that released nothing.
 - **A stamp push rejected with `GH013`** means a rule the App cannot bypass now applies to
   `main`. Its protection lives only in rulesets, with the App as the `Main branch rules`
   bypass actor.
-- **A run whose `site` job fails has still released.** The tag, the stamp commit and the Release
-  are out. The website still offers the previous zip. Report the failure. Once the cause is
+- **If `site` fails, check whether Create GitHub Releases ran.** If it succeeded, the tag,
+  stamp commit and Release are out, though the website may still offer the previous zip.
+  If it was skipped, this run published no Release. Report the failure. Once the cause is
   fixed, the user can re-run the failed job or run `Website` by hand
   (`gh workflow run site.yml --ref main`) to deploy the newest Release.
 - **Load the Cloudflare token from 1Password** uses the same action as the release key step.
