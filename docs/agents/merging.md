@@ -146,24 +146,37 @@ one that released nothing.
 - **A run that fails building the zip has pushed nothing.** A `build-release-zip:` error, such as a
   downloaded `7zr.exe` whose SHA-256 isn't the pinned one, stops the run before any tag or stamp
   commit is pushed, so nothing is published.
-- **A release App token that fails to mint** means the `RELEASE_APP_CLIENT_ID` variable, the
-  key at `op://Hopover/Release App/credential`, or the App's installation on this repository is
-  gone. A failed **Load the release App's key from 1Password** step means the `release`
-  environment's `OP_SERVICE_ACCOUNT_TOKEN` or that item is missing, or the service account cannot
-  read the Hopover vault. `node .github/release-app-key.mjs check`, run where `op` can read the
-  vault, says whether the stored key signs in as the App; a new key is stored with its `store`.
-  Either failure stops the run before anything is pushed. A stamp push rejected with `GH013` means
-  a rule the App cannot bypass now applies to `main`: `main`'s protection lives only in rulesets,
-  with the App as the `Main branch rules` bypass actor.
+- If **Load the release App's key from 1Password** fails, read that step's error.
+  - A `5xx` server error can be temporary. The
+    [first attempt at v0.31.1](https://github.com/jwh3times/hopover/actions/runs/51142660016/attempts/1)
+    logged "Authenticated with Service account." before reporting `(502)`. Confirm that
+    **Stamp the changelog and push the tags** was skipped and nothing was pushed. If you
+    can't confirm that, stop and report it. Run `node .github/release-app-key.mjs check`
+    where `op` can read the Hopover vault. Only if it passes, re-run the failed job once
+    with `gh run rerun <id> --failed`. If the check or the re-run fails, stop and report it.
+  - Without a server error, check for a missing `OP_SERVICE_ACCOUNT_TOKEN` in the `release`
+    environment, a missing `op://Hopover/Release App/credential` item or a service account
+    that can't read the Hopover vault.
+- **A release App token that fails to mint** stops the run before the push. Check the
+  `RELEASE_APP_CLIENT_ID` variable, the key at `op://Hopover/Release App/credential` and the
+  App's installation on this repository. `node .github/release-app-key.mjs check` verifies that
+  the stored key signs in as the App. Use the script's `store` command to save a new key.
+- **A stamp push rejected with `GH013`** means a rule the App cannot bypass now applies to
+  `main`. Its protection lives only in rulesets, with the App as the `Main branch rules`
+  bypass actor.
 - **A run whose `site` job fails has still released.** The tag, the stamp commit and the Release
-  are out; only the website still offers the previous zip. Fix the cause, then re-run the failed
-  job, or run `Website` by hand (`gh workflow run site.yml --ref main`), which deploys for the
-  newest Release. A `site` job that ends with the notice "No OP_SERVICE_ACCOUNT_TOKEN in the site
-  environment" passed and deployed nothing: the `site` environment lacks the 1Password service
-  account's token. One that fails at "Load the Cloudflare token from 1Password" reached 1Password
-  and could not read `op://Hopover/Cloudflare deploy/credential` or `account id`: the item,
-  a field or the service account's access to the Hopover vault is missing. One that fails at
-  "Build the site for the latest release" with "No SITE_URL variable" needs the site's address
+  are out. The website still offers the previous zip. Report the failure. Once the cause is
+  fixed, the user can re-run the failed job or run `Website` by hand
+  (`gh workflow run site.yml --ref main`) to deploy the newest Release.
+- **Load the Cloudflare token from 1Password** uses the same action as the release key step.
+  A `5xx` can happen here too, though none has been seen in this step. Leave any re-run of
+  `site` to the user because it deploys the website. Without a server error, check the
+  `op://Hopover/Cloudflare deploy/credential` and `account id` fields and the service account's
+  access to the Hopover vault.
+- A `site` job that ends with the notice "No OP_SERVICE_ACCOUNT_TOKEN in the site
+  environment" passed and deployed nothing because the `site` environment lacks the 1Password
+  service account's token. One that fails at "Build the site for the latest release" with
+  "No SITE_URL variable" needs the site's address
   in the `site` environment's `SITE_URL`. One that fails at "Deploy to Cloudflare Workers" with
   an authentication error has a token without Account > Workers Scripts > Edit, or without
   Zone > Workers Routes > Edit on `hopover.dev`, which the Custom Domains need.
