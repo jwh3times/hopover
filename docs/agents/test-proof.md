@@ -55,7 +55,7 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   key is `0600` is made only on POSIX, inside the test, the same way: Windows passes without it.
   `test_export_settings.py`'s
   `test_gives_up_on_a_docker_that_never_answers_and_stops_its_client` skips on Windows, since its
-  stand-in is a shell script: prove it there too.
+  stand-in is a shell script: prove it in that `python:3.10` container.
   `test_extras.py` and `test_export_settings.py` each have a test,
   `test_carries_on_past_a_folder_it_cannot_read`, that skips unless it runs on POSIX as a user
   other than root, who reads any folder: Docker's default root user skips it, which proves
@@ -98,6 +98,10 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   `tests/Backup.Tests.ps1`, `tests/Restore.Tests.ps1`, `tests/Ready.Tests.ps1`, `tests/Api.Tests.ps1` and `tests/SaveBackup.Tests.ps1` download the
   pinned `7zr.exe` (`lib/7zip.json`) from GitHub on every run, so they need the network: offline,
   every test in them goes red in `BeforeAll`, which proves nothing about the guard.
+  Tests that restore a step of the normal pass (in `tests/Restore.Tests.ps1`, such as
+  `Restore.ps1 with a Docker that does not answer`, `tests/Browsers.Tests.ps1` and
+  `tests/YourFiles.Tests.ps1`) skip from an elevated prompt, GitHub's Windows runners included,
+  which proves nothing: run them from a normal one.
   `tests/Picker.Tests.ps1` opens real dialogs on the desktop, so it skips unless
   `HOPOVER_DESKTOP_TESTS` is `1`, which proves nothing: set it, in a signed-in desktop session
   (the tests open and close the dialogs themselves, with no clicks).
