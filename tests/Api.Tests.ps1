@@ -480,6 +480,20 @@ Describe 'Hopover.ps1 jobs' {
     BeforeEach { $server = $null }
     AfterEach { Stop-Server $server }
 
+    It 'reports a split Backup name collision in either folder before starting a job' {
+        $where = New-Profile
+        $server = Start-Server $where
+        [IO.File]::WriteAllText((Join-Path $where.Backups 'laptop.hopover.7z.001'), 'old')
+        foreach ($folder in $where.Out, $where.Backups) {
+            $body = @{ name = 'Laptop'; destination = $folder; password = 'correct horse battery'; passwordAgain = 'correct horse battery' }
+            if ($folder -eq $where.Out) { $body.copyTo = $where.Backups }
+            $res = Invoke-Api $server 'POST' '/api/backup' $body
+            $res.Status | Should -Be 400
+            $res.Json.error | Should -Be 'backup-exists'
+            $res.Json.details.path | Should -Be $where.Backups
+        }
+    }
+
     It 'gives a Back up its password on standard input, never on its command line' {
         $server = Start-Server (New-Profile)
         $id = Start-Backup $server 'Test PC' 'correct horse battery'

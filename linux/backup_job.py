@@ -236,7 +236,7 @@ def _make(
             raise backup.BackupError(
                 f"{place} isn't there, and Hopover can't make it. Nothing was backed up."
             )
-        if backup.backup_files(place, name):
+        if backup.backup_name_taken(place, name):
             raise backup.BackupError(
                 f'There is already a Backup called "{name}" in {place}. Choose another name.'
             )

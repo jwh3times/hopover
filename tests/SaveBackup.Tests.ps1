@@ -457,6 +457,33 @@ Describe 'The Hopover folder and START HERE.txt beside a Backup' {
     }
 }
 
+Describe 'A split Backup name' {
+    It 'refuses a case alias in the <Place> folder before capture' -ForEach @(
+        @{ Place = 'save'; Piece = '001' }
+        @{ Place = 'copy'; Piece = '002' }
+    ) {
+        $run = New-Run
+        $copy = New-TestFolder
+        $folder = if ($Place -eq 'save') { $run.Out } else { $copy }
+        $old = Join-Path $folder "laptop.hopover.7z.$Piece"
+        [IO.File]::WriteAllText($old, 'older Backup')
+        $events = Join-Path $run.Dir 'events.jsonl'
+        $r = Invoke-NewBackup $run 'Laptop' @('-EventLog', """$events""", '-SplitMB', '1', '-CopyTo', """$copy""")
+        $r.ExitCode | Should -Not -Be 0
+        $r.Out | Should -Match 'already a Backup called "Laptop"'
+        $log = @(Read-TextLines $events | ForEach-Object { $_ | ConvertFrom-Json })
+        @($log.type) | Should -Be @('job-finished')
+        $log[0].code | Should -Be 'backup-failed'
+        [IO.File]::ReadAllText($old) | Should -Be 'older Backup'
+        { New-Backup -Source $run.Data -Destination $folder -Name Laptop -NoEncryption -SplitBytes 1MB -SevenZip $SevenZip } |
+            Should -Throw '*already a Backup*'
+        [IO.File]::WriteAllText((Join-Path $folder 'other.hopover.7z.bak'), 'unrelated')
+        Test-BackupNameTaken $folder 'other' | Should -BeFalse
+        [IO.File]::WriteAllText((Join-Path $folder 'whole.hopover.7z'), 'whole')
+        Test-BackupNameTaken $folder 'Whole' | Should -BeTrue
+    }
+}
+
 Describe 'A second copy of the Backup' {
     It 'copies the Backup to a second folder, made if missing, tests it there, and leaves Hopover and START HERE.txt beside each' {
         $run = New-Run

@@ -965,6 +965,53 @@ class MakesTheBackup(NeedsSevenZip):
             self.assertTrue(m.staging_modes)
             self.assertEqual(set(m.staging_modes), {0o700})
 
+    def test_split_backup_case_alias_blocks_capture_but_is_not_a_cleanup_target(self):
+        is_file = Path.is_file
+        for copy, number in ((False, "001"), (True, "002")):
+            with self.subTest(copy=copy):
+                m = Machine(self)
+                folder = m.copy if copy else m.dest
+                old = folder / f"laptop.hopover.7z.{number}"
+                m.write(old, "older Backup")
+
+                # FAT32 preserves the spelling in a listing but resolves either spelling.
+                def lookup(path, old=old):
+                    if path.parent == old.parent and path.name.lower() == old.name:
+                        return is_file(old)
+                    return is_file(path)
+
+                with mock.patch.object(Path, "is_file", lookup):
+                    with self.assertRaisesRegex(
+                        backup.BackupError, 'already a Backup called "Laptop"'
+                    ):
+                        m.back_up("Laptop", copy_to=m.copy, split_mb=1)
+                    self.assertEqual([e["type"] for e in m.event_list()], ["job-finished"])
+                    with self.assertRaisesRegex(backup.BackupError, "already a Backup"):
+                        backup.make_backup(m.data, folder, "Laptop", PASSWORD, seven_zip=SEVEN_ZIP)
+                # Outside the stand-in the actual filesystem decides whether the names collide.
+                alias = folder / f"Laptop.hopover.7z.{number}"
+                self.assertEqual(backup.backup_name_taken(folder, "Laptop"), alias.is_file())
+                m.write(folder / "other.hopover.7z.bak", "unrelated")
+                self.assertFalse(backup.backup_name_taken(folder, "other"))
+                m.write(folder / "whole.hopover.7z", "whole")
+                self.assertTrue(backup.backup_name_taken(folder, "whole"))
+                # On a case-sensitive drive these can belong to separate Backups.
+                partial = folder / "Laptop.hopover.7z.003"
+                m.write(partial, "partial")
+                stopped = m.root / "stopped"
+                jobs.write_job(
+                    stopped,
+                    {
+                        "id": jobs.new_job_id(),
+                        "kind": "backup",
+                        "destination": str(folder),
+                        "name": "Laptop",
+                    },
+                )
+                self.assertTrue(jobs.close_ended_job(stopped, "job-stopped"))
+                self.assertFalse(partial.exists())
+                self.assertEqual(old.read_text("utf-8"), "older Backup")
+
     def test_fails_and_says_why_when_a_backup_of_that_name_is_there(self):
         m = self.pc()
         (m.dest / "Test PC.hopover.7z").write_text("another Backup", encoding="utf-8")

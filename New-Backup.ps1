@@ -117,7 +117,7 @@ function Assert-SaveFolder([string]$Folder) {
     if (-not ($parent -and (Test-Path -LiteralPath $parent -PathType Container))) { throw "$Folder isn't there, and neither is the folder it would go in. Nothing was backed up." }
 }
 Assert-SaveFolder $Destination
-if ((Get-BackupFiles $Destination $Name).Count) { throw "There is already a Backup called ""$Name"" in $Destination. Choose another -Name." }
+if (Test-BackupNameTaken $Destination $Name) { throw "There is already a Backup called ""$Name"" in $Destination. Choose another -Name." }
 # The second copy's folder: a folder of its own, on a drive that's there.
 if ($CopyTo) {
     $CopyTo = [IO.Path]::GetFullPath($CopyTo)
@@ -125,7 +125,7 @@ if ($CopyTo) {
     $copyDrive = [IO.Path]::GetPathRoot($CopyTo)
     if (-not (Test-Path -LiteralPath $copyDrive)) { throw "$copyDrive isn't connected." }
     Assert-SaveFolder $CopyTo
-    if ((Get-BackupFiles $CopyTo $Name).Count) { throw "There is already a Backup called ""$Name"" in $CopyTo. Choose another -Name." }
+    if (Test-BackupNameTaken $CopyTo $Name) { throw "There is already a Backup called ""$Name"" in $CopyTo. Choose another -Name." }
 }
 $base = if ($StagingDir) { $StagingDir } else { $env:TEMP }
 

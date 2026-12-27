@@ -321,6 +321,22 @@ Made = namedtuple("Made", "path files encrypted left_out")
 SECRET_EXTRAS = ("dev-local-files", "app-ssh", "wifi")
 
 
+def backup_name_taken(folder, name):
+    """Let the destination resolve case, even for a lone later piece. Keep this separate
+    from backup_files, whose results a failed or stopped Back up deletes."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        return False
+    archive = name + SUFFIX
+    if (folder / archive).is_file():
+        return True
+    for entry in folder.iterdir():
+        match = BACKUP_FILE.search(entry.name)
+        if match and match[1] and (folder / (archive + match[1])).is_file():
+            return True
+    return False
+
+
 def backup_files(folder, name):
     """The files of the Backup called `name` in `folder`: <name>.hopover.7z, or its pieces .001,
     .002, ..., in order."""
@@ -518,7 +534,7 @@ def make_backup(
     # 7-Zip runs in the staging folder: a relative destination would land inside it.
     destination = Path(os.path.abspath(destination))
     archive = destination / (name + SUFFIX)
-    if backup_files(destination, name):
+    if backup_name_taken(destination, name):
         raise BackupError(
             f'There is already a Backup called "{name}" in {destination}. Choose another name.'
         )

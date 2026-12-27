@@ -274,14 +274,14 @@ function Start-BackupJob($Ctx, $Body) {
     $place = Resolve-SaveFolder ([string]$Body.destination)
     if ($place.Error) { Send-Error $Ctx 400 $place.Error $place.Details; return }
     $destination = $place.Path
-    if (@(Get-BackupFiles $destination $name).Count) { Send-Error $Ctx 400 'backup-exists' @{ name = $name; path = $destination }; return }
+    if (Test-BackupNameTaken $destination $name) { Send-Error $Ctx 400 'backup-exists' @{ name = $name; path = $destination }; return }
     $copyTo = ''
     if (([string]$Body.copyTo).Trim()) {
         $place = Resolve-SaveFolder ([string]$Body.copyTo)
         if ($place.Error) { Send-Error $Ctx 400 $place.Error $place.Details; return }
         $copyTo = $place.Path
         if ($copyTo.TrimEnd('\') -eq $destination.TrimEnd('\')) { Send-Error $Ctx 400 'copy-same-place' @{ path = $copyTo }; return }
-        if (@(Get-BackupFiles $copyTo $name).Count) { Send-Error $Ctx 400 'backup-exists' @{ name = $name; path = $copyTo }; return }
+        if (Test-BackupNameTaken $copyTo $name) { Send-Error $Ctx 400 'backup-exists' @{ name = $name; path = $copyTo }; return }
     }
     if ($password.Length -lt 8) { Send-Error $Ctx 400 'password-too-short'; return }
     if ($password -cne [string]$Body.passwordAgain) { Send-Error $Ctx 400 'passwords-differ'; return }
