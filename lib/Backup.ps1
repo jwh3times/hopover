@@ -151,10 +151,22 @@ $SecretAppData = @('app-ssh')
 # Measure-Backup.ps1 pass to Backup-Extras.ps1 as -Include.
 $SecretOptional = @($SecretAppData) + @('wifi')
 
-# The files of the Backup called $Name in $Folder: <Name>.hopover.7z, or its pieces .001, .002, ...
+# Let the destination decide whether two spellings are the same. Check every piece number
+# present, since even a .002 left without its .001 would stop 7-Zip.
+function Test-BackupNameTaken([string]$Folder, [string]$Name) {
+    $archive = Join-Path $Folder ($Name + $BackupSuffix)
+    if ([IO.File]::Exists($archive)) { return $true }
+    foreach ($file in Get-ChildItem -LiteralPath $Folder -File -Force -ErrorAction SilentlyContinue) {
+        if ($file.Name -match '\.hopover\.7z\.\d{3}$' -and [IO.File]::Exists($archive + $file.Extension)) { return $true }
+    }
+    return $false
+}
+
+# Cleanup deletes these files. Match only the exact spelling and a single piece number.
 function Get-BackupFiles([string]$Folder, [string]$Name) {
+    $archive = $Name + $BackupSuffix
     return @(Get-ChildItem -LiteralPath $Folder -File -ErrorAction SilentlyContinue | Where-Object {
-        $_.Name -eq ($Name + $BackupSuffix) -or ($_.Name.StartsWith($Name + $BackupSuffix + '.') -and $_.Name -match '\.\d{3}$')
+        $_.Name.Equals($archive) -or ($_.Extension -match '^\.\d{3}$' -and $_.BaseName.Equals($archive))
     } | Sort-Object Name)
 }
 
@@ -312,7 +324,7 @@ function New-Backup {
     if ($plain -match "[`r`n]") { throw 'A password cannot contain a line break.' }
     if (-not $SevenZip) { $SevenZip = Get-SevenZip }
     $archive = Join-Path $Destination ($Name + $BackupSuffix)
-    if ((Get-BackupFiles $Destination $Name).Count) { throw "There is already a Backup called ""$Name"" in $Destination. Choose another name." }
+    if (Test-BackupNameTaken $Destination $Name) { throw "There is already a Backup called ""$Name"" in $Destination. Choose another name." }
 
     $leftOut = if ($NoEncryption -or $NoPasswordsAndKeys) { @(Remove-BackupSecrets $Source) } else { @() }
     Write-BackupManifest -Source $Source -Encrypted (-not $NoEncryption) -PasswordsAndKeys ((-not $NoEncryption) -and (Test-BackupSecrets $Source)) -Captured $Captured

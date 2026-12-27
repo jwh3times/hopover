@@ -623,7 +623,7 @@ class Hopover:
         destination, problem = save_folder(body["destination"])
         if problem:
             return req.send_error_code(400, *problem)
-        if backup.backup_files(destination, name):
+        if backup.backup_name_taken(destination, name):
             return req.send_error_code(400, "backup-exists", {"name": name, "path": destination})
         copy_to = ""
         if str(body.get("copyTo") or "").strip():
@@ -632,7 +632,7 @@ class Hopover:
                 return req.send_error_code(400, *problem)
             if backup.same_folder(copy_to, destination):
                 return req.send_error_code(400, "copy-same-place", {"path": copy_to})
-            if backup.backup_files(copy_to, name):
+            if backup.backup_name_taken(copy_to, name):
                 return req.send_error_code(400, "backup-exists", {"name": name, "path": copy_to})
         if len(password) < 8:
             return req.send_error_code(400, "password-too-short")

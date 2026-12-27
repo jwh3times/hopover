@@ -36,6 +36,24 @@ AfterAll {
 Describe 'Ending a job that stopped part-way' {
     BeforeEach { $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')) }
 
+    It 'removes only the stopped split Backup pieces with the exact name' {
+        $id = New-JobId
+        $dir = Join-Path $TestDrive $id
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $job = @{ id = $id; kind = 'backup'; name = 'Laptop'; destination = $TestDrive }
+        Set-Content -LiteralPath (Join-Path $dir 'job.json') -Value (ConvertTo-Json $job) -Encoding UTF8
+        $partial = Join-Path $TestDrive 'Laptop.hopover.7z.001'
+        $other = Join-Path $TestDrive 'laptop.hopover.7z.002'
+        $longer = Join-Path $TestDrive 'Laptop.hopover.7z.old.hopover.7z.001'
+        $whole = Join-Path $TestDrive 'laptop.hopover.7z'
+        foreach ($path in $partial, $other, $longer, $whole) { [IO.File]::WriteAllText($path, 'piece') }
+        Close-EndedJob $dir 'job-stopped' | Should -BeTrue
+        $partial | Should -Not -Exist
+        $other | Should -Exist
+        $longer | Should -Exist
+        $whole | Should -Exist
+    }
+
     It 'removes the half copy a stopped <Kind> job left, which holds the Backup''s files unencrypted' -ForEach @(@{ Kind = 'restore' }, @{ Kind = 'open' }) {
         $backup = 'E:\Laptop.hopover.7z'
         $copy = New-UnpackedCopy $backup $false

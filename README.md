@@ -27,6 +27,8 @@ Download `hopover-<version>.zip` from [Hopover's website](https://hopover.dev), 
 
 ## Back up
 
+On Windows and Linux, choose a name that's free in both the save folder and any folder you pick for a second copy. Hopover checks before it starts backing up. Even one piece of a split Backup takes the name. On a drive that ignores case, changing `Laptop` to `laptop` won't help. Try adding the date instead.
+
 On the old PC, double-click **`Hopover.cmd`** and click **Back up**.
 
 - **What to back up.** The first time Back up opens, it looks through this PC in the background (the [scan](#measure-backupps1-old-pc)), then lists the groups it found there (Apps, Your files, Settings, Games, Developer tools), each with its size and a switch, and marks in amber a group holding an item over 50 GB. It shows that look again each time it opens, and **Look again** looks once more. Turn off a group you don't want back: the Back up leaves it out, and the restore skips it. Hopover keeps only the latest look; it holds your settings, redacted as in a Back up, unencrypted.

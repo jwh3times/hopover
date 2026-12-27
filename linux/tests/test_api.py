@@ -1030,6 +1030,60 @@ class ServerOwnTests(ServerTest):
         )
 
 
+class SplitBackupNameTests(unittest.TestCase):
+    """Run the Linux page's POST handler in process so the drive can ignore case on any OS."""
+
+    def check_collision(self, *, copy, number):
+        import hopover_server
+
+        with tempfile.TemporaryDirectory() as tmp:
+            save = Path(tmp) / "save"
+            save.mkdir()
+            folder = Path(tmp) / "copy" if copy else save
+            body = {
+                "name": "Laptop",
+                "destination": str(save),
+                "password": PASSWORD,
+                "passwordAgain": PASSWORD,
+            }
+            if copy:
+                folder.mkdir()
+                body["copyTo"] = str(folder)
+            piece = folder / f"laptop.hopover.7z.{number}"
+            piece.write_bytes(b"older Backup")
+            is_file = Path.is_file
+
+            # The directory lists the original spelling, but either spelling opens the piece.
+            def lookup(path):
+                if path.parent == folder and path.name.lower() == piece.name:
+                    return is_file(piece)
+                return is_file(path)
+
+            server = hopover_server.Hopover()
+            req = unittest.mock.Mock(path="/api/backup", headers={"X-Token": server.token})
+            req.read_body.return_value = json.dumps(body)
+            with (
+                unittest.mock.patch.object(Path, "is_file", lookup),
+                unittest.mock.patch.object(
+                    hopover_server.jobs, "jobs_root", return_value=Path(tmp) / "jobs"
+                ),
+                unittest.mock.patch.object(
+                    hopover_server.jobs, "new_job_id", side_effect=AssertionError("Back up started")
+                ),
+            ):
+                server.handle(req, "POST")
+            req.send_error_code.assert_called_once_with(
+                400, "backup-exists", {"name": "Laptop", "path": str(folder)}
+            )
+            self.assertEqual(piece.read_bytes(), b"older Backup")
+
+    def test_split_backup_case_alias_in_save_folder(self):
+        self.check_collision(copy=False, number="001")
+
+    def test_split_backup_case_alias_in_copy_folder(self):
+        self.check_collision(copy=True, number="002")
+
+
 class SearchPlacesTests(unittest.TestCase):
     """Where Restore finds Backups without the user browsing: the drives' top folders and their
     Hopover folders, the Downloads folder, and beside Hopover. Any OS: it reads only folders."""
