@@ -14,6 +14,14 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.35.4] - 2026-12-27
+
+### Fixed
+
+- The merging guide now explains when to retry a release after a temporary 1Password server
+  error and when to stop. It also shows how to check whether a release went out if the
+  website deploy fails.
+
 ## [0.35.3] - 2026-12-27
 
 ### Changed
