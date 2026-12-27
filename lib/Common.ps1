@@ -439,6 +439,69 @@ function Add-WifiNetworks([string]$Zip, $Networks, [string[]]$Skip = @(), [switc
     $result
 }
 
+# Windows PowerShell 5.1's .NET has no ArgumentList: one command line, each argument quoted for
+# CreateProcess.
+function Join-ProcessArguments([string[]]$Arguments) {
+    (@($Arguments) | ForEach-Object { if ($_ -match '[\s"]' -or $_ -eq '') { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' } else { $_ } }) -join ' '
+}
+
+# Asks Docker something and waits only so long: with Docker Desktop open but its engine stuck, the
+# client waits for ever. Returns the State, 'ok', 'failed' (it ended with an error), 'missing' (no
+# docker command) or 'no-answer', and what it printed, as Lines, only when it's 'ok'. For questions
+# only: a docker run that archives or restores a volume takes as long as the volume needs.
+function Invoke-Docker([string[]]$Arguments, [string]$Docker = 'docker', [int]$Seconds = 30) {
+    $command = Get-Command $Docker -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $command) { return [pscustomobject]@{ State = 'missing'; Lines = @() } }
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $command.Source
+    if ($start.FileName -like '*.ps1') {
+        $Arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $start.FileName) + $Arguments
+        $start.FileName = (Get-Process -Id $PID).Path
+    }
+    $start.Arguments = Join-ProcessArguments $Arguments
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    try { $process = [System.Diagnostics.Process]::Start($start) } catch { return [pscustomobject]@{ State = 'failed'; Lines = @() } }
+    try {
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        $output = $process.StandardOutput.ReadToEndAsync()
+        $null = $process.StandardError.ReadToEndAsync()
+        # A process the client started can hold its output open after it ends, so wait for both.
+        $answered = $process.WaitForExit($Seconds * 1000) -and $output.Wait([math]::Max(1000, $Seconds * 1000 - $clock.ElapsedMilliseconds))
+        if (-not $answered) {
+            # With what it started, which Process.Kill leaves behind in Windows PowerShell 5.1. Not
+            # with &, which would leave taskkill's exit code for a caller to take as the script's.
+            $kill = New-Object System.Diagnostics.ProcessStartInfo (Join-Path $env:SystemRoot 'System32\taskkill.exe'), "/T /F /PID $($process.Id)"
+            $kill.UseShellExecute = $false
+            $kill.CreateNoWindow = $true
+            $kill.RedirectStandardOutput = $true
+            $kill.RedirectStandardError = $true
+            [System.Diagnostics.Process]::Start($kill).WaitForExit()
+            return [pscustomobject]@{ State = 'no-answer'; Lines = @() }
+        }
+        if ($process.ExitCode -ne 0) { return [pscustomobject]@{ State = 'failed'; Lines = @() } }
+        return [pscustomobject]@{ State = 'ok'; Lines = @($output.Result -split '\r?\n' | Where-Object { $_ }) }
+    } finally { $process.Dispose() }
+}
+
+# Docker's volumes by name, as Names, with the State 'ok'; else why they can't be listed: Docker is
+# 'missing' or 'stopped', gave 'no-answer', or answered but gave 'no-list'. A list that never came
+# is not an empty one: a Back up would call itself whole, and a restore would restore over volumes
+# already here. docker_volume_names in linux/export_settings.py is the same.
+function Get-DockerVolumes([string]$Docker = 'docker', [int]$Seconds = 30) {
+    $up = Invoke-Docker 'info', '--format', '{{.ServerVersion}}' -Docker $Docker -Seconds $Seconds
+    # Older clients end without an error when Docker is stopped, but give no version.
+    $state = if ($up.State -in 'missing', 'no-answer') { $up.State } elseif ($up.State -ne 'ok' -or -not $up.Lines) { 'stopped' } else { 'ok' }
+    $names = @()
+    if ($state -eq 'ok') {
+        $listed = Invoke-Docker 'volume', 'ls', '--format', '{{.Name}}' -Docker $Docker -Seconds $Seconds
+        if ($listed.State -eq 'ok') { $names = @($listed.Lines) } else { $state = 'no-list' }
+    }
+    return [pscustomobject]@{ State = $state; Names = $names }
+}
+
 # Folders never searched for repos: build output and package caches.
 $RepoSkipDirs = @('node_modules', '.git', 'bin', 'obj', '.venv', 'venv', 'target', 'dist', 'build', '.next', '.turbo', '.cache')
 

@@ -6,6 +6,73 @@ BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\Common.ps1')
 }
 
+Describe 'Invoke-Docker' {
+    BeforeAll {
+        $stub = Join-Path $PSScriptRoot 'fixtures\Stub-Docker.ps1'
+    }
+    It 'gives the lines Docker printed' {
+        $r = Invoke-Docker 'volume', 'ls', '--format', '{{.Name}}  {{.Driver}}' -Docker $stub
+        $r.State | Should -Be 'ok'
+        $r.Lines | Should -Contain 'data'
+    }
+    It 'tells a Docker that isn''t installed from one that isn''t running' {
+        (Invoke-Docker 'info' -Docker 'no-such-docker').State | Should -Be 'missing'
+        (Invoke-Docker 'ps' -Docker $stub).State | Should -Be 'failed'
+    }
+    # A shim, as some package managers install, starts the real client: both must go.
+    It 'stops waiting for an answer that never comes, leaving neither the client nor what it started' {
+        $dir = Join-Path $TestDrive 'shim'
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $shim = Join-Path $dir 'docker.cmd'
+        $shell = (Get-Process -Id $PID).Path
+        [IO.File]::WriteAllText($shim, "@""$shell"" -NoProfile -ExecutionPolicy Bypass -File ""$stub"" %*`r`n")
+        $log = Join-Path $dir 'calls.log'
+        $names = 'HOPOVER_STUB_DOCKER_HANGS', 'HOPOVER_STUB_DOCKER_LOG'
+        $saved = @{}
+        foreach ($k in $names) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+        try {
+            $env:HOPOVER_STUB_DOCKER_HANGS = 'info'; $env:HOPOVER_STUB_DOCKER_LOG = $log
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $global:LASTEXITCODE = 7
+            $r = Invoke-Docker 'info' -Docker $shim -Seconds 8
+        } finally { foreach ($k in $names) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
+        $r.State | Should -Be 'no-answer'
+        $r.Lines | Should -BeNullOrEmpty
+        $clock.Elapsed.TotalSeconds | Should -BeLessThan 30
+        $LASTEXITCODE | Should -Be 7 -Because 'a caller reads it as the exit code of the script it ran'
+        $client = @(Read-TextLines $log)[0].Split(' ')[0]
+        Get-Process -Id $client -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Invoke-Docker with a client that ends and leaves a child holding its output' {
+    It 'stops waiting for that output too' {
+        $client = Join-Path $TestDrive 'leaves-a-child.cmd'
+        $shell = (Get-Process -Id $PID).Path
+        [IO.File]::WriteAllText($client, "@start ""child"" /b ""$shell"" -NoProfile -Command ""Start-Sleep -Seconds 15""`r`n@exit /b 0`r`n")
+        (Invoke-Docker 'info' -Docker $client -Seconds 3).State | Should -Be 'no-answer'
+    }
+}
+
+Describe 'Get-DockerVolumes' {
+    It 'gives the volumes, or says why it can''t: <State>, when <Case>' -ForEach @(
+        @{ State = 'ok';      Case = 'Docker lists them';                       Info = '"29.10.1"'; Volume = '"a"; "b"'; Names = @('a', 'b') }
+        @{ State = 'ok';      Case = 'there are none';                          Info = '"29.10.1"'; Volume = '';         Names = @() }
+        @{ State = 'stopped'; Case = 'info fails';                              Info = 'exit 1';    Volume = '"a"';      Names = @() }
+        @{ State = 'stopped'; Case = 'an older client gives no version';        Info = '""';        Volume = 'exit 1';   Names = @() }
+        @{ State = 'no-list'; Case = 'Docker is up and the list fails';         Info = '"29.10.1"'; Volume = 'exit 1';   Names = @() }
+    ) {
+        $stub = Join-Path $TestDrive "docker-$([guid]::NewGuid().ToString('N')).ps1"
+        [IO.File]::WriteAllText($stub, "if (`$args[0] -eq 'info') { $Info } else { $Volume }")
+        $r = Get-DockerVolumes -Docker $stub
+        $r.State | Should -Be $State
+        $r.Names | Should -Be $Names
+    }
+    It 'says there is no Docker when it isn''t installed' {
+        (Get-DockerVolumes -Docker 'no-such-docker').State | Should -Be 'missing'
+    }
+}
+
 Describe 'Read-JsonFile' {
     It 'reads a relative path from PowerShell''s location, not the process''s folder' {
         $dir = Join-Path $TestDrive 'json-here'

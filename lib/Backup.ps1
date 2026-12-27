@@ -77,12 +77,6 @@ function ConvertFrom-BackupPassword([securestring]$Password) {
     return (New-Object System.Net.NetworkCredential('', $Password)).Password
 }
 
-# Windows PowerShell 5.1's .NET has no ArgumentList: one command line, each argument quoted for
-# CreateProcess.
-function Join-ProcessArguments([string[]]$Arguments) {
-    (@($Arguments) | ForEach-Object { if ($_ -match '[\s"]' -or $_ -eq '') { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' } else { $_ } }) -join ' '
-}
-
 # Starts a process whose standard input is redirected, with nothing written to that input yet.
 # PowerShell 7's .NET takes the encoding to write it in. Windows PowerShell 5.1's .NET writes the
 # console input encoding's preamble the moment the process starts: under code page 65001 a UTF-8

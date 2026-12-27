@@ -44,7 +44,14 @@ from xml.etree import ElementTree as ET
 
 import browsers
 import plan as restore_plan
-from export_settings import SKIP_DIRS, capture_options, children, is_repo, run_command
+from export_settings import (
+    SKIP_DIRS,
+    capture_options,
+    children,
+    docker_volume_names,
+    is_repo,
+    run_command,
+)
 from restore_linux import WIFI_NAMESPACE, XDG_FOLDERS, user_folders
 
 # A volume with a 64-hex name is anonymous, and belongs to a throwaway container.
@@ -361,19 +368,16 @@ def docker_volumes(ex, run):
     # needs no attention when the plan turns the volumes off.
     if not ex.wanted(name) or ex.left_out(name, "docker", ""):
         return
-    if run(["docker", "info", "--format", "{{.ServerVersion}}"])[0] != 0:
-        ex.save(
-            name,
-            "docker",
-            None,
-            "",
-            0,
-            "NOT RUN",
-            "Docker is not running: start it, then back up again",
-        )
+    problem, vols = docker_volume_names(run)
+    if problem:
+        note = {
+            "stopped": "Docker is not running: start it, then back up again",
+            "no-answer": "Docker did not answer: wait until it is running, or restart it, then back up again",
+            "no-list": "Docker did not list its volumes: restart it, then back up again",
+        }[problem]
+        ex.save(name, "docker", None, "", 0, "NOT RUN", note)
         return
-    _, out = run(["docker", "volume", "ls", "--format", "{{.Name}}"])
-    vols = [v for v in out.splitlines() if v and not ANONYMOUS_VOLUME.match(v)]
+    vols = [v for v in vols if not ANONYMOUS_VOLUME.match(v)]
     if not ex.list_only and ex.plan is not None:
         vols = [
             v

@@ -53,6 +53,9 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   `python:3.10-slim` lacks (every such test there errors with `No such file or directory: 'git'`):
   run them in `python:3.10`, which has it. `test_capture_restore.py`'s check that a restored SSH
   key is `0600` is made only on POSIX, inside the test, the same way: Windows passes without it.
+  `test_export_settings.py`'s
+  `test_gives_up_on_a_docker_that_never_answers_and_stops_its_client` skips on Windows, since its
+  stand-in is a shell script: prove it there too.
   `test_extras.py` and `test_export_settings.py` each have a test,
   `test_carries_on_past_a_folder_it_cannot_read`, that skips unless it runs on POSIX as a user
   other than root, who reads any folder: Docker's default root user skips it, which proves

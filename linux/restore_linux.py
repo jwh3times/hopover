@@ -57,6 +57,12 @@ CATALOG = TOOL / "catalog"
 STAMP = time.strftime("%Y%m%d-%H%M%S")
 USER_AGENT = "hopover-restore-linux"
 
+# How long to wait for Docker's answers, as Invoke-Docker in lib/Common.ps1 does, and the exit code a
+# question gives when none came (timeout(1)'s own): with its engine stuck, Docker's client waits for
+# ever.
+DOCKER_SECONDS = 30
+NO_ANSWER = 124
+
 STEPS = [
     ("wifi", "Wi-Fi networks, with their keys, for every user"),
     ("packages", "Apps: vendor repos, packages, AppImages, Flatpaks"),
@@ -450,15 +456,23 @@ class Runner:
             return Proc(127, str(e))
         return Proc(p.returncode, p.stdout or "")
 
-    def query(self, cmd, cwd=None):
-        """Read-only command, run quietly even in a dry run; stderr is dropped."""
+    def query(self, cmd, cwd=None, timeout=None):
+        """Read-only command, run quietly even in a dry run; stderr is dropped. Past `timeout`
+        seconds it is stopped, with the code NO_ANSWER."""
         argv = ["bash", "-c", cmd] if isinstance(cmd, str) else [str(a) for a in cmd]
         try:
             p = subprocess.run(
-                argv, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+                argv,
+                cwd=cwd,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout,
             )
         except FileNotFoundError:
             return Proc(127, "")
+        except subprocess.TimeoutExpired:
+            return Proc(NO_ANSWER, "")
         return Proc(p.returncode, p.stdout or "")
 
     def write_root_file(self, dest, content, mode="644"):
@@ -2105,9 +2119,24 @@ def step_docker_volumes(ctx):
     tgz = volume_archives(root)
     if not tgz:
         return "skipped: no volume archives"
-    if not ctx.tool("docker") or ctx.run.query(["docker", "info"]).code != 0:
+    up = ctx.run.query(["docker", "info"], timeout=DOCKER_SECONDS).code if ctx.tool("docker") else 1
+    if up not in (0, NO_ANSWER):
         return "skipped: Docker isn't running (start it, or log out and in after joining the docker group), then restore again"
-    have = set(ctx.run.query(["docker", "volume", "ls", "--format", "{{.Name}}"]).out.split())
+    listed = None
+    if up == 0:
+        listed = ctx.run.query(
+            ["docker", "volume", "ls", "--format", "{{.Name}}"], timeout=DOCKER_SECONDS
+        )
+    if listed is None or listed.code != 0:
+        # Without the list, a volume already here can't be told from a missing one, and would be
+        # restored over.
+        ctx.todo(
+            "todo-docker-no-answer",
+            {"volumes": len(tgz)},
+            "Docker didn't answer: restart it, then restore again for its volumes.",
+        )
+        return "skipped: Docker didn't answer; restart it, then restore again"
+    have = set(listed.out.split())
     n = 0
     for t in tgz:
         v = t.name[:-4]
