@@ -349,6 +349,43 @@ Describe 'Restore.ps1 -Pass, the three passes of a Restore from the page' {
     }
 }
 
+# docker-volumes is a step of the normal pass, which an elevated prompt leaves for a normal one.
+Describe 'Restore.ps1 with a Docker that does not answer' -Skip:$ElevatedAtDiscovery {
+    BeforeAll {
+        function Invoke-VolumeRestore([string]$Hangs, [int]$DockerSeconds) {
+            $where = New-Profile
+            $copy = Join-Path $where.Home 'copy'
+            foreach ($sub in 'copy\data\settings', 'copy\extras\docker-volumes', 'bin') { New-Item -ItemType Directory -Path (Join-Path $where.Home $sub) -Force | Out-Null }
+            foreach ($v in 'data', 'new') { [IO.File]::WriteAllText((Join-Path $copy "extras\docker-volumes\$v.tgz"), 'x') }
+            Copy-Item -LiteralPath (Join-Path $root 'tests\fixtures\Stub-Docker.ps1') -Destination (Join-Path $where.Home 'bin\docker.ps1')
+            $todo = Join-Path $where.Home 'todo.json'
+            $log = Join-Path $where.Home 'docker.log'
+            $names = 'LOCALAPPDATA', 'USERPROFILE', 'TEMP', 'TMP', 'PATH', 'HOPOVER_STUB_DOCKER_HANGS', 'HOPOVER_STUB_DOCKER_LOG'
+            $saved = @{}
+            foreach ($k in $names) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+            $env:LOCALAPPDATA = $where.AppData; $env:USERPROFILE = $where.Home; $env:TEMP = $where.Temp; $env:TMP = $where.Temp
+            $env:PATH = "$(Join-Path $where.Home 'bin');$env:PATH"; $env:HOPOVER_STUB_DOCKER_HANGS = $Hangs; $env:HOPOVER_STUB_DOCKER_LOG = $log
+            $ErrorActionPreference = 'Continue'
+            try {
+                $out = & $Shell -NoProfile -ExecutionPolicy Bypass -File $Restore -Steps docker-volumes -DataDir (Join-Path $copy 'data') -MigrationRoot $copy -IgnorePlan -TodoFile $todo -DockerSeconds $DockerSeconds 2>&1 | Out-String
+            } finally { foreach ($k in $names) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
+            [pscustomobject]@{ Out = $out; Todo = @(Read-JsonList $todo); Calls = @(Read-TextLines $log) }
+        }
+    }
+    It 'ends, and puts the volumes on the to-do list to finish once Docker answers' {
+        $r = Invoke-VolumeRestore -Hangs 'info' -DockerSeconds 2
+        $r.Todo.code | Should -Be @('todo-docker-no-answer') -Because $r.Out
+        $r.Todo[0].details.volumes | Should -Be 2
+        $r.Todo[0].finish | Should -BeTrue
+    }
+    It 'restores over nothing when Docker is up but never lists the volumes it has' {
+        $r = Invoke-VolumeRestore -Hangs 'volume' -DockerSeconds 10
+        $r.Todo.code | Should -Be @('todo-docker-no-answer') -Because $r.Out
+        @($r.Calls | Where-Object { $_ -match ' volume ls ' }).Count | Should -Be 1 -Because $r.Out
+        @($r.Calls | Where-Object { $_ -match ' volume create | run ' }) | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Restore.ps1 when a step needs Windows to restart' {
     BeforeAll {
         # The steps a run printed a heading for, in order.

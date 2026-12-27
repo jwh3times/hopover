@@ -6,6 +6,7 @@ python -m unittest discover -s linux/tests
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -926,6 +927,57 @@ class RunnerTests(unittest.TestCase):
             proc = runner.run(echo, label="echo (input not shown)", capture=True, stdin="planted")
         self.assertEqual((proc.code, proc.out), (0, "detnalp"))
         self.assertNotIn("planted", out.getvalue())
+
+    def test_a_question_with_a_time_limit_ends_without_an_answer(self):
+        runner = restore_linux.Runner(SimpleNamespace(is_root=False), dry=False)
+        proc = runner.query([sys.executable, "-c", "import time; time.sleep(60)"], timeout=1)
+        self.assertEqual(proc, restore_linux.Proc(restore_linux.NO_ANSWER, ""))
+
+
+class DockerVolumesTests(UnpackedCopyCase):
+    """The docker-volumes step, over a Backup with two volumes, one of them already here."""
+
+    def restore(self, info=0, volumes=0):
+        root = self.make_copy("copy")
+        folder = root / "extras" / "docker-volumes"
+        folder.mkdir()
+        for v in ("here", "new"):
+            (folder / f"{v}.tgz").write_bytes(b"volume")
+        ctx = self.ctx(root)
+        ctx.tool = lambda name: name == "docker"
+        self.waits, self.ran = [], []
+
+        def query(cmd, cwd=None, timeout=None):
+            self.waits.append(timeout)
+            code = info if cmd[1] == "info" else volumes
+            return restore_linux.Proc(code, "" if code or cmd[1] == "info" else "here\n")
+
+        def run(cmd, **kw):
+            self.ran.append(cmd[1:4])
+            return restore_linux.Proc(0, "")
+
+        ctx.run.query, ctx.run.run = query, run
+        return ctx, restore_linux.step_docker_volumes(ctx)
+
+    def test_restores_only_the_volumes_not_here_yet(self):
+        ctx, status = self.restore()
+        self.assertEqual(status, "restored 1 of 2")
+        self.assertEqual(self.ran[0], ["volume", "create", "new"])
+        self.assertEqual(len(self.ran), 2)
+        self.assertEqual(self.codes(ctx), [])
+
+    def test_puts_them_on_the_to_do_list_when_docker_gives_no_answer_or_no_list(self):
+        # Without the list, a volume already here would be restored over.
+        silent = restore_linux.NO_ANSWER
+        for answers in ({"info": silent}, {"volumes": silent}, {"volumes": 1}):
+            with self.subTest(answers=answers):
+                shutil.rmtree(self.tmp / "copy", ignore_errors=True)
+                ctx, status = self.restore(**answers)
+                self.assertTrue(status.startswith("skipped: Docker didn't answer"), status)
+                self.assertEqual(self.codes(ctx), ["todo-docker-no-answer"])
+                self.assertEqual(ctx.items[0]["details"], {"volumes": 2})
+                self.assertEqual(self.ran, [])
+                self.assertEqual(set(self.waits), {restore_linux.DOCKER_SECONDS})
 
 
 class BrowsersTests(UnpackedCopyCase):

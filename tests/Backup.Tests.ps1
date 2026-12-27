@@ -546,16 +546,22 @@ Describe 'Passwords and keys from this PC' {
         Set-Content -LiteralPath (Join-Path $data 'config.json') -Encoding ASCII -Value (ConvertTo-Json -InputObject ([ordered]@{
             devRoot = (Join-Path $p 'dev'); repoDepth = 1; excludedTypeRoots = @(); appData = @{ include = @() } }))
         $saved = @{}
-        $names = 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'HOPOVER_OPTIONS', 'HOPOVER_DATA', 'HOPOVER_STUB_NETSH'
+        $names = 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'HOPOVER_OPTIONS', 'HOPOVER_DATA', 'HOPOVER_STUB_NETSH', 'PATH', 'HOPOVER_STUB_DOCKER_HANGS', 'HOPOVER_STUB_DOCKER_LOG'
         foreach ($k in $names) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
         $env:USERPROFILE = $homeDir; $env:HOME = $homeDir; $env:APPDATA = Join-Path $p 'roaming'; $env:LOCALAPPDATA = Join-Path $p 'local'
         $env:TEMP = Join-Path $p 'temp'; $env:TMP = $env:TEMP; $env:HOPOVER_OPTIONS = $null; $env:HOPOVER_DATA = $null; $env:HOPOVER_STUB_NETSH = $netshStore
+        # A docker that never answers, whatever this PC's own does: the export must end all the same.
+        $dockerDir = Join-Path $p 'docker'
+        New-Item -ItemType Directory -Path $dockerDir | Out-Null
+        Copy-Item -LiteralPath (Join-Path $root 'tests\fixtures\Stub-Docker.ps1') -Destination (Join-Path $dockerDir 'docker.ps1')
+        $env:PATH = "$dockerDir;$env:PATH"; $env:HOPOVER_STUB_DOCKER_HANGS = 'info'
+        $env:HOPOVER_STUB_DOCKER_LOG = Join-Path $dockerDir 'calls.log'
         $shell = (Get-Process -Id $PID).Path
         $ErrorActionPreference = 'Continue'
         try {
             # The profile has no Startup folder, which .NET reports as an empty path.
             $StartupSeen = & $shell -NoProfile -Command "[Environment]::GetFolderPath('Startup')"
-            $Exported = & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Export-Settings.ps1') -DataDir $data -SecretsDir (Join-Path $Staging 'secrets') -EnvFile $envFile 2>&1 | Out-String
+            $Exported = & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Export-Settings.ps1') -DataDir $data -SecretsDir (Join-Path $Staging 'secrets') -EnvFile $envFile -DockerSeconds 2 2>&1 | Out-String
             $Captured = $Exported
             $Captured += & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination (Join-Path $Staging 'extras') `
                 -Only 'app-ssh,dev-local-files,wifi,browsers' -Include ($SecretOptional -join ',') -Netsh $netsh 2>&1 | Out-String
@@ -590,6 +596,14 @@ Describe 'Passwords and keys from this PC' {
         }
         function Find-Planted($Made, [string]$Phrase, $Values) { Find-PlantedIn (Get-Unpacked $Made $Phrase) $Values }
         function Copy-Staging { $d = New-TestDestination; Copy-Item -Path (Join-Path $Staging '*') -Destination $d -Recurse; return $d }
+    }
+
+    It 'exports the settings when Docker never answers, and says so in its listing' {
+        $listing = Join-Path $Staging 'data\settings\dev\wsl-docker.md'
+        $listing | Should -Exist -Because $Captured
+        [IO.File]::ReadAllText($listing) | Should -Match "Docker didn't answer"
+        @(Read-TextLines (Join-Path $dockerDir 'calls.log')).Count | Should -Be 1 -Because 'each question more would wait again'
+        Join-Path $Staging 'data\settings\README.md' | Should -Exist -Because 'the export writes it last'
     }
 
     It 'captures each kind of password and key for an encrypted Backup that includes them' {

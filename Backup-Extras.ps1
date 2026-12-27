@@ -67,8 +67,9 @@ param(
     [object[]]$SyncedFolders,
     # For tests: netsh, or a stand-in for it (tests\fixtures\Stub-Netsh.ps1).
     [string]$Netsh = 'netsh',
-    # For scan tests, a stand-in for the Docker CLI.
+    # For tests: a stand-in for the Docker CLI, and a shorter wait for its answers.
     [string]$Docker = 'docker',
+    [int]$DockerSeconds = 30,
     # For tests: where each browser keeps its profiles (chrome, edge: the user data folder;
     # firefox: the folder holding profiles.ini), default Get-BrowserRoots in lib\Browsers.ps1.
     [System.Collections.IDictionary]$BrowserRoots
@@ -344,57 +345,36 @@ if (Test-Path -LiteralPath $DevRoot) {
 # ---------------------------------------------------------------------------
 # 4. Docker named volumes
 # ---------------------------------------------------------------------------
-function Get-NamedVolumes {
-    # Anonymous volumes have 64-hex names and belong to throwaway containers.
-    & $Docker volume ls --format '{{.Name}}' 2>$null | Where-Object { $_ -and $_ -notmatch '^[0-9a-f]{64}$' }
-}
-
 function Get-DockerVolumeSizes {
-    # Ask for just names and sizes. Docker formats sizes in rounded decimal units.
+    # Ask for just names and sizes. Docker formats sizes in rounded decimal units. A large store can
+    # take much longer to measure than to list: past 5 seconds, or when it fails, the sizes stay
+    # unknown, and the room check warns for selected volumes.
     $sizes = [Collections.Generic.Dictionary[string,long]]::new([StringComparer]::Ordinal)
-    $arguments = @('system', 'df', '-v', '--format', '{{range .Volumes}}{{println .Name .Size}}{{end}}')
-    $start = New-Object Diagnostics.ProcessStartInfo
-    $start.FileName = (Get-Command $Docker).Source
-    if ($start.FileName -like '*.ps1') {
-        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $start.FileName) + $arguments
-        $start.FileName = (Get-Process -Id $PID).Path
-    }
-    $start.Arguments = Join-ProcessArguments $arguments
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    $process = $null
-    try {
-        $process = [Diagnostics.Process]::Start($start)
-        $output = $process.StandardOutput.ReadToEndAsync()
-        $null = $process.StandardError.ReadToEndAsync()
-        # A large store can take much longer to measure than to list. Only stop our df client.
-        if (-not $process.WaitForExit(5000)) {
-            $process.Kill()
-        } elseif ($process.ExitCode -eq 0) {
-            foreach ($line in $output.Result -split '\r?\n') {
-                if ($line -cmatch '^(\S+) ([0-9]+(?:\.[0-9]+)?)([kMGTP]?)B$') {
-                    $unit = ' kMGTP'.IndexOf($Matches[3])
-                    $sizes[$Matches[1]] = [long]([double]$Matches[2] * [Math]::Pow(1000, $unit))
-                }
-            }
+    $asked = Invoke-Docker 'system', 'df', '-v', '--format', '{{range .Volumes}}{{println .Name .Size}}{{end}}' -Docker $Docker -Seconds 5
+    foreach ($line in $asked.Lines) {
+        if ($line -cmatch '^(\S+) ([0-9]+(?:\.[0-9]+)?)([kMGTP]?)B$') {
+            $unit = ' kMGTP'.IndexOf($Matches[3])
+            $sizes[$Matches[1]] = [long]([double]$Matches[2] * [Math]::Pow(1000, $unit))
         }
-    } catch {
-        # A failed query leaves the sizes unknown. The room check warns for selected volumes.
-        $sizes.Clear()
-    } finally { if ($process) { $process.Dispose() } }
+    }
     $sizes
 }
 
 if ((Test-Wanted 'docker-volumes') -and -not (Test-LeftOut 'docker-volumes' 'docker' '' $false)) {
     Write-Host 'Docker volumes:' -ForegroundColor Cyan
-    $dockerUp = $false
-    if (Get-Command $Docker -ErrorAction SilentlyContinue) { & $Docker info --format '{{.ServerVersion}}' 2>$null | Out-Null; $dockerUp = ($LASTEXITCODE -eq 0) }
-    if (-not $dockerUp) {
-        Save-Entry 'docker-volumes' 'docker' $null '' $false 0 'NOT RUN' 'Docker is not running: start Docker Desktop, then rerun with -Only docker-volumes'
+    $listed = Get-DockerVolumes -Docker $Docker -Seconds $DockerSeconds
+    # Anonymous volumes have 64-hex names and belong to throwaway containers.
+    $named = @($listed.Names | Where-Object { $_ -notmatch '^[0-9a-f]{64}$' })
+    $problem = switch ($listed.State) {
+        'ok' { $null }
+        'no-answer' { 'Docker did not answer: wait until Docker Desktop is running, or restart it' }
+        'no-list' { 'Docker did not list its volumes: restart Docker Desktop' }
+        default { 'Docker is not running: start Docker Desktop' }
+    }
+    if ($problem) {
+        Save-Entry 'docker-volumes' 'docker' $null '' $false 0 'NOT RUN' "$problem, then rerun with -Only docker-volumes"
     } elseif ($ListOnly) {
-        $vols = @(Get-NamedVolumes)
+        $vols = $named
         $sizes = if ($vols.Count) { Get-DockerVolumeSizes }
         $bytes = [long]0
         $volumeBytes = @(foreach ($v in $vols) {
@@ -406,10 +386,10 @@ if ((Test-Wanted 'docker-volumes') -and -not (Test-LeftOut 'docker-volumes' 'doc
     } else {
         $volDir = Join-Path $Destination 'docker-volumes'
         New-Item -ItemType Directory -Path $volDir -Force | Out-Null
-        $vols = @(Get-NamedVolumes | Where-Object { -not (Test-PlanLeavesOut $Plan 'docker-volumes' 'docker-volumes' $_) })
+        $vols = @($named | Where-Object { -not (Test-PlanLeavesOut $Plan 'docker-volumes' 'docker-volumes' $_) })
         $done = 0; $fail = @()
         foreach ($v in $vols) {
-            docker run --rm -v "${v}:/data:ro" -v "${volDir}:/backup" alpine tar czf "/backup/$v.tgz" -C /data . 2>$null | Out-Null
+            & $Docker run --rm -v "${v}:/data:ro" -v "${volDir}:/backup" alpine tar czf "/backup/$v.tgz" -C /data . 2>$null | Out-Null
             if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath (Join-Path $volDir "$v.tgz"))) { $done++ } else { $fail += $v }
         }
         $note = "$done of $($vols.Count) named volumes" + $(if ($fail.Count) { "; failed: $($fail -join ', ')" } else { '' })

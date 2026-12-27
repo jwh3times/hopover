@@ -22,6 +22,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import extras  # noqa: E402
+from export_settings import NO_ANSWER  # noqa: E402
 
 
 def git_env(home):
@@ -55,6 +56,7 @@ class Machine:
         self.docker_up = False
         self.volumes = []
         self.docker_runs = []
+        self.docker_fails = {}  # a docker command -> the exit code it gives instead of its answer
         self.home = self.root / "home"
         self.home.mkdir()
 
@@ -96,6 +98,8 @@ class Machine:
             return 127, ""
         if not self.docker_up:
             return 1, ""
+        if args[1] in self.docker_fails:
+            return self.docker_fails[args[1]], ""
         if args[1] == "info":
             return 0, "27.3.1\n"
         if args[1:3] == ["volume", "ls"]:
@@ -442,6 +446,25 @@ class DockerVolumes(unittest.TestCase):
         m = Machine(self)
         m.backup()
         self.assertEqual(m.items()["docker-volumes"]["Status"], "NOT RUN")
+
+    def test_says_the_volumes_were_not_saved_when_docker_gives_no_answer_or_no_list(self):
+        # Not "0 named volumes", ok: the Backup would say it is whole.
+        for command, code, says in (
+            ("info", NO_ANSWER, "did not answer"),
+            ("volume", NO_ANSWER, "did not list its volumes"),
+            ("volume", 1, "did not list its volumes"),
+        ):
+            for list_only in (True, False):
+                with self.subTest(command=command, code=code, list_only=list_only):
+                    m = Machine(self)
+                    m.docker_up = True
+                    m.volumes = ["pgdata"]
+                    m.docker_fails = {command: code}
+                    self.assertEqual(m.backup(list_only=list_only), ["docker-volumes"])
+                    item = m.items()["docker-volumes"]
+                    self.assertEqual(item["Status"], "NOT RUN")
+                    self.assertIn(says, item["Note"])
+                    self.assertEqual(m.docker_runs, [])
 
 
 class Scan(unittest.TestCase):

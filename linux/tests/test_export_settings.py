@@ -16,6 +16,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -226,6 +228,70 @@ class Docker(unittest.TestCase):
         m.tools = {"docker": {}}
         m.export()
         self.assertIn("Docker isn't running", m.read("dev/wsl-docker.md"))
+
+    def test_says_when_docker_gives_no_answer_or_no_list_and_stops_asking(self):
+        silent = (export_settings.NO_ANSWER, "")
+        for command, answer, says in (
+            ("info", silent, "didn't answer"),
+            ("info", (0, "\n"), "isn't running"),  # an older client, with Docker stopped
+            ("volume", silent, "didn't list its volumes"),
+            ("volume", (1, ""), "didn't list its volumes"),
+            ("ps", silent, "didn't answer"),
+            ("image", silent, "didn't answer"),
+        ):
+            with self.subTest(command=command, answer=answer):
+                m = Machine(self)
+                asked = []
+
+                def run(args, m=m, asked=asked, command=command, answer=answer):
+                    if args[0] != "docker":
+                        return Machine.run(m, args)
+                    asked.append(args[1])
+                    return answer if args[1] == command else (0, "x\n")
+
+                m.run = run
+                m.export()
+                md = m.read("dev/wsl-docker.md")
+                self.assertIn(f"Docker {says}", md)
+                self.assertNotIn("### Volumes", md)
+                self.assertEqual(asked[-1], command)
+
+    def test_waits_only_so_long_for_dockers_answers_but_not_for_a_volumes_archive(self):
+        done = SimpleNamespace(returncode=0, stdout="")
+        for args, seconds in (
+            (["docker", "info"], export_settings.DOCKER_SECONDS),
+            (["docker", "volume", "ls"], export_settings.DOCKER_SECONDS),
+            (["docker", "run", "--rm"], 300),
+        ):
+            with mock.patch.object(subprocess, "run", return_value=done) as ran:
+                export_settings.run_command(args)
+            self.assertEqual(ran.call_args.kwargs["timeout"], seconds, args)
+
+    def test_tells_a_docker_that_never_answered_from_one_that_isnt_installed(self):
+        for error, code in (
+            (subprocess.TimeoutExpired("docker", 30), export_settings.NO_ANSWER),
+            (FileNotFoundError(), 127),
+        ):
+            with mock.patch.object(subprocess, "run", side_effect=error):
+                self.assertEqual(export_settings.run_command(["docker", "info"]), (code, ""))
+
+    @unittest.skipIf(os.name != "posix", "the stand-in is a shell script")
+    def test_gives_up_on_a_docker_that_never_answers_and_stops_its_client(self):
+        m = Machine(self)
+        tools = m.home / "bin"
+        tools.mkdir()
+        docker = tools / "docker"
+        docker.write_text(f'#!/bin/sh\necho $$ > "{tools}/pid"\nexec sleep 60\n')
+        docker.chmod(0o755)
+        path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+        with (
+            mock.patch.dict(os.environ, {"PATH": path}),
+            mock.patch.object(export_settings, "DOCKER_SECONDS", 2),
+        ):
+            answer = export_settings.run_command(["docker", "info"])
+        self.assertEqual(answer, (export_settings.NO_ANSWER, ""))
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((tools / "pid").read_text()), 0)
 
 
 class Editors(unittest.TestCase):

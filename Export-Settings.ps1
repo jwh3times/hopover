@@ -59,7 +59,10 @@ param(
 
     # For tests: read the User and Machine environment variables from this JSON file,
     # { "User": { "NAME": "value" }, "Machine": { ... } }, instead of from Windows.
-    [string]$EnvFile
+    [string]$EnvFile,
+
+    # How long to wait for Docker's answers (Invoke-Docker in lib\Common.ps1); tests wait less.
+    [int]$DockerSeconds = 30
 )
 
 $ErrorActionPreference = 'Continue'
@@ -574,12 +577,21 @@ if (Test-Tool wsl) {
 } else { $md += "_WSL not installed._$NL" }
 
 $md += "$NL## Docker$NL$NL"
-$dockerUp = $false
-if (Test-Tool docker) { docker info --format '{{.ServerVersion}}' 2>$null | Out-Null; $dockerUp = ($LASTEXITCODE -eq 0) }
-if ($dockerUp) {
-    $vols  = @(docker volume ls --format '{{.Name}}' 2>$null)
-    $imgs  = @(docker image ls --format '{{.Repository}}:{{.Tag}}  {{.Size}}' 2>$null)
-    $ctrs  = @(docker ps -a --format '{{.Names}}  {{.Image}}  {{.Status}}' 2>$null)
+$docker = Get-DockerVolumes -Seconds $DockerSeconds
+$dockerState = $docker.State
+$listed = @{ images = @(); containers = @() }
+foreach ($ask in @(
+        @{ Name = 'images';     Arguments = 'image', 'ls', '--format', '{{.Repository}}:{{.Tag}}  {{.Size}}' }
+        @{ Name = 'containers'; Arguments = 'ps', '-a', '--format', '{{.Names}}  {{.Image}}  {{.Status}}' })) {
+    if ($dockerState -ne 'ok') { break }
+    $answer = Invoke-Docker $ask.Arguments -Seconds $DockerSeconds
+    if ($answer.State -eq 'no-answer') { $dockerState = 'no-answer' }
+    $listed[$ask.Name] = @($answer.Lines)
+}
+if ($dockerState -eq 'ok') {
+    $vols  = @($docker.Names)
+    $imgs  = @($listed.images)
+    $ctrs  = @($listed.containers)
     $md += "### Volumes ($($vols.Count))$NL$NL"
     $md += "Volumes hold data (local databases and the like) that pulling images won't bring back. To back one up:$NL$NL"
     $md += '```powershell' + $NL + 'docker run --rm -v <volume>:/data -v ${PWD}:/backup alpine tar czf /backup/<volume>.tgz -C /data .' + $NL + '```' + $NL + $NL
@@ -590,17 +602,18 @@ if ($dockerUp) {
     foreach ($i in $imgs) { $md += "- $(Escape-Md $i)$NL" }
     Add-Note 'Dev tools' 'dev\wsl-docker.md' "$($vols.Count) volumes, $($ctrs.Count) containers, $($imgs.Count) images"
 } else {
+    $why = switch ($dockerState) { 'no-answer' { "didn't answer" } 'no-list' { "didn't list its volumes" } default { "isn't running" } }
     $prevIdx = if ($prevDocker) { $prevDocker.IndexOf('### Volumes') } else { -1 }
     if ($prevIdx -ge 0) {
         # If the previous file was itself carried over, keep its original date.
         $carried = [regex]::Match($prevDocker, 'listing is from the previous export \(([^)]+)\)')
         $when = if ($carried.Success) { $carried.Groups[1].Value } else { $prevDockerTime.ToString('yyyy-MM-dd HH:mm') }
-        $md += "_Docker isn't running; this listing is from the previous export ($when)._$NL$NL"
+        $md += "_Docker $why; this listing is from the previous export ($when)._$NL$NL"
         $md += $prevDocker.Substring($prevIdx)
-        Add-Note 'Dev tools' 'dev\wsl-docker.md' "Docker not running; kept listing from $when"
+        Add-Note 'Dev tools' 'dev\wsl-docker.md' "Docker $why; kept listing from $when"
     } else {
-        $md += "_Docker isn't running, so volumes and images weren't listed. Start Docker Desktop and run again._$NL"
-        Add-Note 'Dev tools' 'dev\wsl-docker.md' 'Docker not running; volumes not listed'
+        $md += "_Docker $why, so volumes and images weren't listed. $(if ($dockerState -in 'no-answer', 'no-list') { 'Restart' } else { 'Start' }) Docker Desktop and run again._$NL"
+        Add-Note 'Dev tools' 'dev\wsl-docker.md' "Docker $why; volumes not listed"
     }
 }
 Write-Out 'dev\wsl-docker.md' $md
@@ -914,3 +927,5 @@ if ($leaks.Count -or $readmeLeak.Count) {
 Write-Host "Done. $($script:RedactHits) value(s) redacted, $($script:SecretEnv.Count) secret env var(s) withheld." -ForegroundColor Green
 Write-Host "Output: $OutDir" -ForegroundColor Green
 Write-Host "Review dev\repos.md for anything not yet in git." -ForegroundColor Green
+# New-Backup.ps1 and Measure-Backup.ps1 read $LASTEXITCODE, which a tool asked above may have set.
+exit 0

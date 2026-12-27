@@ -61,11 +61,18 @@ BeforeAll {
 
 Describe 'Docker volume scan' {
     BeforeAll {
-        function Invoke-VolumeScan {
+        # -Hangs: the Docker command that gets no answer.
+        function Invoke-VolumeScan([string]$Hangs, [switch]$BackUp, [int]$DockerSeconds = 30) {
             $dir = New-TestFolder
             $out = Join-Path $dir 'extras'
             $stub = Join-Path $PSScriptRoot 'fixtures\Stub-Docker.ps1'
-            & (Join-Path $root 'Backup-Extras.ps1') -DataDir $dir -DevRoot (Join-Path $dir 'no-dev') -Destination $out -Only docker-volumes -ListOnly -Docker $stub *>&1 | Out-Null
+            $log = Join-Path $dir 'docker.log'
+            $saved = $env:HOPOVER_STUB_DOCKER_HANGS
+            try {
+                $env:HOPOVER_STUB_DOCKER_HANGS = $Hangs; $env:HOPOVER_STUB_DOCKER_LOG = $log
+                & (Join-Path $root 'Backup-Extras.ps1') -DataDir $dir -DevRoot (Join-Path $dir 'no-dev') -Destination $out -Only docker-volumes -ListOnly:(-not $BackUp) -Docker $stub -DockerSeconds $DockerSeconds *>&1 | Out-Null
+            } finally { $env:HOPOVER_STUB_DOCKER_HANGS = $saved; $env:HOPOVER_STUB_DOCKER_LOG = $null }
+            $script:DockerCalls = @(Read-TextLines $log)
             (Read-JsonFile (Join-Path $out 'manifest.json')).Items[0]
         }
     }
@@ -86,6 +93,27 @@ Describe 'Docker volume scan' {
         $item.Volumes | Should -Contain 'data'
         $item.VolumeBytes | Should -Be @($null, $null, $null, $null)
         $item.Bytes | Should -Be 0
+    }
+    It 'asks the same Docker to archive each volume, and names the ones it could not' {
+        $item = Invoke-VolumeScan -BackUp
+        $item.Status | Should -Be 'PARTIAL'
+        $item.Note | Should -Be '0 of 4 named volumes; failed: empty, cache, data, missing'
+        @($DockerCalls | Where-Object { $_ -match '^\d+ run ' }).Count | Should -Be 4
+    }
+    It 'stops waiting for a Docker that never answers, and says the volumes were not saved' {
+        $item = Invoke-VolumeScan -Hangs 'info' -DockerSeconds 2
+        $item.Status | Should -Be 'NOT RUN'
+        $item.Note | Should -Match 'did not answer'
+    }
+    # Not "0 volumes, ok": the Backup would say it is whole. The wait leaves the stand-in, a
+    # PowerShell of its own, time to start and answer the first question.
+    It 'says the same when Docker is up but never lists its volumes (<Name>)' -ForEach @(
+        @{ Name = 'a scan'; BackUp = $false }
+        @{ Name = 'a Back up'; BackUp = $true }
+    ) {
+        $item = Invoke-VolumeScan -Hangs 'volume' -BackUp:$BackUp -DockerSeconds 10
+        $item.Status | Should -Be 'NOT RUN'
+        $item.Note | Should -Match 'did not list its volumes'
     }
 }
 

@@ -257,11 +257,19 @@ def capture_options(data=None, dev_root=None, options=None):
 # hold the page up for long, nor one with an odd name hide the others.
 PAGE_WAITS_FOR = ("lsblk", "stat")
 
+# How long to wait for Docker's answers, as Invoke-Docker in lib/Common.ps1 does: with its engine
+# stuck, the client waits for ever. Not for `docker run`, which archives a volume. NO_ANSWER is
+# the exit code run_command gives then.
+DOCKER_SECONDS = restore_linux.DOCKER_SECONDS
+NO_ANSWER = restore_linux.NO_ANSWER
+
 
 def run_command(args):
-    """Runs a command and returns its exit code and output; 127 when it isn't installed."""
+    """Runs a command and returns its exit code and output; 127 when it isn't installed, and
+    NO_ANSWER when Docker doesn't answer a question in time."""
+    asks_docker = args[0] == "docker" and args[1:2] != ["run"]
     try:
-        options = {"timeout": 300}
+        options = {"timeout": DOCKER_SECONDS if asks_docker else 300}
         if args[0] in PAGE_WAITS_FOR:
             options = {"timeout": 10, "errors": "replace"}
         # Parse stable English fields from these, retaining UTF-8 names.
@@ -272,8 +280,9 @@ def run_command(args):
                 stdin=subprocess.DEVNULL,
             )
         r = subprocess.run(args, capture_output=True, text=True, **options)
-    except (OSError, subprocess.SubprocessError):
-        return 127, ""
+    except (OSError, subprocess.SubprocessError) as e:
+        silent = asks_docker and isinstance(e, subprocess.TimeoutExpired)
+        return (NO_ANSWER if silent else 127), ""
     return r.returncode, r.stdout
 
 
@@ -461,24 +470,50 @@ def export_packages(ex, home, run):
     ex.note("Dev tools", "dev/packages.md", "npm, .NET, Go, Cargo, uv, PowerShell module lists")
 
 
+def docker_volume_names(run):
+    """Docker's volumes, as (None, names), or why they can't be listed: "stopped", "no-answer" or
+    "no-list", with no names. A list that never came is not an empty one, which would call a Backup
+    whole. Get-DockerVolumes in lib/Common.ps1 is the same."""
+    code, version = run(["docker", "info", "--format", "{{.ServerVersion}}"])
+    if code == NO_ANSWER:
+        return "no-answer", []
+    # Older clients end without an error when Docker is stopped, but give no version.
+    if code or not version.strip():
+        return "stopped", []
+    code, out = run(["docker", "volume", "ls", "--format", "{{.Name}}"])
+    return ("no-list", []) if code else (None, [v for v in out.splitlines() if v])
+
+
 def export_docker(ex, run):
     """dev/wsl-docker.md, the Windows export's file name, which the restore plan shows: Docker's
     volumes, containers and images. WSL is Windows only."""
     nl = "\n"
     md = f"# WSL and Docker{nl}{nl}## WSL distros{nl}{nl}_WSL is Windows only; this Backup was made on Linux._{nl}"
     md += f"{nl}## Docker{nl}{nl}"
-    if ask(run, ["docker", "info", "--format", "{{.ServerVersion}}"]) is None:
-        md += f"_Docker isn't running, so volumes and images weren't listed. Start Docker and run again._{nl}"
+    problem, vols = docker_volume_names(run)
+    listed = []
+    for args in (
+        ("ps", "-a", "--format", "{{.Names}}  {{.Image}}  {{.Status}}"),
+        ("image", "ls", "--format", "{{.Repository}}:{{.Tag}}  {{.Size}}"),
+    ):
+        if problem:
+            break
+        code, out = run(["docker", *args])
+        problem = "no-answer" if code == NO_ANSWER else None
+        listed.append([x for x in out.splitlines() if x] if code == 0 else [])
+    if problem:
+        why, do = {
+            "stopped": ("isn't running", "Start"),
+            "no-answer": ("didn't answer", "Restart"),
+            "no-list": ("didn't list its volumes", "Restart"),
+        }[problem]
+        md += (
+            f"_Docker {why}, so volumes and images weren't listed. {do} Docker and run again._{nl}"
+        )
         ex.write_out("dev/wsl-docker.md", md)
-        ex.note("Dev tools", "dev/wsl-docker.md", "Docker not running; volumes not listed")
+        ex.note("Dev tools", "dev/wsl-docker.md", f"Docker {why}; volumes not listed")
         return
-
-    def lines(*args):
-        return [x for x in (ask(run, ["docker", *args]) or "").splitlines() if x]
-
-    vols = lines("volume", "ls", "--format", "{{.Name}}")
-    ctrs = lines("ps", "-a", "--format", "{{.Names}}  {{.Image}}  {{.Status}}")
-    imgs = lines("image", "ls", "--format", "{{.Repository}}:{{.Tag}}  {{.Size}}")
+    ctrs, imgs = listed
     md += f"### Volumes ({len(vols)}){nl}{nl}"
     md += f"Volumes hold data (local databases and the like) that pulling images won't bring back. To back one up:{nl}{nl}"
     md += f"```bash{nl}docker run --rm -v <volume>:/data -v $PWD:/backup alpine tar czf /backup/<volume>.tgz -C /data .{nl}```{nl}{nl}"

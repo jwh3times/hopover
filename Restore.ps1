@@ -80,7 +80,9 @@ param(
     [scriptblock]$WifiAdapter = { Test-WifiAdapter },
     # ...and how Chrome and Edge look here: installed, running, and their user data folders
     # (default Get-BrowserState in lib\Browsers.ps1).
-    [scriptblock]$BrowserState = { Get-BrowserState }
+    [scriptblock]$BrowserState = { Get-BrowserState },
+    # How long to wait for Docker's answers (Invoke-Docker in lib\Common.ps1); tests wait less.
+    [int]$DockerSeconds = 30
 )
 
 $ErrorActionPreference = 'Continue'
@@ -729,13 +731,16 @@ $StepList = @(
     $dir = Join-Path $Extras 'docker-volumes'
     $tgz = @(Get-ChildItem -LiteralPath $dir -Filter *.tgz -File -ErrorAction SilentlyContinue)
     if (-not $tgz.Count) { return 'skipped: no volume archives' }
-    $up = $false
-    if (Test-Tool docker) { docker info --format '{{.ServerVersion}}' 2>$null | Out-Null; $up = ($LASTEXITCODE -eq 0) }
-    if (-not $up) {
+    $listed = Get-DockerVolumes -Seconds $DockerSeconds
+    if ($listed.State -in 'no-answer', 'no-list') {
+        Add-Todo 'todo-docker-no-answer' @{ volumes = $tgz.Count } "Docker didn't answer: wait until Docker Desktop is running, or restart it, then restore again for its volumes." -Finish
+        return "skipped: Docker didn't answer; wait until it's running, or restart it, then restore again"
+    }
+    if ($listed.State -ne 'ok') {
         Add-Todo 'todo-start-docker' @{ volumes = $tgz.Count } 'Docker: start Docker Desktop, then restore again for its volumes.' -Finish
         return 'skipped: start Docker Desktop, then restore again'
     }
-    $have = @(docker volume ls --format '{{.Name}}' 2>$null)
+    $have = @($listed.Names)
     $n = 0
     foreach ($t in $tgz) {
         $v = $t.BaseName
