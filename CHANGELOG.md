@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.1] - 2026-12-28
+
+### Fixed
+
+- Restore logs have unique names even when two runs start in the same second. Tests keep logs in their scratch folders and clean up read-only Git objects on Windows.
+
 ## [0.36.0] - 2026-12-28
 
 ### Added
