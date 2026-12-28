@@ -57,7 +57,9 @@ It also backs up your apps (by their menu launchers), your developer settings, y
 
 **Room first.** Hopover uses the sizes from its latest look to estimate how much space your choices need before compression. It checks the temporary folder, the folder where you save the Backup and the copy's folder. Those on one drive need room for all of them at once. If space is short, Hopover stops before backing anything up and shows how much space you need and how much is free. Allow extra room for Docker volumes and uncommitted changes in your repos, which the scan lists without sizes.
 
-**Where to save it.** Type a whole folder such as `/media/you/USB`, **Choose…** one, or click one of the places it suggests, each with its free space: USB drives first, then a `Hopover Backups` folder in each Dropbox folder, then this PC's other drives. It suggests only drives mounted under `/media`, `/run/media` or `/mnt` that you can write to, and never the system's own; it can't tell which of them you'll wipe. Hopover doesn't find OneDrive or Google Drive folders on Linux. A folder that isn't there yet is made, as long as the folder it would go in is there and you can write to it.
+**Where to save it.** Type a whole folder such as `/media/you/USB`, **Choose…** one, or click a suggested place. Each shows its free space. USB drives and memory cards come first, then a `Hopover Backups` folder in each Dropbox folder, then this PC's other drives. Hopover looks for writable drives mounted under `/media`, `/run/media` or `/mnt`. It doesn't find OneDrive or Google Drive folders on Linux. A folder that isn't there yet is made if you can write to its parent.
+
+A place is greyed out if the reinstall wipes any disk it uses, if you've marked one in `linux.wipedDrives`, or if Hopover can't tell whether it will survive. For example, `/mnt/data` can be a separate partition on the same disk as Linux. You can still type the path for an extra copy. A Dropbox folder stays available even on a disk you'll wipe. Check that Dropbox finishes uploading before you erase it.
 
 **Also save a copy to** saves a second copy of the Backup in another folder, with the same suggested places, and tests it there with the password before the Back up says it's done. It never overwrites a file already there. If the copy fails, or you stop it, what it copied is removed and the Backup itself is kept.
 
@@ -238,7 +240,7 @@ Hopover's options live in `%LOCALAPPDATA%\Hopover\options.json` (on Linux, `~/.c
 | `backup.provider`, `backup.maxRemainingMB` | Test-WipeReady; `backup.provider` also the Linux Ready check | The cloud backup service that keeps your files while a Backup leaves them out: `auto` (Backblaze if installed), `backblaze` or `none`; how much may still be uploading. On Linux Hopover can read no service's status, so `auto` finds none, and one you name here gives a warning to check it yourself |
 | `confirm` | Test-WipeReady, Linux Ready check | Extra lines for its "confirm yourself" list |
 | `linux.devRoot` | Linux restore, Linux Back up, Linux Ready check | Where repos are cloned on Linux, and the folder of git checkouts a Linux Back up and the Ready check read (default `~/dev`) |
-| `linux.wipedDrives` | Linux Ready check | The other drives you'll erase, by the ID [ready.py](#readypy-linux) lists for each; the drives that hold the system always count, listed or not. Windows ignores it |
+| `linux.wipedDrives` | Linux Ready check and Back up | The other drives you'll erase, by the ID [ready.py](#readypy-linux) lists for each. The drives that hold the system always count, listed or not. Windows ignores it |
 | `linux.prefer` | Linux restore | Order of install sources (default `vendor`, `distro`, `portable`, `flatpak`) |
 | `linux.aur` | Linux restore | `auto` (use yay/paru if installed) or `never` |
 | `linux.flatpak` | Linux restore | `false` to never use Flathub |
