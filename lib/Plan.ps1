@@ -743,7 +743,7 @@ function Invoke-PlanRequest($Ctx, [string]$Method, [string]$Path, [string]$Text,
             if (-not (@(Get-Groups | Where-Object { $_.id -eq $id }).Count)) { Send-Error $Ctx 400 'group-unknown' @{ group = $id }; return $true }
             $catalog = Get-SourceCatalog $Source
             $plan = Set-PlanGroup -Plan (ConvertFrom-PlanText $catalog.planText) -Catalog $catalog -Group $id -Off:($b.off -eq $true)
-            if (-not $plan.Contains('Note')) { $plan.Note = 'Written by Hopover. Restore.ps1 skips the steps in SkipSteps and the items in Skip (by group), restore_linux.py the steps in LinuxSkipSteps and the same items; everything else is restored, and a Back up leaves out what they skip. A synced folder is left out unless Include names it.' }
+            if (-not $plan.Contains('Note')) { $plan.Note = 'Written by Hopover. Restore.ps1 skips the steps in SkipSteps and the items in Skip (by group), restore_linux.py the steps in LinuxSkipSteps and the same items; everything else is restored, and a Back up leaves out only some of what they skip. A synced folder is left out unless Include names it.' }
             $plan.Updated = (Get-Date -Format 'yyyy-MM-dd HH:mm')
             $catalog = Save-PlanText $Source (ConvertTo-Json -Depth 6 -InputObject $plan)
             Send-Json $Ctx ([ordered]@{ ok = $true; planText = $catalog.planText; groups = $catalog.groups })

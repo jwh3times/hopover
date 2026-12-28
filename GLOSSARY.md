@@ -71,7 +71,7 @@ The view that lists every item in every group, for a user who wants to choose it
 _Avoid_: advanced mode, plan page
 
 **Plan**:
-The user's choices of what not to bring back. A restore skips them, and a Back up leaves out the app data, folders, keys and drivers they turn off, since no restore would use them. Anything the plan doesn't leave out is restored.
+The user's choices about what to restore on Windows or Linux. Some choices also keep items out of the Backup. Turning off a whole step on one system keeps its items in the Backup if the other system still needs them.
 _Avoid_: restore list, selection
 
 **Step**:

@@ -29,7 +29,7 @@ import restore_linux
 PLAN_NOTE = (
     "Written by Hopover. Restore.ps1 skips the steps in SkipSteps and the items in Skip (by group), "
     "restore_linux.py the steps in LinuxSkipSteps and the same items; everything else is restored, "
-    "and a Back up leaves out what they skip. A synced folder is left out unless Include names it."
+    "and a Back up leaves out only some of what they skip. A synced folder is left out unless Include names it."
 )
 
 

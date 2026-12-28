@@ -327,7 +327,7 @@ function buildPlan() {
   const [mine, other] = stepKeys();
   const steps = { [mine]: [...skipSteps].sort(), [other]: otherSkipSteps };
   const plan = {
-    Note: 'Written by Hopover. Restore.ps1 skips the steps in SkipSteps and the items in Skip (by group), restore_linux.py the steps in LinuxSkipSteps and the same items; everything else is restored, and a Back up leaves out what they skip. A synced folder is left out unless Include names it.',
+    Note: 'Written by Hopover. Restore.ps1 skips the steps in SkipSteps and the items in Skip (by group), restore_linux.py the steps in LinuxSkipSteps and the same items; everything else is restored, and a Back up leaves out only some of what they skip. A synced folder is left out unless Include names it.',
     SkipSteps: steps.SkipSteps,
     LinuxSkipSteps: steps.LinuxSkipSteps,
     Skip
