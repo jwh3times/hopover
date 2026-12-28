@@ -8,7 +8,7 @@
       }
     },
     {
-      "name": "Observed empty snapshot, client mode unconfirmed",
+      "name": "Observed empty snapshot with Stream files confirmed on 2026-12-28",
       "probe": {
         "drives": [], "syncedFolders": [],
         "googleDriveMirrors": []

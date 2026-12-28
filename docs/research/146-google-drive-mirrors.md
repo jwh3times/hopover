@@ -72,11 +72,12 @@ alongside a Computers folder, followed by the same location after switching
 modes. Test whether the two is_my_drive fields distinguish those cases and
 whether stale rows survive. Until then, neither field is a detection rule.
 
-### Repeat observation on 2026-12-28
+## Confirmed streaming observation on 2026-12-28
 
 On a consented Windows build 26300 installation with Drive 135.0.1.0
 running, both shells saw the per-account preference value and one numeric
-profile with a mirror database. The Preferences window was not visible.
+profile with a mirror database. The user independently confirmed that
+My Drive was set to **Stream files** in Preferences for this observation.
 The check read no synced files, account values or folder names inside a mirror.
 
 | Shell | Roots / marked My Drive | Configurations / marked My Drive | Root items | Elapsed |
@@ -91,8 +92,9 @@ directories and four numeric profiles. It skipped redirected database
 files and applied the 16 MiB cap per file. Times exclude shell startup
 and compilation. These single samples do not establish probe deadlines.
 
-The roots database again had a nonempty write-ahead log. An empty main
-file snapshot can miss current changes. Keep the empty fixture result.
+The zero counts are consistent with streaming. They cannot identify the
+mode on their own. The roots database again had a nonempty write-ahead
+log, so the main file snapshot can miss current changes.
 The observations cannot establish account continuity or distinguish an
 active mirror from a Computers folder, a paused client or an abandoned root.
 
@@ -151,10 +153,11 @@ repeats within a case. The aliases case represents the result *after* resolving
 two aliases to one directory. The conflicting owners case keeps both rows
 for diagnosis. Owner letters are synthetic and local to one case.
 
-The empty snapshot case records the limit of both December observations.
-It yields the same empty array as the no-client case for different reasons.
-Only the snapshot case is based on a local observation. Every positive row
-still needs comparison with independent evidence from a signed-in client.
+The observed **Stream files** case has an empty `googleDriveMirrors` array.
+The December 20 snapshot gave the same result, but its mode remains unknown.
+The separate **Streaming alone** case uses a synthetic stream path and
+account label. The local check established neither. Every positive mirror
+row still needs comparison with a confirmed active mirror.
 Neither probe currently adds these rows to `syncedFolders`. Even a synthetic
 row with `eligible` set must leave capture unchanged.
 
