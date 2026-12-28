@@ -428,6 +428,34 @@ class SshKeys(unittest.TestCase):
 
 
 class DockerVolumes(unittest.TestCase):
+    def test_only_a_missing_docker_command_is_skipped_without_a_warning(self):
+        for error in (
+            FileNotFoundError(),
+            PermissionError(),
+            subprocess.TimeoutExpired("docker", 1),
+            1,
+            127,
+        ):
+            for listing in (True, False):
+                with self.subTest(error=error, listing=listing):
+                    m = Machine(self)
+                    m.run = extras.run_command
+                    result = (
+                        {"return_value": subprocess.CompletedProcess([], error, "")}
+                        if isinstance(error, int)
+                        else {"side_effect": error}
+                    )
+                    with patch.object(subprocess, "run", **result):
+                        bad = m.backup(only=("docker-volumes",), list_only=listing)
+                    item = m.items()["docker-volumes"]
+                    if isinstance(error, FileNotFoundError):
+                        self.assertEqual(bad, [])
+                        self.assertEqual(item["Status"], "skipped")
+                        self.assertIn("not installed", item["Note"])
+                    else:
+                        self.assertEqual(bad, ["docker-volumes"])
+                        self.assertEqual(item["Status"], "NOT RUN")
+
     def test_archives_each_named_volume_and_skips_anonymous_ones(self):
         m = Machine(self)
         m.docker_up = True
