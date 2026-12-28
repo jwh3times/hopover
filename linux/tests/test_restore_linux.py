@@ -945,15 +945,33 @@ class DockerVolumesTests(UnpackedCopyCase):
             (folder / f"{v}.tgz").write_bytes(b"volume")
         ctx = self.ctx(root)
         ctx.tool = lambda name: name == "docker"
-        self.waits, self.ran = [], []
+        self.waits, self.ran, self.inspected = [], [], []
 
         def query(cmd, cwd=None, timeout=None):
             self.waits.append(timeout)
+            if cmd[1:3] == ["volume", "inspect"]:
+                self.inspected.append(cmd[-1])
+                return restore_linux.Proc(0, getattr(self, "owner", ""))
             code = info if cmd[1] == "info" else volumes
-            return restore_linux.Proc(code, "" if code or cmd[1] == "info" else "here\n")
+            names = "here\n" + ("new\n" if getattr(self, "owner", "") else "")
+            return restore_linux.Proc(code, "" if code or cmd[1] == "info" else names)
 
         def run(cmd, **kw):
-            self.ran.append(cmd[1:4])
+            self.ran.append(cmd[1:])
+            if cmd[1:3] in (["volume", "create"], ["volume", "rm"]):
+                self.waits.append(kw.get("timeout"))
+                if cmd[2] == "create":
+                    if getattr(self, "create_fails", False):
+                        return restore_linux.Proc(restore_linux.NO_ANSWER, "")
+                    self.owner = cmd[4].partition("=")[2] if "--label" in cmd else ""
+                    if getattr(self, "lost_race", False):
+                        self.owner = "another-client"
+                elif getattr(self, "cleanup_fails", False):
+                    return restore_linux.Proc(1, "")
+                else:
+                    self.owner = ""
+            if cmd[1] == "run" and getattr(self, "run_fails", False):
+                return restore_linux.Proc(restore_linux.NO_ANSWER, "")
             return restore_linux.Proc(0, "")
 
         ctx.run.query, ctx.run.run = query, run
@@ -962,9 +980,69 @@ class DockerVolumesTests(UnpackedCopyCase):
     def test_restores_only_the_volumes_not_here_yet(self):
         ctx, status = self.restore()
         self.assertEqual(status, "restored 1 of 2")
-        self.assertEqual(self.ran[0], ["volume", "create", "new"])
+        self.assertEqual(self.ran[0][:3], ["volume", "create", "--label"])
+        self.assertEqual(self.ran[0][-1], "new")
+        self.assertEqual(self.inspected, ["new"])
+        self.assertEqual(set(self.waits), {restore_linux.DOCKER_SECONDS})
         self.assertEqual(len(self.ran), 2)
         self.assertEqual(self.codes(ctx), [])
+
+    def test_a_stuck_create_never_runs_tar_and_names_the_unrestored_volume(self):
+        self.create_fails = True
+        ctx, status = self.restore()
+        self.assertIn("failed: new", status)
+        self.assertEqual(self.codes(ctx), ["todo-docker-failed"])
+        self.assertEqual(ctx.items[0]["details"], {"names": ["new"]})
+        self.assertEqual(len(self.ran), 1)
+        self.assertEqual(self.inspected, ["new"])
+        self.assertEqual(set(self.waits), {restore_linux.DOCKER_SECONDS})
+
+    def test_no_fill_or_cleanup_when_another_client_created_the_volume_first(self):
+        self.lost_race = True
+        ctx, status = self.restore()
+        self.assertIn("failed: new", status)
+        self.assertEqual(self.codes(ctx), ["todo-docker-failed"])
+        self.assertEqual(len(self.ran), 1)
+
+    def test_restore_runner_limits_create_and_monitors_volume_transfers(self):
+        runner = restore_linux.Runner(SimpleNamespace(is_root=False), dry=False)
+        with (
+            mock.patch.object(
+                restore_linux.subprocess,
+                "run",
+                side_effect=restore_linux.subprocess.TimeoutExpired("docker", 1),
+            ) as run,
+            mock.patch.object(restore_linux, "run_volume", return_value=0) as transfer,
+        ):
+            result = runner.run(["docker", "volume", "create", "new"], timeout=1)
+            self.assertEqual(result.code, restore_linux.NO_ANSWER)
+            self.assertEqual(run.call_args.kwargs["timeout"], 1)
+            runner.run(["docker", "run", "--rm"])
+            transfer.assert_called_once_with(["docker", "run", "--rm"])
+
+    def test_failed_fill_removes_only_the_new_volume_and_retries_after_an_outage(self):
+        self.run_fails = self.cleanup_fails = True
+        ctx, status = self.restore()
+        self.assertIn("failed: new", status)
+        self.assertEqual(self.ran[-1], ["volume", "rm", "new"])
+        self.assertEqual(set(self.waits), {restore_linux.DOCKER_SECONDS})
+        self.run_fails = self.cleanup_fails = False
+        self.ran.clear()
+        self.assertEqual(restore_linux.step_docker_volumes(ctx), "restored 1 of 2")
+        self.assertEqual(self.ran[0], ["volume", "rm", "new"])
+        self.assertEqual(self.ran[-1][0], "run")
+        self.ran.clear()
+        self.assertEqual(restore_linux.step_docker_volumes(ctx), "restored 0 of 2")
+        self.assertEqual(self.ran, [])
+
+    def test_a_volume_replaced_after_a_failed_restore_is_left_alone(self):
+        self.run_fails = self.cleanup_fails = True
+        ctx, status = self.restore()
+        self.assertIn("failed: new", status)
+        self.owner = "another-attempt"
+        self.ran.clear()
+        self.assertEqual(restore_linux.step_docker_volumes(ctx), "restored 0 of 2")
+        self.assertEqual(self.ran, [])
 
     def test_puts_them_on_the_to_do_list_when_docker_gives_no_answer_or_no_list(self):
         # Without the list, a volume already here would be restored over.

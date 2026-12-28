@@ -527,7 +527,9 @@ It asks for the password again (Enter for an unprotected Backup; pipe it in from
 | `codex` | Codex config |
 | `docker-volumes` | Docker named volumes from the extras archive |
 
-On Linux, archiving a Docker volume can take as long as it needs while Docker still answers. On both systems Hopover names any volume it couldn't archive. Only a completed archive gets the `.tgz` extension that Restore looks for.
+On Windows and Linux, archiving or restoring a Docker volume can take as long as it needs while Docker still answers. Hopover checks Docker every 30 seconds and gives it 30 seconds to create a volume. It names any volume it couldn't archive or restore. Only a completed archive gets the `.tgz` extension that Restore looks for.
+
+If Docker stops responding during a restore, restart Docker and restore again. Hopover removes a volume it couldn't fill and retries it on the next Restore. If Docker was unavailable for cleanup, Hopover checks the volume's label against a pending record beside your Options before removing it. It leaves other volumes alone.
 
 **How apps are chosen.** Each catalog entry lists install methods. The first one that works on the running distro wins, after ranking them by `linux.prefer`:
 

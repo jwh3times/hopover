@@ -423,6 +423,7 @@ class Runner:
         show=True,
         label=None,
         stdin=None,
+        timeout=None,
     ):
         """Run cmd (a list, or a string for bash -c). root: via sudo unless already root.
         change=False marks a read-only command that also runs in a dry run. label: what to print
@@ -444,15 +445,20 @@ class Runner:
         if show:
             print(color("90", f"  $ {prefix}{shown}"))
         try:
+            if argv[:2] == ["docker", "run"]:
+                return Proc(run_volume(argv), "")
             p = subprocess.run(
                 argv,
                 env=run_env,
+                timeout=timeout,
                 cwd=cwd,
                 text=True,
                 input=stdin,
                 stdout=subprocess.PIPE if capture else None,
                 stderr=subprocess.STDOUT if capture else None,
             )
+        except subprocess.TimeoutExpired:
+            return Proc(NO_ANSWER, "")
         except FileNotFoundError as e:
             return Proc(127, str(e))
         return Proc(p.returncode, p.stdout or "")
@@ -2145,6 +2151,74 @@ def volume_archives(root):
     return sorted(p for p in folder.glob("*.tgz") if not p.is_symlink() and p.is_file())
 
 
+def restore_volume(ctx, archive, existing):
+    """Skip existing volumes unless both a local pending record and Docker's label prove
+    ownership of an unfinished one. Docker create succeeds even when another client got there first."""
+    name = archive.stem
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name):
+        return False
+    pending = options_path().parent / "docker-pending" / f"volume-{name}.txt"
+
+    def owner():
+        answer = ctx.run.query(
+            ["docker", "volume", "inspect", "--format", "{{.Labels.hopover_restore}}", name],
+            timeout=DOCKER_SECONDS,
+        )
+        return answer.out.strip() if answer.code == 0 else None
+
+    def remove():
+        return ctx.run.run(["docker", "volume", "rm", name], timeout=DOCKER_SECONDS).code == 0
+
+    if existing:
+        if not pending.is_file() or ctx.run.dry:
+            return None
+        label = owner()
+        if label is None:
+            return False
+        if not label or label != pending.read_text(encoding="ascii"):
+            return None
+        if not remove():
+            return False
+
+    token = uuid.uuid4().hex
+    if not ctx.run.dry:
+        pending.parent.mkdir(parents=True, exist_ok=True)
+        pending.write_text(token, encoding="ascii")
+    created = ctx.run.run(
+        ["docker", "volume", "create", "--label", f"hopover_restore={token}", name],
+        timeout=DOCKER_SECONDS,
+    )
+    if not ctx.run.dry and owner() != token:
+        return False
+    if (
+        created.code == 0
+        and ctx.run.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "-v",
+                f"{name}:/data",
+                "-v",
+                f"{archive.parent}:/backup:ro",
+                "alpine",
+                "tar",
+                "xzf",
+                f"/backup/{archive.name}",
+                "-C",
+                "/data",
+            ]
+        ).code
+        == 0
+    ):
+        if not ctx.run.dry:
+            pending.unlink()
+        return True
+    if owner() == token and remove():
+        pending.unlink()
+    return False
+
+
 def step_docker_volumes(ctx):
     root = find_extras(ctx)
     if not root:
@@ -2171,32 +2245,24 @@ def step_docker_volumes(ctx):
         return "skipped: Docker didn't answer; restart it, then restore again"
     have = set(listed.out.split())
     n = 0
+    failed = []
     for t in tgz:
         v = t.name[:-4]
-        if not ctx.planned("docker-volumes", v) or v in have:
+        if not ctx.planned("docker-volumes", v):
             continue
-        ctx.run.run(["docker", "volume", "create", v])
-        if (
-            ctx.run.run(
-                [
-                    "docker",
-                    "run",
-                    "--rm",
-                    "-v",
-                    f"{v}:/data",
-                    "-v",
-                    f"{t.parent}:/backup:ro",
-                    "alpine",
-                    "tar",
-                    "xzf",
-                    f"/backup/{t.name}",
-                    "-C",
-                    "/data",
-                ]
-            ).code
-            == 0
-        ):
+        restored = restore_volume(ctx, t, v in have)
+        if restored:
             n += 1
+        elif restored is False:
+            failed.append(v)
+    if failed:
+        names = ", ".join(failed)
+        ctx.todo(
+            "todo-docker-failed",
+            {"names": failed},
+            f"Check Docker and restore again for these volumes: {names}.",
+        )
+        return f"restored {n} of {len(tgz)}; failed: {names}"
     return f"restored {n} of {len(tgz)}"
 
 

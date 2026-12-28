@@ -447,9 +447,14 @@ function Join-ProcessArguments([string[]]$Arguments) {
 
 # Asks Docker something and waits only so long: with Docker Desktop open but its engine stuck, the
 # client waits for ever. Returns the State, 'ok', 'failed' (it ended with an error), 'missing' (no
-# docker command) or 'no-answer', and what it printed, as Lines, only when it's 'ok'. For questions
-# only: a docker run that archives or restores a volume takes as long as the volume needs.
+# docker command) or 'no-answer', and what it printed, as Lines, only when it's 'ok'. A docker run
+# can take as long as the volume needs while the engine still answers.
 function Invoke-Docker([string[]]$Arguments, [string]$Docker = 'docker', [int]$Seconds = 30) {
+    $container = $null
+    if ($Arguments[0] -eq 'run') {
+        $container = 'hopover-' + [guid]::NewGuid().ToString('N')
+        $Arguments = @('run', '--name', $container) + $Arguments[1..($Arguments.Count - 1)]
+    }
     $command = Get-Command $Docker -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $command) { return [pscustomobject]@{ State = 'missing'; Lines = @() } }
     $start = New-Object System.Diagnostics.ProcessStartInfo
@@ -469,7 +474,12 @@ function Invoke-Docker([string[]]$Arguments, [string]$Docker = 'docker', [int]$S
         $output = $process.StandardOutput.ReadToEndAsync()
         $null = $process.StandardError.ReadToEndAsync()
         # A process the client started can hold its output open after it ends, so wait for both.
-        $answered = $process.WaitForExit($Seconds * 1000) -and $output.Wait([math]::Max(1000, $Seconds * 1000 - $clock.ElapsedMilliseconds))
+        while (-not $process.WaitForExit($Seconds * 1000)) {
+            if (-not $container) { break }
+            $probe = Invoke-Docker 'info' -Docker $Docker -Seconds $Seconds
+            if ($probe.State -ne 'ok') { break }
+        }
+        $answered = $process.HasExited -and $output.Wait([math]::Max(1000, $Seconds * 1000 - $clock.ElapsedMilliseconds))
         if (-not $answered) {
             # With what it started, which Process.Kill leaves behind in Windows PowerShell 5.1. Not
             # with &, which would leave taskkill's exit code for a caller to take as the script's.
@@ -479,6 +489,7 @@ function Invoke-Docker([string[]]$Arguments, [string]$Docker = 'docker', [int]$S
             $kill.RedirectStandardOutput = $true
             $kill.RedirectStandardError = $true
             [System.Diagnostics.Process]::Start($kill).WaitForExit()
+            if ($container) { $null = Invoke-Docker 'rm', '-f', $container -Docker $Docker -Seconds $Seconds }
             return [pscustomobject]@{ State = 'no-answer'; Lines = @() }
         }
         if ($process.ExitCode -ne 0) { return [pscustomobject]@{ State = 'failed'; Lines = @() } }

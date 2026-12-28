@@ -881,6 +881,7 @@ const MSG = {
   'todo-codex': () => 'Codex: sign in, and reinstall your skills.',
   'todo-app-data-waiting': d => `Install the apps these belong to (or open them once)${d.finish ? '' : ', then restore again'}: ${(d.items || []).join(', ')}.`,
   'todo-open-terminal': d => `Open Windows Terminal once, so it makes its settings folder for yours to go in${d.finish ? '' : ', then restore again'}.`,
+  'todo-docker-failed': d => `Check Docker${d.finish ? '' : ' and restore again'} to put back these volumes: ${d.names.join(', ')}.`,
   'todo-docker-no-answer': d => `Docker isn't answering. Wait until it's running, or restart it${d.finish ? '' : ', then restore again'}, so Hopover can put back your ${d.volumes === 1 ? 'Docker volume' : `${d.volumes} Docker volumes`}.`,
   'todo-start-docker': d => `Start Docker Desktop${d.finish ? '' : ', then restore again'}, so Hopover can put back your ${d.volumes === 1 ? 'Docker volume' : `${d.volumes} Docker volumes`}.`,
   'todo-wifi-no-adapter': d => `Get this PC's Wi-Fi working (install its adapter's driver)${d.finish ? '' : ', then restore again'}, so Hopover can add your Wi-Fi networks: ${(d.names || []).join(', ')}.`,
