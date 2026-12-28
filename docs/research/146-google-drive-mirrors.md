@@ -72,6 +72,30 @@ alongside a Computers folder, followed by the same location after switching
 modes. Test whether the two is_my_drive fields distinguish those cases and
 whether stale rows survive. Until then, neither field is a detection rule.
 
+### Repeat observation on 2026-12-28
+
+On a consented Windows build 26300 installation with Drive 135.0.1.0
+running, both shells saw the per-account preference value and one numeric
+profile with a mirror database. The Preferences window was not visible.
+The check read no synced files, account values or folder names inside a mirror.
+
+| Shell | Roots / marked My Drive | Configurations / marked My Drive | Root items | Elapsed |
+| --- | --- | --- | --- | --- |
+| Windows PowerShell 5.1 | 0 / 0 | 0 / 0 | 0 | 236 ms |
+| PowerShell 7.7.1 | 0 / 0 | 0 / 0 | 0 | 206 ms |
+
+The same in-memory method counted rows in `roots` and `root_config`,
+then rows where `is_my_drive = 1` in each and `is_root = 1` in
+`mirror_item`. The check considered at most 64 immediate metadata
+directories and four numeric profiles. It skipped redirected database
+files and applied the 16 MiB cap per file. Times exclude shell startup
+and compilation. These single samples do not establish probe deadlines.
+
+The roots database again had a nonempty write-ahead log. An empty main
+file snapshot can miss current changes. Keep the empty fixture result.
+The observations cannot establish account continuity or distinguish an
+active mirror from a Computers folder, a paused client or an abandoned root.
+
 ## What stock Windows can resolve
 
 [Windows PowerShell 5.1](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/add-type?view=powershell-5.1)
@@ -127,7 +151,7 @@ repeats within a case. The aliases case represents the result *after* resolving
 two aliases to one directory. The conflicting owners case keeps both rows
 for diagnosis. Owner letters are synthetic and local to one case.
 
-The empty snapshot case records the limit of the December 20 observation.
+The empty snapshot case records the limit of both December observations.
 It yields the same empty array as the no-client case for different reasons.
 Only the snapshot case is based on a local observation. Every positive row
 still needs comparison with independent evidence from a signed-in client.
