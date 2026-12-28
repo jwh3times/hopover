@@ -1,0 +1,180 @@
+{
+  "cases": [
+    {
+      "name": "No client",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": []
+      }
+    },
+    {
+      "name": "Observed empty snapshot, client mode unconfirmed",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": []
+      }
+    },
+    {
+      "name": "Default and custom roots for different accounts",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<default>","ownerKey":"A","kind":"my-drive","state":"active","locationVerified":true,"eligible":true,"upload":"unknown","reason":null},
+          {"path":"<custom>","ownerKey":"B","kind":"my-drive","state":"active","locationVerified":true,"eligible":true,"upload":"unknown","reason":null}
+        ]
+      }
+    },
+    {
+      "name": "One account alongside Computers",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<default>","ownerKey":"A","kind":"my-drive","state":"active","locationVerified":true,"eligible":true,"upload":"unknown","reason":null},
+          {"path":"<computers>","ownerKey":"A","kind":"computers","state":"active","locationVerified":false,"eligible":false,"upload":"unknown","reason":"not-my-drive"}
+        ]
+      }
+    },
+    {
+      "name": "Two aliases resolved to one root",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<mounted>","ownerKey":"A","kind":"my-drive","state":"active","locationVerified":true,"eligible":true,"upload":"unknown","reason":null}
+        ]
+      }
+    },
+    {
+      "name": "Conflicting owners at the same root",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<custom>","ownerKey":"A","kind":"my-drive","state":"active","locationVerified":false,"eligible":false,"upload":"unknown","reason":"ambiguous-owner"},
+          {"path":"<custom>","ownerKey":"B","kind":"my-drive","state":"active","locationVerified":false,"eligible":false,"upload":"unknown","reason":"ambiguous-owner"}
+        ]
+      }
+    },
+    {
+      "name": "Streaming alone",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<stream>","ownerKey":"A","kind":"stream","state":"active","locationVerified":false,"eligible":false,"upload":"unknown","reason":"streaming"}
+        ]
+      }
+    },
+    {
+      "name": "Old root retained after switch to streaming",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<default>","ownerKey":"A","kind":"my-drive","state":"stale","locationVerified":false,"eligible":false,"upload":"unknown","reason":"mode-changed"},
+          {"path":"<stream>","ownerKey":"A","kind":"stream","state":"active","locationVerified":false,"eligible":false,"upload":"unknown","reason":"streaming"}
+        ]
+      }
+    },
+    {
+      "name": "My Drive paused",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<default>","ownerKey":"A","kind":"my-drive","state":"paused","locationVerified":true,"eligible":false,"upload":"unknown","reason":"paused"}
+        ]
+      }
+    },
+    {
+      "name": "My Drive disconnected",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<default>","ownerKey":"A","kind":"my-drive","state":"disconnected","locationVerified":false,"eligible":false,"upload":"unknown","reason":"disconnected"}
+        ]
+      }
+    },
+    {
+      "name": "My Drive signed-out",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<default>","ownerKey":null,"kind":"my-drive","state":"signed-out","locationVerified":false,"eligible":false,"upload":"unknown","reason":"signed-out"}
+        ]
+      }
+    },
+    {
+      "name": "My Drive stale",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<default>","ownerKey":"A","kind":"my-drive","state":"stale","locationVerified":false,"eligible":false,"upload":"unknown","reason":"stale"}
+        ]
+      }
+    },
+    {
+      "name": "Independent account with locked",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<custom>","ownerKey":"A","kind":"my-drive","state":"active","locationVerified":true,"eligible":true,"upload":"unknown","reason":null},
+          {"path":null,"ownerKey":"B","kind":"unknown","state":"unknown","locationVerified":false,"eligible":false,"upload":"unknown","reason":"locked"}
+        ]
+      }
+    },
+    {
+      "name": "Independent account with unknown-layout",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<custom>","ownerKey":"A","kind":"my-drive","state":"active","locationVerified":true,"eligible":true,"upload":"unknown","reason":null},
+          {"path":null,"ownerKey":"B","kind":"unknown","state":"unknown","locationVerified":false,"eligible":false,"upload":"unknown","reason":"unknown-layout"}
+        ]
+      }
+    },
+    {
+      "name": "Independent account with unavailable-volume",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<custom>","ownerKey":"A","kind":"my-drive","state":"active","locationVerified":true,"eligible":true,"upload":"unknown","reason":null},
+          {"path":null,"ownerKey":"B","kind":"unknown","state":"unknown","locationVerified":false,"eligible":false,"upload":"unknown","reason":"unavailable-volume"}
+        ]
+      }
+    },
+    {
+      "name": "Independent account with timeout",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<custom>","ownerKey":"A","kind":"my-drive","state":"active","locationVerified":true,"eligible":true,"upload":"unknown","reason":null},
+          {"path":null,"ownerKey":"B","kind":"unknown","state":"unknown","locationVerified":false,"eligible":false,"upload":"unknown","reason":"timeout"}
+        ]
+      }
+    },
+    {
+      "name": "Independent account with unresolved-redirect",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<custom>","ownerKey":"A","kind":"my-drive","state":"active","locationVerified":true,"eligible":true,"upload":"unknown","reason":null},
+          {"path":null,"ownerKey":"B","kind":"unknown","state":"unknown","locationVerified":false,"eligible":false,"upload":"unknown","reason":"unresolved-redirect"}
+        ]
+      }
+    },
+    {
+      "name": "Known upload failure",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<default>","ownerKey":"A","kind":"my-drive","state":"active","locationVerified":true,"eligible":false,"upload":"failed","reason":"upload-failed"}
+        ]
+      }
+    },
+    {
+      "name": "Evidence for one completed upload",
+      "probe": {
+        "drives": [], "syncedFolders": [],
+        "googleDriveMirrors": [
+          {"path":"<default>","ownerKey":"A","kind":"my-drive","state":"active","locationVerified":true,"eligible":true,"upload":"complete","reason":null}
+        ]
+      }
+    }
+  ]
+}
