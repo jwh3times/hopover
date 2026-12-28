@@ -68,8 +68,9 @@ A user's exports and `config.json` live in `data\`, which is usually a separate 
 
 ## Commands
 
-CI runs these checks on every pull request. Run the two PowerShell suites one after the other.
-Concurrent runs can start `Restore.ps1` in the same second and compete for the same transcript.
+CI runs these checks on every pull request. On branches where `Restore.ps1` names its log
+by the second without a unique suffix, run the two PowerShell suites one after the other.
+Concurrent runs can otherwise compete for the same transcript.
 
 ```bash
 powershell -NoProfile -File tests/Invoke-PowerShellChecks.ps1   # parse, PSScriptAnalyzer, Pester in 5.1 (Backup.Tests.ps1 needs uv)
