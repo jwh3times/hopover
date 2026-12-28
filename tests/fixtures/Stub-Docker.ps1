@@ -27,8 +27,8 @@ switch ($args[0]) {
             'inspect' { if (Test-Path -LiteralPath $state) { [IO.File]::ReadAllText($state) } else { exit 1 } }
             'rm' { if (Test-Path -LiteralPath $state) { Remove-Item -LiteralPath $state } }
             default {
-                if ($mode -ne 'transfer') { 'empty'; 'cache'; ('a' * 64); 'missing' }
-                'data'
+                if ($mode -eq 'transfer') { 'data' }
+                else { 'empty'; 'cache'; ('a' * 64); 'data'; 'missing' }
             }
         }
     }
