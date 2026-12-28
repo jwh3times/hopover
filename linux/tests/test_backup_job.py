@@ -825,6 +825,43 @@ class MakesTheBackup(NeedsSevenZip):
         self.assertEqual((events[-1]["code"], events[-1]["ok"]), ("backup-made", True))
         self.assertEqual(events[-1]["details"]["copies"], [made.path, copy])
 
+    def test_ended_copy_keeps_the_packed_backup_readable_and_only_removes_its_own_files(self):
+        m = Machine(self)
+        m.copy.mkdir()
+        made = m.back_up(steps=[], copy_to=m.copy)
+        jobs.write_job(
+            m.jobs,
+            {
+                "id": jobs.new_job_id(),
+                "kind": "backup",
+                "destination": str(m.dest),
+                "name": "Test PC",
+            },
+        )
+        # Replay through writing the copy, before its test has passed.
+        before = []
+        for event in m.event_list():
+            if event["type"] == "step-finished" and event.get("step") == "copy":
+                break
+            before.append(json.dumps(event) + "\n")
+        # Once the copy has passed its test it stays too.
+        m.events.write_text("".join(before) + json.dumps(event) + "\n", encoding="utf-8")
+        self.assertTrue(jobs.close_ended_job(m.jobs, "job-interrupted"))
+        self.assertTrue((m.copy / "Test PC.hopover.7z").exists())
+        self.assertEqual(m.event_list()[-1]["details"], {"path": made.path})
+
+        m.events.write_text("".join(before), encoding="utf-8")
+        other = m.copy / "Test PC.hopover.7z.002"
+        other.write_text("mine")
+        self.assertTrue(jobs.close_ended_job(m.jobs, "job-ended", {"exitCode": 9}))
+        self.assertFalse((m.copy / "Test PC.hopover.7z").exists())
+        self.assertEqual(other.read_text(), "mine")
+        self.assertEqual(
+            m.event_list()[-1]["details"],
+            {"path": made.path, "copyTo": str(m.copy), "exitCode": 9},
+        )
+        self.assertEqual(backup.test_backup(made.path, PASSWORD, SEVEN_ZIP).result, "ok")
+
     def test_neither_place_s_files_go_into_the_other_s_hopover_folder(self):
         # A release copy that is backed up into: its own save folder isn't part of the tool.
         for inside in ("dest", "copy"):

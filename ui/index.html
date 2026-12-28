@@ -694,10 +694,14 @@ const MSG = {
   'start-here-failed': d => `Couldn't write ${d.path} beside the Backup (${d.reason}). The Backup is fine: on the new PC, open Hopover and choose Restore.`,
   // how a job ended without finishing
   // (the page adds the job's kind to their details)
-  'job-stopped': d => d.kind === 'restore' ? 'Stopped. What it had restored so far stays, and restoring again carries on from there: every step is safe to run again.'
+  'backup-kept': d => `The Backup is saved at ${d.path}.` + (d.copyTo ? ` The second copy in ${d.copyTo} wasn't made.` : ''),
+  'job-stopped': d => d.kind === 'backup' && d.path ? 'Stopped. ' + t('backup-kept', d)
+    : d.kind === 'restore' ? 'Stopped. What it had restored so far stays, and restoring again carries on from there: every step is safe to run again.'
     : `Stopped${d.kind === 'backup' ? '. No Backup was made, and' : ', and'} what it had done so far was removed.`,
-  'job-ended': d => `The ${t('kind-' + d.kind)} ended unexpectedly (exit code ${d.exitCode})${d.kind === 'backup' ? ', so no Backup was made' : ''}. Hopover's window shows why.`,
-  'job-interrupted': d => `Hopover was closed while this was running, so it stopped${d.kind === 'backup' ? '. No Backup was made, unless it had finished packing it' : ''}.`,
+  'job-ended': d => `The ${t('kind-' + d.kind)} ended unexpectedly (exit code ${d.exitCode}). ` +
+    (d.kind === 'backup' ? (d.path ? t('backup-kept', d) + ' ' : 'No Backup was made. ') : '') + "Hopover's window shows why.",
+  'job-interrupted': d => 'Hopover was closed while this was running, so it stopped.' +
+    (d.kind === 'backup' ? (d.path ? ' ' + t('backup-kept', d) : ' No Backup was made, unless it had finished packing it.') : ''),
   // the API's refusals
   'job-running': () => 'Hopover is already doing something. Wait for it to finish, or stop it first.',
   'name-missing': () => 'Give the Backup a name.',
@@ -737,7 +741,9 @@ const MSG = {
   'last-job': d => `Last ${t('kind-' + d.kind)}, "${d.name}": ${{ finished: 'finished', failed: 'didn\'t finish', stopped: 'stopped', restart: 'waiting for Windows to restart' }[d.status] || d.status}.`,
   'working': d => `Working… ${d.percent}%. You can close this tab; opening Hopover again comes back here.`,
   'stop-title': d => `Stop the ${t('kind-' + d.kind)}?`,
-  'stop-text': d => d.kind === 'restore' ? 'What Hopover has restored so far stays. You can restore again afterwards, and it carries on.'
+  'stop-text': d => d.kind === 'backup' && d.path ? `The Backup is saved at ${d.path}.` +
+    (d.copyTo ? ` Stopping now cancels the second copy in ${d.copyTo}.` : '')
+    : d.kind === 'restore' ? 'What Hopover has restored so far stays. You can restore again afterwards, and it carries on.'
     : `${d.kind === 'backup' ? 'The Backup won\'t be made, and what' : 'What'} Hopover has done so far is removed. You can start again afterwards.`,
   'docker-size-unknown': d => `The space estimate leaves out ${d.count} Docker volume${d.count === 1 ? '' : 's'} of unknown size. The Backup may need more space.`,
   'docker-estimate-unavailable': () => 'The space estimate may leave out Docker volumes. Choose Look again to retry the scan.',
@@ -1696,14 +1702,18 @@ function followJob(job, from) {
   renderHome(el('h2', {}, `${kindText(job.kind)}: ${job.name}`), intro, status, el('div', { class: 'bar' }, bar), list, result, buttons);
   // Every message gets the job's kind with its details, so a job-* message can say what didn't happen.
   const say = e => t(e.code, { ...(e.details || {}), kind: job.kind });
+  const stopText = el('p');
 
   const draw = () => {
     const steps = new Map(), notes = [], files = [];
-    let percent = 0, end = null, start = null;
+    let percent = 0, end = null, start = null, packed = null;
     for (const e of events) {
       if (e.type === 'job-started') start = e;
       else if (e.type === 'step-started') steps.set(e.step, { step: e.step, done: false });
-      else if (e.type === 'step-finished') steps.set(e.step, { step: e.step, done: true, ok: e.ok !== false });
+      else if (e.type === 'step-finished') {
+        steps.set(e.step, { step: e.step, done: true, ok: e.ok !== false });
+        if (e.step === 'pack' && e.ok) packed = e.details;
+      }
       else if (e.type === 'percent') percent = e.percent;
       // The restart a step asked for is said once, by how the job ended.
       else if (e.type === 'message' && e.code !== 'restore-restart-needed') notes.push(e);
@@ -1714,6 +1724,8 @@ function followJob(job, from) {
     bar.style.width = percent + '%';
     const running = current.status === 'running';
     intro.textContent = start ? say(start) : '';
+    // Packing can finish while the Stop question is open.
+    stopText.textContent = t('stop-text', { kind: job.kind, path: packed?.path, copyTo: !steps.get('copy')?.done && packed?.copyTo });
     status.textContent = running ? t('working', { percent }) : '';
     list.replaceChildren(
       ...[...steps.values()].map(s => el('li', {},
@@ -1752,7 +1764,7 @@ function followJob(job, from) {
       catch (e) { toast(e.message, true); stop.disabled = false; }
     } }, 'Stop it');
     box = modal(t('stop-title', { kind: job.kind }), null, el('div', {},
-      el('p', {}, t('stop-text', { kind: job.kind })),
+      stopText,
       el('div', { class: 'buttons' }, stop, el('button', { class: 'btn', onclick: () => box.remove() }, 'Keep going'))));
   };
 

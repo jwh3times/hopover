@@ -3,7 +3,8 @@
 # it does: "finishes" makes a pretend Backup file (and its copy, given -CopyTo) and ends;
 # "copy-fails" makes it and ends with its copy failed (copy-failed); "waits" leaves a staging file and a
 # part-written Backup behind, then waits to be stopped; "packed" finishes the Backup but waits
-# before saying so; "torn" leaves an event line half written; "slow" writes one in two halves,
+# before saying so; "copying" waits with an unfinished split copy; "torn" leaves an event line
+# half written; "slow" writes one in two halves,
 # seconds apart. Each records what it was given in
 # received.json beside its event log, so tests can see the password came on standard input only.
 
@@ -40,6 +41,18 @@ if ($env:HOPOVER_STUB -eq 'waits') {
     Set-Content -LiteralPath (Join-Path $Destination "$Name.hopover.7z") -Value 'half written' -Encoding ASCII
 }
 Add-JobEvent -Path $EventLog -Type 'step-started' -Step 'catalog'
+if ($env:HOPOVER_STUB -eq 'copying') {
+    foreach ($piece in '001', '002') { [IO.File]::WriteAllText((Join-Path $Destination "$Name.hopover.7z.$piece"), 'whole') }
+    Add-JobEvent -Path $EventLog -Type 'step-finished' -Step 'pack' -Ok $true -Details @{ path = (Join-Path $Destination "$Name.hopover.7z.001"); copyTo = $CopyTo }
+    Add-JobEvent -Path $EventLog -Type 'step-started' -Step 'copy'
+    New-Item -ItemType Directory -Path $CopyTo | Out-Null
+    foreach ($piece in '001', '002') {
+        $leaf = "$Name.hopover.7z.$piece"
+        [IO.File]::WriteAllText((Join-Path $CopyTo $leaf), 'copying')
+        Add-JobEvent -Path $EventLog -Type 'copy-created' -Details @{ name = $leaf; madeFolder = $true }
+    }
+    while ($true) { Start-Sleep -Milliseconds 200 }
+}
 if ($env:HOPOVER_STUB -eq 'packed') {
     # The Backup is complete, but the job hasn't said it finished yet.
     Set-Content -LiteralPath (Join-Path $Destination "$Name.hopover.7z") -Value 'a whole Backup' -Encoding ASCII

@@ -606,19 +606,29 @@ def copy_file(source, to, on_created):
         os.utime(to, ns=(st.st_atime_ns, st.st_mtime_ns))
 
 
-def copy_backup(files, destination, password=None, seven_zip=None):
+def copy_backup(files, destination, password=None, seven_zip=None, on_created=None):
     """Copies a Backup's files (every piece of a split one) into a second folder, made if missing,
     and tests the copy there with the password, as Copy-BackupTo in lib/Backup.ps1 does. Returns
     the path of the copy's first file. One that fails, or is stopped, is removed, with the folder
     when this made it."""
     destination = Path(os.path.abspath(destination))
-    made_folder = not destination.is_dir()
+    made_folder = False
     copied, done = [], False
+
+    def created(to):
+        copied.append(to)
+        if on_created:
+            on_created(to.name, made_folder)
+
     try:
-        destination.mkdir(exist_ok=True)
+        if not destination.is_dir():
+            destination.mkdir()
+            made_folder = True
+            if on_created:
+                on_created("", made_folder)
         for f in files:
             to = destination / Path(f).name
-            copy_file(f, to, lambda to=to: copied.append(to))
+            copy_file(f, to, lambda to=to: created(to))
         tested = test_backup(copied[0], password, seven_zip)
         if tested.result != "ok":
             raise BackupError(f"the copy didn't pass its test ({tested.result}): {tested.message}")

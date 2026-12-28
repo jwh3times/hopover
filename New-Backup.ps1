@@ -285,7 +285,7 @@ try {
     $captured = @($known | Where-Object { $captured -contains $_ })
     $made = New-Backup -Source $staging -Destination $Destination -Name $Name -Password $password -NoEncryption:$NoEncryption `
         -NoPasswordsAndKeys:$NoPasswordsAndKeys -SplitBytes $splitBytes -Captured $captured -SevenZip $sevenZip
-    Send-Event -Type 'step-finished' -Step 'pack' -Ok $true
+    Send-Event -Type 'step-finished' -Step 'pack' -Ok $true -Details @{ path = $made.Path; copyTo = $CopyTo }
 } finally {
     # The staging folder is an unencrypted copy of everything: it must not stay behind unnoticed.
     Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
@@ -326,7 +326,10 @@ if ($CopyTo) {
     Write-Host ''
     Write-Host "== Backup: copying it to $CopyTo and testing the copy" -ForegroundColor Cyan
     Send-Event -Type 'step-started' -Step 'copy'
-    $copied = Copy-BackupTo -Files @($made.Files) -Destination $CopyTo -Password $(if ($made.Encrypted) { $password }) -SevenZip $sevenZip -Damage:$DamageCopy
+    $copied = Copy-BackupTo -Files @($made.Files) -Destination $CopyTo -Password $(if ($made.Encrypted) { $password }) -SevenZip $sevenZip -Damage:$DamageCopy -OnCreated {
+        param($Leaf, $MadeFolder)
+        Send-Event -Type 'copy-created' -Details @{ name = $Leaf; madeFolder = $MadeFolder }
+    }
     Send-Event -Type 'step-finished' -Step 'copy' -Ok ([bool]$copied.Ok)
     if ($copied.Ok) {
         Save-ToolBeside $CopyTo
