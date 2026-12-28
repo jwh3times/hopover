@@ -427,14 +427,14 @@ List the steps with `-List`, which also names the group each one belongs to ([ca
 | `wifi` | both | Wi-Fi networks with their keys (only a Backup that includes passwords and keys carries them), for every user of the PC; keeps a network already there, so the normal run adds only what the elevated one didn't. With no working Wi-Fi adapter yet, it adds a to-do item to finish once Wi-Fi works; a network Windows refuses goes on the to-do list |
 | `drive-letters` | elevated | Reassign drive letters by volume label |
 | `prefs` | both | Windows preferences |
-| `winget` | normal | Install apps from `winget-packages.json` |
+| `winget` | normal | Install apps from `winget-packages.json`. For a Linux Backup, Customize and Restore use each app's catalog key to find a Windows package. Apps without a match go on the to-do list with alternatives where known. |
 | `choco` | elevated | Install Chocolatey packages |
 | `your-files` | normal | Your files, into this account's own Desktop, Documents, Pictures, Music, Videos and Downloads, wherever it keeps them; never replaces a file already there, and says how many it kept |
 | `browsers` | normal | Browser bookmarks and extension lists: the old PC's main Chrome or Edge profile (`Default`) goes into that browser's main profile here when the browser is installed and closed and that profile has no bookmarks yet (a running browser is never closed, and Firefox is never imported into). Every profile's `bookmarks.html` and `extensions.html` are saved in `Documents\Bookmarks from your old PC\<Browser> - <profile>`, keeping a file already there. To-do items: bookmarks to import from that file, each profile's extensions to install again, and each browser's sync to turn on (for passwords, history and open tabs) |
 | `printers` | normal | Never installs a printer: each one from the settings export goes on the to-do list to set up again, with its driver and port, or the `\\server\name` of one connected from another PC |
 | `env-machine` / `env-user` | elevated / normal | Environment variables and PATH (the secret ones only from a Backup that holds their values; it prints their names, never the values) |
 | `hosts` | elevated | Custom hosts file lines |
-| `git-config` | normal | Git and npm config (`.npmrc` only from a Backup that holds its token) |
+| `git-config` | normal | Git and npm config (`.npmrc` only from a Backup that holds its token). For Linux sources, Git Credential Manager replaces Linux helpers. The original Git config stays beside it as `.gitconfig.linux`. Shell scripts and settings files with Linux paths are saved with a `.linux` suffix for review. |
 | `repos` | normal | Clone repos into the dev root |
 | `dev-extras` | normal | Untracked dev folders, `.env` files, uncommitted patches |
 | `dev-packages` | normal | npm, .NET, Go, Cargo, uv and PowerShell packages |
@@ -546,7 +546,7 @@ Package names are checked against the distro's repos before they're chosen, so a
 | --- | --- |
 | [catalog/app-data.json](catalog/app-data.json) | App-data folders Backup-Extras looks for, and the group of any that isn't its step's (game data is in Games) |
 | [catalog/groups.json](catalog/groups.json) | The groups of a Backup, in the page's order, and the restore steps each one owns on Windows and on Linux |
-| [catalog/linux-packages.json](catalog/linux-packages.json) | Windows app (winget id, or `choco:<id>`) to Linux install methods; Windows-only patterns; aliases |
+| [catalog/linux-packages.json](catalog/linux-packages.json) | Windows app (winget id, or `choco:<id>`) to Linux install methods; Windows-only patterns, aliases and Windows package overrides and alternatives for Linux sources |
 | [catalog/linux-repos.json](catalog/linux-repos.json) | Vendor apt/dnf repos, installer scripts and prerequisites (i386, RPM Fusion, multilib) |
 
 The Linux report lists apps that aren't in the catalog yet. To add one, give it an entry in `linux-packages.json` (the comment at the top describes every field), then check it:
