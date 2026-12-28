@@ -454,11 +454,11 @@ $ToolCopyMarker = '.hopover-copy'
 # lib\version.txt. From a clone that is what git archive gives, under the rules .gitattributes sets
 # for the zip; a clone git can't read gets no folder (an error), never a copy of its whole tree.
 # From a release copy it is every file, less its data folder (and -DataDir, when it is inside),
-# its Backups and the Hopover folders it holds. A Hopover folder already there is replaced only
+# its save folders, its Backups and the Hopover folders it holds. A Hopover folder already there is replaced only
 # when Hopover wrote it ($ToolCopyMarker) and it holds no data folder; any other is left alone.
 # The new folder is built beside the old one and swapped in once whole. Returns
 # { Written; Path; Reason }.
-function Copy-ToolFolder([string]$Destination, [string]$ToolRoot, [string]$SevenZip, [string]$DataDir) {
+function Copy-ToolFolder([string]$Destination, [string]$ToolRoot, [string]$SevenZip, [string]$DataDir, [string[]]$SaveFolders) {
     $tool = Join-Path $Destination 'Hopover'
     $from = (Resolve-Path -LiteralPath $ToolRoot).ProviderPath.TrimEnd('\')
     # Never replace the running tool, even when reached through a short 8.3 name.
@@ -485,14 +485,25 @@ function Copy-ToolFolder([string]$Destination, [string]$ToolRoot, [string]$Seven
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             [IO.Compression.ZipFile]::ExtractToDirectory($zip, $new)
         } else {
-            $skip = @()
-            if ($DataDir -and (Test-Path -LiteralPath $DataDir)) { $skip += (Resolve-Path -LiteralPath $DataDir).ProviderPath.TrimEnd('\') }
-            foreach ($top in @(Get-ChildItem -LiteralPath $from -Force)) {
-                if ($top.Name -in 'data', '.git', 'START HERE.txt' -or $top.Name -like 'Hopover' -or $top.Name -like 'Hopover.partial-*') { continue }
-                $found = if ($top.PSIsContainer) { @(Get-ChildItem -LiteralPath $top.FullName -Recurse -File -Force) } else { @($top) }
-                foreach ($f in $found) {
+            # Compare long paths and prune before descending, including the temporary copy
+            # inside a save folder. Saving in the tool root itself still copies its files.
+            $from = [IO.Path]::GetFullPath($from)
+            $skip = foreach ($folder in (@($Destination, $DataDir) + $SaveFolders)) {
+                if ($folder -and (Test-Path -LiteralPath $folder)) {
+                    [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $folder).ProviderPath).TrimEnd('\')
+                }
+            }
+            $pending = New-Object 'System.Collections.Generic.Stack[string]'
+            $pending.Push($from)
+            while ($pending.Count) {
+                $here = $pending.Pop()
+                foreach ($f in Get-ChildItem -LiteralPath $here -Force) {
+                    if ($here -eq $from -and ($f.Name -in 'data', '.git', 'START HERE.txt', 'Hopover' -or $f.Name -like 'Hopover.partial-*')) { continue }
+                    if ($f.PSIsContainer) {
+                        if ($f.FullName -notin $skip -and -not ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $pending.Push($f.FullName) }
+                        continue
+                    }
                     if ($f.Name -match '\.hopover\.7z(\.\d{3})?$') { continue }
-                    if (@($skip | Where-Object { $f.FullName.StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
                     $dst = Join-Path $new $f.FullName.Substring($from.Length + 1)
                     $dir = Split-Path -Parent $dst
                     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
