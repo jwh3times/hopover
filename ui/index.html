@@ -650,10 +650,12 @@ document.getElementById('btnSave').onclick = () => save().catch(e => toast('Save
 document.getElementById('btnRefresh').onclick = () => load(true).catch(e => toast(e.message, true));
 async function previewRestore() {
   if (!D) return;
-  const body = el('div', {}, el('div', { class: 'loading' }, 'Running Restore.ps1 -DryRun… this can take a minute.'));
+  const command = onLinux() ? 'restore_linux.py --dry-run' : 'Restore.ps1 -DryRun';
+  const body = el('div', {}, el('div', { class: 'loading' }, `Running ${command}… this can take a minute.`));
   try {
     if (planJson() !== savedSnapshot) await save();
-    modal('Preview: Restore.ps1 -DryRun', `Runs from this ${D.meta.isAdmin ? 'elevated' : 'normal'} prompt and changes nothing. Steps for the other kind of prompt are listed at the end.`, body);
+    modal(`Preview: ${command}`, onLinux() ? 'Shows what would change on this PC without installing packages or restoring files.' :
+      `Runs from this ${D.meta.isAdmin ? 'elevated' : 'normal'} prompt and changes nothing. Steps for the other kind of prompt are listed at the end.`, body);
     const text = await (await api(overQ('/api/dryrun'), { method: 'POST' })).text();
     body.replaceChildren(el('pre', { class: 'raw' }, text));
   } catch (e) { body.replaceChildren(el('div', { class: 'note' }, e.message)); toast(e.message, true); }
@@ -1102,9 +1104,9 @@ let closeCustomizeThen = null;
 function setCustomizeShown(on) {
   document.getElementById('homeView').hidden = on;
   document.getElementById('planView').style.display = on ? '' : 'none';
-  // Not the standalone page's explicit-save controls: Customize keeps choices as they're made. Nor,
-  // on Linux, Preview restore: restore_linux.py can't preview a Linux PC's Backup yet.
-  const hide = ['btnQuit', 'btnSave', 'dirty'].concat(onLinux() ? ['btnPreview'] : []);
+  // Customize keeps choices as they're made. A Linux scan has no archives to preview.
+  const hide = ['btnQuit', 'btnSave', 'dirty'].concat(onLinux() && !OPEN ? ['btnPreview'] : []);
+  if (onLinux()) document.getElementById('btnPreview').title = 'Save, then preview the Linux restore';
   for (const n of document.querySelectorAll('.plan-only')) n.hidden = !on || hide.includes(n.id);
   const back = document.getElementById('btnBack');
   back.hidden = !on;
@@ -1310,7 +1312,7 @@ function renderRestoreChoose(b) {
     el('div', { class: 'sub' }, t('choose-intro', b)),
     el('div', { class: 'form' },
       el('div', { class: 'field' }, el('label', {}, 'What comes back'), groupsSection(go, b)),
-      onLinux() ? null : el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => previewRestore() }, 'Preview restore'),
+      el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => previewRestore() }, 'Preview restore'),
         el('span', { class: 'hint' }, t('preview-restore-hint'))),
       el('div', { class: 'note' }, t('restore-admin-note')),
       msg,

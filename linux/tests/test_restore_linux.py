@@ -223,6 +223,29 @@ class UnpackedCopyCase(unittest.TestCase):
         return [i["code"] for i in ctx.items]
 
 
+class LinuxSourceTests(UnpackedCopyCase):
+    def test_ubuntu_apps_use_destination_packages_and_keep_unmapped_apps_for_the_report(self):
+        root = self.make_copy("ubuntu")
+        apps = [
+            {"apt": "firefox", "catalogKey": "Mozilla.Firefox"},
+            {"apt": "git", "catalogKey": "Git.Git"},
+            {"launcher": "GitHub.cli", "catalogKey": None},
+        ]
+        (root / "hopover.json").write_text(json.dumps({"sourceOs": "linux", "apps": apps}))
+        for family in ("dnf", "pacman"):
+            with self.subTest(family=family):
+                ctx = self.ctx(root, dry_run=True)
+                ctx.args.only = None
+                ctx.sys.family = family
+                ctx.sys.tags = {family}
+                ctx.skip["linux-packages"] = {"git.git"}
+                ctx.pm.available = lambda name: None
+                chosen = restore_linux.resolve_all(ctx, restore_linux.Catalog())
+                self.assertEqual([(c.kind, c.packages) for c in chosen], [("distro", ["firefox"])])
+                self.assertEqual(ctx.report["unmapped"], ["GitHub.cli"])
+                self.assertEqual(ctx.report["planned"], ["Git.Git"])
+
+
 class YourFilesTests(UnpackedCopyCase):
     """Your files: a Windows Backup's Documents, put into this account's XDG folders."""
 
