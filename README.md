@@ -527,6 +527,8 @@ It asks for the password again (Enter for an unprotected Backup; pipe it in from
 | `codex` | Codex config |
 | `docker-volumes` | Docker named volumes from the extras archive |
 
+On Linux, archiving a Docker volume can take as long as it needs while Docker still answers. On both systems Hopover names any volume it couldn't archive. Only a completed archive gets the `.tgz` extension that Restore looks for.
+
 **How apps are chosen.** Each catalog entry lists install methods. The first one that works on the running distro wins, after ranking them by `linux.prefer`:
 
 1. **vendor**: the vendor's own apt/dnf repo (VS Code, Docker, GitHub CLI, 1Password, Edge, Chrome, NodeSource, Microsoft .NET/PowerShell, ...), the vendor's `.deb`/`.rpm` download (Steam, Zoom, minikube, Proton, ...), the vendor's installer script (uv, rustup, Go, Deno, Claude Code, ...), or on Arch/CachyOS the AUR package of the vendor's build (with yay or paru)

@@ -99,6 +99,9 @@ Describe 'Docker volume scan' {
         $item.Status | Should -Be 'PARTIAL'
         $item.Note | Should -Be '0 of 4 named volumes; failed: empty, cache, data, missing'
         @($DockerCalls | Where-Object { $_ -match '^\d+ run ' }).Count | Should -Be 4
+        $target = ($DockerCalls | Where-Object { $_ -match '^\d+ run ' } | Select-Object -First 1) -replace '^.* -v (.*):/backup .*$', '$1'
+        $target | Should -Exist
+        @(Get-ChildItem -LiteralPath $target -File).Count | Should -Be 0
     }
     It 'stops waiting for a Docker that never answers, and says the volumes were not saved' {
         $item = Invoke-VolumeScan -Hangs 'info' -DockerSeconds 2

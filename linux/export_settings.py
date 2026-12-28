@@ -267,8 +267,10 @@ NO_ANSWER = restore_linux.NO_ANSWER
 def run_command(args):
     """Runs a command and returns its exit code and output; 127 when it isn't installed, and
     NO_ANSWER when Docker doesn't answer a question in time."""
-    asks_docker = args[0] == "docker" and args[1:2] != ["run"]
+    asks_docker = args[0] == "docker"
     try:
+        if args[:2] == ["docker", "run"]:
+            return restore_linux.run_volume(args), ""
         options = {"timeout": DOCKER_SECONDS if asks_docker else 300}
         if args[0] in PAGE_WAITS_FOR:
             options = {"timeout": 10, "errors": "replace"}

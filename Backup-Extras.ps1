@@ -389,8 +389,18 @@ if ((Test-Wanted 'docker-volumes') -and -not (Test-LeftOut 'docker-volumes' 'doc
         $vols = @($named | Where-Object { -not (Test-PlanLeavesOut $Plan 'docker-volumes' 'docker-volumes' $_) })
         $done = 0; $fail = @()
         foreach ($v in $vols) {
-            & $Docker run --rm -v "${v}:/data:ro" -v "${volDir}:/backup" alpine tar czf "/backup/$v.tgz" -C /data . 2>$null | Out-Null
-            if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath (Join-Path $volDir "$v.tgz"))) { $done++ } else { $fail += $v }
+            # Restore takes every .tgz, even after an interrupted capture.
+            $partName = [guid]::NewGuid().ToString('N') + '.part'
+            $partial = Join-Path $volDir $partName
+            try {
+                & $Docker run --rm -v "${v}:/data:ro" -v "${volDir}:/backup" alpine tar czf "/backup/$partName" -C /data . 2>$null | Out-Null
+                if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $partial -PathType Leaf)) {
+                    Move-Item -LiteralPath $partial -Destination (Join-Path $volDir "$v.tgz") -Force
+                    $done++
+                } else { $fail += $v }
+            } finally {
+                if (Test-Path -LiteralPath $partial -PathType Leaf) { Remove-Item -LiteralPath $partial -Force }
+            }
         }
         $note = "$done of $($vols.Count) named volumes" + $(if ($fail.Count) { "; failed: $($fail -join ', ')" } else { '' })
         $entries['docker-volumes'] = [pscustomobject]@{
