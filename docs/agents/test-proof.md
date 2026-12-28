@@ -76,7 +76,9 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   in the environment` from 3.13), and the restore cases then fail as if the code
   were wrong. An orphan's zombie also stays listed in `/proc` there, since no init reaps it, which
   `test_api.py`'s `still_running` allows for.
-- Repo root: `tests/*.Tests.ps1`, Pester 6. One test, by its full name (the `Describe` and `It`
+- Repo root: `tests/*.Tests.ps1`, Pester 6. Run one PowerShell edition at a time to avoid
+  transcript collisions (see [Commands](../../AGENTS.md#commands)).
+  One test, by its full name (the `Describe` and `It`
   names joined by a dot, `Split-List.drops the empty string an unset list parameter passes`):
   `pwsh -NoProfile -Command 'Import-Module Pester -RequiredVersion 6.2.0; $r = Invoke-Pester -Configuration @{Run=@{Path="<file>"; PassThru=$true}; Filter=@{FullName="<name>"}; Output=@{Verbosity="Detailed"}}; "Pester ran {0} tests" -f ($r.PassedCount + $r.FailedCount); exit $r.FailedCount'`;
   one file: the same with `FullName="*"`. The single quotes keep bash from expanding `$r`. The name
