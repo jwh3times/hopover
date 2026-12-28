@@ -945,7 +945,7 @@ class DockerVolumesTests(UnpackedCopyCase):
             (folder / f"{v}.tgz").write_bytes(b"volume")
         ctx = self.ctx(root)
         ctx.tool = lambda name: name == "docker"
-        self.waits, self.ran, self.inspected = [], [], []
+        self.waits, self.ran = [], []
 
         def query(cmd, cwd=None, timeout=None):
             self.waits.append(timeout)
@@ -974,18 +974,9 @@ class DockerVolumesTests(UnpackedCopyCase):
                 return restore_linux.Proc(restore_linux.NO_ANSWER, "")
             return restore_linux.Proc(0, "")
 
+        self.inspected = []
         ctx.run.query, ctx.run.run = query, run
         return ctx, restore_linux.step_docker_volumes(ctx)
-
-    def test_restores_only_the_volumes_not_here_yet(self):
-        ctx, status = self.restore()
-        self.assertEqual(status, "restored 1 of 2")
-        self.assertEqual(self.ran[0][:3], ["volume", "create", "--label"])
-        self.assertEqual(self.ran[0][-1], "new")
-        self.assertEqual(self.inspected, ["new"])
-        self.assertEqual(set(self.waits), {restore_linux.DOCKER_SECONDS})
-        self.assertEqual(len(self.ran), 2)
-        self.assertEqual(self.codes(ctx), [])
 
     def test_a_stuck_create_never_runs_tar_and_names_the_unrestored_volume(self):
         self.create_fails = True
@@ -1043,6 +1034,16 @@ class DockerVolumesTests(UnpackedCopyCase):
         self.ran.clear()
         self.assertEqual(restore_linux.step_docker_volumes(ctx), "restored 0 of 2")
         self.assertEqual(self.ran, [])
+
+    def test_restores_only_the_volumes_not_here_yet(self):
+        ctx, status = self.restore()
+        self.assertEqual(status, "restored 1 of 2")
+        self.assertEqual(self.ran[0][:3], ["volume", "create", "--label"])
+        self.assertEqual(self.ran[0][-1], "new")
+        self.assertEqual(self.inspected, ["new"])
+        self.assertEqual(set(self.waits), {restore_linux.DOCKER_SECONDS})
+        self.assertEqual(len(self.ran), 2)
+        self.assertEqual(self.codes(ctx), [])
 
     def test_puts_them_on_the_to_do_list_when_docker_gives_no_answer_or_no_list(self):
         # Without the list, a volume already here would be restored over.

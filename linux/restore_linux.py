@@ -2151,13 +2151,17 @@ def volume_archives(root):
     return sorted(p for p in folder.glob("*.tgz") if not p.is_symlink() and p.is_file())
 
 
+def pending_volume(name):
+    return options_path().parent / "docker-pending" / f"volume-{name}.txt"
+
+
 def restore_volume(ctx, archive, existing):
     """Skip existing volumes unless both a local pending record and Docker's label prove
     ownership of an unfinished one. Docker create succeeds even when another client got there first."""
     name = archive.stem
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name):
         return False
-    pending = options_path().parent / "docker-pending" / f"volume-{name}.txt"
+    pending = pending_volume(name)
 
     def owner():
         answer = ctx.run.query(
@@ -2170,7 +2174,7 @@ def restore_volume(ctx, archive, existing):
         return ctx.run.run(["docker", "volume", "rm", name], timeout=DOCKER_SECONDS).code == 0
 
     if existing:
-        if not pending.is_file() or ctx.run.dry:
+        if ctx.run.dry:
             return None
         label = owner()
         if label is None:
@@ -2243,14 +2247,16 @@ def step_docker_volumes(ctx):
             "Docker didn't answer: restart it, then restore again for its volumes.",
         )
         return "skipped: Docker didn't answer; restart it, then restore again"
-    have = set(listed.out.split())
+    present = set(listed.out.split())
+    # Only a pending volume needs an ownership check. Leave all other existing volumes alone.
+    have = {v for v in present if not pending_volume(v).is_file()}
     n = 0
     failed = []
     for t in tgz:
         v = t.name[:-4]
-        if not ctx.planned("docker-volumes", v):
+        if not ctx.planned("docker-volumes", v) or v in have:
             continue
-        restored = restore_volume(ctx, t, v in have)
+        restored = restore_volume(ctx, t, v in present)
         if restored:
             n += 1
         elif restored is False:
