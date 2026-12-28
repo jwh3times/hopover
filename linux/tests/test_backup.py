@@ -1051,6 +1051,22 @@ class StartHereTests(TempDir):
         write_tree(dest, {"Caf\udce9.hopover.7z": "a Backup"})
         self.assertIn("  Caf?.hopover.7z   made ", self.start(dest))
 
+    def test_failed_refresh_only_recommends_a_marked_copy(self):
+        dest = self.folder()
+        write_tree(dest, {"Hopover/Hopover.cmd": "a launcher"})
+        start = self.start(dest, tool_there=False)
+        self.assertIn("releases/latest", start)
+        self.assertNotIn("no Hopover folder", start)
+        self.assertNotIn("beside this file", start)
+
+        write_tree(dest, {"Hopover/.hopover-copy": "previous copy"})
+        start = self.start(dest, tool_there=False)
+        self.assertIn("Open the Hopover folder beside this file", start)
+        self.assertIn("bash Hopover/hopover.sh", start)
+        self.assertIn("newer", start)
+        self.assertIn("releases/latest", start)
+        self.assertIn("needs the network", start)
+
     def test_points_to_the_download_when_hopover_isnt_beside_it(self):
         start = self.start(self.folder(), tool_there=False)
         self.assertIn("https://github.com/jwh3times/hopover/releases/latest", start)
@@ -1068,13 +1084,13 @@ class StartHereTests(TempDir):
     def test_says_it_in_the_words_lib_backup_ps1_uses(self):
         ps1 = (Path(__file__).resolve().parents[2] / "lib" / "Backup.ps1").read_text("utf-8")
         body = ps1[ps1.index("function Write-StartHere") : ps1.index("function Find-Backup")]
-        header, there, download, footer = (
+        header, windows, linux, download, footer = (
             [line.replace("''", "'") for line in re.findall(r"'((?:[^']|'')*)'", array)]
             for array in re.findall(r"\$lines \+?= @\((.*?)\)", body, re.S)
         )
         dest = self.folder()
         write_tree(dest, {"Hopover/lib/7zr.exe": b"7-Zip"})
-        for tool_there, how in ((True, there), (False, download)):
+        for tool_there, how in ((True, windows + linux), (False, download)):
             with self.subTest(tool_there=tool_there):
                 self.assertEqual(
                     self.start(dest, tool_there).split("\r\n"), [*header, "", *how, *footer, ""]
