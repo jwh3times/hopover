@@ -59,6 +59,8 @@ import export_settings
 import jobs
 import plan
 import probe
+import ready
+import restore_linux
 import todo
 
 HERE = Path(__file__).resolve().parent
@@ -803,7 +805,18 @@ class Hopover:
             return req.send_json({"backups": self.found_backups()})
         if route == "GET /api/destinations":
             home = os.path.expanduser("~")
-            return req.send_json({"places": probe.save_places(export_settings.run_command, home)})
+            data = os.environ.get("HOPOVER_DATA") or TOOL / "data"
+            marked = ready.marked_ids(restore_linux.load_options(data))
+            # Bound the whole list, even when several drives have stopped responding.
+            deadline = time.monotonic() + 2
+
+            def quick(args):
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return 127, ""
+                return export_settings.run_command(args, page_timeout=left)
+
+            return req.send_json({"places": probe.save_places(quick, home, marked=marked)})
         if route == "POST /api/pick-file":
             start = str(body.get("start") or "") if isinstance(body, dict) else ""
             entry, shown = picked_file(start)

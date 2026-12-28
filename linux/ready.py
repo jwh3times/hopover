@@ -70,14 +70,7 @@ def marked_ids(options):
 def drive_state(d, options, probe):
     """Whether a copy on this drive counts: "kept" when it does, else why not: "system" and "marked"
     when the drive is wiped, "no-id" or "may-hold-system" when Hopover can't tell that it isn't."""
-    if d["system"]:
-        return "system"
-    # A drive with no ID can't be marked, so nothing says whether the user will erase it.
-    if not d["id"]:
-        return "no-id"
-    if d["id"].lower() in marked_ids(options):
-        return "marked"
-    return "kept" if probe["systemKnown"] or d["removable"] else "may-hold-system"
+    return system.drive_state(d, marked_ids(options), probe["systemKnown"])
 
 
 def wiped_devices(options, probe):
