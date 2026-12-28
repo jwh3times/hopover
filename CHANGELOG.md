@@ -14,6 +14,18 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.35.9] - 2026-12-28
+
+### Fixed
+
+- The contributor guide explains why native command stand-ins accept repeated flags and how to avoid competing for the same restore log.
+
+## [0.35.8] - 2026-12-28
+
+### Fixed
+
+- The website now explains that Windows can start a restore offline and Linux may need a connection to install missing tools.
+
 ## [0.35.7] - 2026-12-27
 
 ### Changed
