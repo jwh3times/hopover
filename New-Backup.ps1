@@ -260,7 +260,7 @@ try {
         $exit = $LASTEXITCODE
         if ($exit) {
             $problems.Add("The $step step reported a problem (exit $exit); see its output above.")
-            Send-Event -Type 'message' -Step $step -Code 'step-problem' -Details @{ exitCode = $exit }
+            Add-CaptureProblem $EventLog $step $exit $staging 'step-problem'
         }
         $captured += $step
         $done++
