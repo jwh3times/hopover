@@ -15,7 +15,7 @@ The same Backup saved in one more place. A Back up can save a second copy, which
 _Avoid_: duplicate, mirror
 
 **Back up**:
-Making a Backup: the button on Hopover's page, and the work it starts, which runs in the background until the Backup is made or the user stops it. Two words, capitalised, for the action; one word for the file.
+The button on Hopover's page and the work it starts, which runs in the background until the Backup is made or the user stops it. Use two words for the action (Back up) and one for the result (Backup).
 _Avoid_: backup (for the action), save
 
 **Scan**:
@@ -55,7 +55,7 @@ _Avoid_: cloud folder, OneDrive folder
 ### Choosing what comes back
 
 **Open**:
-Unlocking a Backup with its password on the new PC, so the user can choose what comes back before restoring it. It restores nothing and leaves the Backup file as it is. One Backup is open at a time, until it is restored or the user is done with it.
+Unlocking a Backup with its password on the new PC, so the user can choose what comes back before restoring it. It restores nothing and leaves the saved Backup unchanged. One Backup is open at a time, until it is restored or the user is done with it.
 _Avoid_: load, mount, import
 
 **Group**:
