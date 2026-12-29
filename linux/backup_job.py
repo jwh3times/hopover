@@ -350,7 +350,7 @@ def _make(
             except Exception as e:
                 raise RuntimeError(f"The {step} step failed, so no Backup was made: {e}") from e
             if code:
-                event("message", step=step, code="step-problem", details={"exitCode": code})
+                jobs.capture_problem(event, step, code, staging, "step-problem")
             captured.append(step)
             done += 1
             event("step-finished", step=step, ok=not code)
@@ -369,7 +369,12 @@ def _make(
             apps=found_apps,
             seven_zip=seven_zip,
         )
-        event("step-finished", step="pack", ok=True)
+        event(
+            "step-finished",
+            step="pack",
+            ok=True,
+            details={"path": made.path, "copyTo": str(copy_to) if copy_to else ""},
+        )
     finally:
         shutil.rmtree(staging, ignore_errors=True)
         if staging.exists():
@@ -388,8 +393,12 @@ def _make(
     if copy_to:
         print(f"\n== Backup: copying it to {copy_to} and testing the copy", flush=True)
         event("step-started", step="copy")
+
+        def created(leaf, made_folder):
+            event("copy-created", details={"name": leaf, "madeFolder": made_folder})
+
         try:
-            copies.append(backup.copy_backup(made.files, copy_to, password, seven_zip))
+            copies.append(backup.copy_backup(made.files, copy_to, password, seven_zip, created))
         except Exception as e:
             copy_failed = CopyFailed(made, copy_to / Path(made.path).name, e)
         event("step-finished", step="copy", ok=not copy_failed)

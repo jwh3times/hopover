@@ -72,6 +72,8 @@ param(
     [string]$RestartFile,
     [string]$After,
     [string]$RestartAfter,
+    # Tests keep transcripts with the rest of their scratch files.
+    [string]$LogDir = $env:USERPROFILE,
     # For tests: Your files' folders on this PC (name -> path; default Get-UserFolders)...
     [System.Collections.IDictionary]$UserFolders,
     # ...netsh, or a stand-in for it (tests\fixtures\Stub-Netsh.ps1)...
@@ -146,6 +148,7 @@ $S        = Join-Path $DataDir 'settings'
 # A Backup's passwords and keys, when it holds them: the secret environment variables' values,
 # and the originals of the exports that were redacted (Get-SecretsDir in lib\Common.ps1).
 $Secrets  = Get-SecretsDir $DataDir
+$LinuxSource = if (-not $List) { Get-LinuxSource $DataDir }
 $Extras   = Join-Path $MigrationRoot 'extras'
 $Tar      = Join-Path $env:windir 'System32\tar.exe'
 $Stamp    = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -264,6 +267,25 @@ function Get-SecretCopy([string]$Rel) {
     return $null
 }
 
+# A credential helper is scoped to its section, including a per-host credential section.
+# Leave paths to Linux programs and files in the reference copy.
+function ConvertFrom-LinuxGitConfig([string]$Path) {
+    $section = ''
+    $skipSection = $false
+    $lines = foreach ($line in Read-TextLines $Path) {
+        if ($line -match '^\s*\[([^\s\]"]+)') {
+            $section = $Matches[1]
+            $skipSection = $section -eq 'includeIf' -and $line -match 'gitdir(/i)?:/'
+        }
+        if ($skipSection) { continue }
+        if ($section -eq 'credential' -and $line -match '^\s*helper\s*=') { '    helper = manager'; continue }
+        if ($section -eq 'core' -and $line -match '^\s*excludesfile\s*=') { '    excludesfile = ~/.gitignore_global'; continue }
+        if ($line -match '=\s*"?/(usr|home|bin|etc|opt|run|var|snap|tmp)/') { continue }
+        $line
+    }
+    return ($lines -join "`n") + "`n"
+}
+
 # Copies one config file: identical -> nothing; existing -> backed up then replaced (or kept with -NoOverwrite).
 # An export the Backup also holds whole, with its passwords and keys, is copied from that original.
 function Copy-Config([string]$Src, [string]$Dst) {
@@ -277,15 +299,30 @@ function Copy-Config([string]$Src, [string]$Dst) {
         if ($whole) { $Src = $whole }
     }
     $note = ''
+    $converted = $null
+    if ($LinuxSource -and $rel -eq 'dev\gitconfig') {
+        $converted = ConvertFrom-LinuxGitConfig $Src
+        $reference = "$Dst.linux"
+        if (-not (Test-Path -LiteralPath $reference)) {
+            [void](Invoke-Change "keep Linux Git settings in $reference" { [IO.File]::Copy($Src, $reference) })
+        }
+    } elseif ($LinuxSource -and ($Src -like '*.sh' -or ($Src -like '*.json' -and
+        [IO.File]::ReadAllText($Src) -match '"/(home|usr|bin|etc|opt|snap)/'))) {
+        $Dst += '.linux'
+        Add-Todo 'todo-linux-reference' @{ file = $Dst } "Review Linux settings in $Dst."
+    }
     if ((Get-Content -LiteralPath $Src -Raw -ErrorAction SilentlyContinue) -match '<redacted') { $note = ' (has <redacted> values to fill in)' }
     if (Test-Path -LiteralPath $Dst -PathType Leaf) {
-        if ((Get-FileHash -LiteralPath $Src).Hash -eq (Get-FileHash -LiteralPath $Dst).Hash) { return 'same' }
+        if ($null -ne $converted) {
+            if ($converted -ceq [IO.File]::ReadAllText($Dst)) { return 'same' }
+        } elseif ((Get-FileHash -LiteralPath $Src).Hash -eq (Get-FileHash -LiteralPath $Dst).Hash) { return 'same' }
         if ($NoOverwrite) { return 'kept existing' }
         [void](Invoke-Change "back up $Dst" { Copy-Item -LiteralPath $Dst -Destination "$Dst.pre-restore-$Stamp" -Force })
     }
     [void](Invoke-Change "copy $(Split-Path -Leaf $Src) -> $Dst$note" {
         New-Item -ItemType Directory -Path (Split-Path -Parent $Dst) -Force | Out-Null
-        Copy-Item -LiteralPath $Src -Destination $Dst -Force
+        if ($null -ne $converted) { [IO.File]::WriteAllText($Dst, $converted, $Utf8) }
+        else { Copy-Item -LiteralPath $Src -Destination $Dst -Force }
     })
     return "copied$note"
 }
@@ -396,6 +433,27 @@ $StepList = @(
     'done' } }
 
 @{ Name = 'winget'; Admin = $false; Text = 'Install apps with winget'; Run = {
+    if ($LinuxSource) {
+        $installed = 0
+        $manualApps = 0
+        foreach ($app in Get-WindowsApps $LinuxSource) {
+            if (-not (Test-Planned 'linux-packages' $app.Key)) { continue }
+            $detail = $app.Detail
+            if ($app.Id) {
+                $ok = Invoke-Change "winget install --id $($app.Id) --exact" {
+                    winget install --id $app.Id --exact --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity
+                    if ($LASTEXITCODE -in 3010, -1978334967, -1978334966) { Request-Restart 'installer' }
+                    elseif ($LASTEXITCODE -ne 0) { throw 'Check whether the app is already installed.' }
+                }
+                if ($ok) { $installed++; continue }
+                $detail = "Check whether $($app.Id) is installed, then install it by hand if needed."
+            }
+            $manualApps++
+            Add-Todo 'todo-windows-app' @{ app = $app.Name; detail = $detail } "$($app.Name): $detail"
+        }
+        Update-SessionPath
+        return "$installed app(s) with winget, $manualApps to check by hand"
+    }
     if (-not (Test-Tool winget)) { return 'FAILED: winget missing; install App Installer from the Microsoft Store' }
     $file = Join-Path $DataDir 'winget-packages.json'
     if (-not (Test-Path -LiteralPath $file)) { return "skipped: no $file (run Catalog-InstalledApps.ps1 on the old PC)" }
@@ -715,7 +773,8 @@ $StepList = @(
     foreach ($i in $items) {
         # Program Files items need admin; everything else is restored as you, not as Administrators.
         if ([bool]$i.Admin -ne $IsAdmin) { $other++; continue }
-        $target = [Environment]::ExpandEnvironmentVariables($i.RestoreTo).TrimEnd('\')
+        $target = if ($LinuxSource -and $i.Name -eq 'app-ssh') { Join-Path $env:USERPROFILE '.ssh' }
+            else { [Environment]::ExpandEnvironmentVariables($i.RestoreTo).TrimEnd('\') }
         $into   = if ($i.Kind -eq 'folder') { Split-Path -Parent $target } else { $target }
         if ($into -match '^[A-Za-z]:$') { $into += '\' }
         if (-not (Test-Path -LiteralPath $into)) { $waiting += "$($i.Name) (needs $into)"; $waitingNames += $i.Name; continue }
@@ -852,7 +911,7 @@ if (-not (Test-Path -LiteralPath $MigrationRoot)) {
     Write-Host "${why}; steps that need the extras or drivers will be skipped." -ForegroundColor Yellow
 }
 
-$log = Join-Path $env:USERPROFILE "restore-$Stamp$(if ($IsAdmin) { '-admin' }).log"
+$log = Join-Path $LogDir "restore-$Stamp-$([guid]::NewGuid().ToString('N'))$(if ($IsAdmin) { '-admin' }).log"
 if (-not $DryRun) { Start-Transcript -Path $log | Out-Null }
 
 Write-Host "Restore from $DataDir  ($(if ($IsAdmin) { 'elevated' } else { 'normal' }) prompt$(if ($DryRun) { ', DRY RUN' }))" -ForegroundColor Cyan

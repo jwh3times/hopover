@@ -68,6 +68,46 @@ BeforeAll {
     }
 }
 
+Describe 'Linux Backup on Windows' {
+    BeforeAll {
+        $stage = Join-Path $TestDrive 'linux'
+        $dev = Join-Path $stage 'data\settings\dev'
+        New-Item -ItemType Directory -Path $dev | Out-Null
+        $manifest = @{ formatVersion = 1; sourceOs = 'linux'; computerName = 'ubuntu'; apps = @(
+            @{ catalogKey = 'Mozilla.Firefox'; apt = 'firefox' }
+            @{ catalogKey = 'Git.Git'; apt = 'git' }
+            @{ catalogKey = 'linux:lutris'; apt = 'lutris' }
+        ) }
+        [IO.File]::WriteAllText((Join-Path $stage 'hopover.json'), (ConvertTo-Json $manifest -Depth 4), $Utf8)
+        [IO.File]::WriteAllText((Join-Path $stage 'data\restore-plan.json'), '{"Skip":{"linux-packages":["Git.Git"]}}', $Utf8)
+        [IO.File]::WriteAllText((Join-Path $dev 'gitconfig'), "[user]`n  name = Example`n[credential]`n  helper = /usr/bin/git-credential-libsecret`n[core]`n  editor = /usr/bin/nano`n", $Utf8)
+        $linuxFile = Join-Path $TestDrive 'Ubuntu.hopover.7z'
+        Push-Location $stage
+        try { & $SevenZip a -t7z '-pcorrect horse battery' -mhe=on $linuxFile * | Out-Null } finally { Pop-Location }
+    }
+
+    It 'previews the selected winget apps and records Windows alternatives' -Skip:$ElevatedAtDiscovery {
+        $p = New-Profile
+        $todo = Join-Path $p.Home 'todo.json'
+        $run = Invoke-Restore $p -File $linuxFile -Arguments @('-DryRun', '-Steps', 'winget', '-TodoFile', $todo)
+        $run.Output | Should -Match 'would: winget install .*Mozilla\.Firefox'
+        $run.Output | Should -Not -Match 'winget install .*Git\.Git'
+        (Read-JsonList $todo).text | Should -Match 'Lutris.*Steam'
+        @(Get-ChildItem -LiteralPath $p.Temp).Count | Should -Be 0
+    }
+
+    It 'uses a Windows Git helper and keeps Linux settings for reference' -Skip:$ElevatedAtDiscovery {
+        $p = New-Profile
+        $run = Invoke-Restore $p -File $linuxFile -Arguments @('-Steps', 'git-config')
+        $run.ExitCode | Should -Be 0
+        $config = [IO.File]::ReadAllText((Join-Path $p.Home '.gitconfig'))
+        $config | Should -Match 'name = Example'
+        $config | Should -Match 'helper = manager'
+        $config | Should -Not -Match '/usr/bin'
+        [IO.File]::ReadAllText((Join-Path $p.Home '.gitconfig.linux')) | Should -Match '/usr/bin/nano'
+    }
+}
+
 Describe 'Restore.ps1 -Backup -DryRun' {
     BeforeAll {
         $p = New-Profile

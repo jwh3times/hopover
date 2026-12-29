@@ -46,6 +46,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import webbrowser
 import zipfile
@@ -59,6 +60,8 @@ import export_settings
 import jobs
 import plan
 import probe
+import ready
+import restore_linux
 import todo
 
 HERE = Path(__file__).resolve().parent
@@ -68,11 +71,12 @@ RESTORE_JOB = HERE / "restore_job.py"
 BACKUP_JOB = HERE / "backup_job.py"
 SCAN_JOB = HERE / "scan.py"
 # Customize's part of the page API (Hopover.ps1 serves lib/Plan.ps1's), and the method each takes.
-# Only an open Backup has archives. Linux Preview restore is separate work (#35).
+# Only an open Backup has the archives needed for Preview restore.
 PLAN_ROUTES = {
     "/api/data": "GET",
     "/api/file": "GET",
     "/api/archive": "GET",
+    "/api/dryrun": "POST",
     "/api/plan": "POST",
     "/api/plan/group": "POST",
 }
@@ -501,6 +505,37 @@ class Hopover:
 
         if path == "/api/data":
             return req.send_json(catalog())
+        if path == "/api/dryrun":
+            if not opened:
+                return req.send_error_code(404, "backup-not-open")
+            # Only the report goes to the page. Never return command output or a traceback.
+            with tempfile.TemporaryDirectory(prefix="hopover-preview-") as scratch:
+                report = Path(scratch) / "preview.md"
+                try:
+                    subprocess.run(
+                        [
+                            sys.executable,
+                            str(HERE / "restore_linux.py"),
+                            "--dry-run",
+                            "--data",
+                            str(data),
+                            "--extras",
+                            str(scan_folder),
+                            "--report",
+                            str(report),
+                        ],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=90,
+                    )
+                except subprocess.TimeoutExpired:
+                    return req.send_text(504, "text/plain", "The preview took too long.")
+                if not report.is_file():
+                    return req.send_text(500, "text/plain", "Could not preview this Backup.")
+                return req.send_text(
+                    200, "text/plain; charset=utf-8", report.read_text(encoding="utf-8")
+                )
         if path in ("/api/file", "/api/archive"):
             if path == "/api/file":
                 status, shown = view_file(scan_folder / "data", params.get("path", [""])[0])
@@ -803,7 +838,18 @@ class Hopover:
             return req.send_json({"backups": self.found_backups()})
         if route == "GET /api/destinations":
             home = os.path.expanduser("~")
-            return req.send_json({"places": probe.save_places(export_settings.run_command, home)})
+            data = os.environ.get("HOPOVER_DATA") or TOOL / "data"
+            marked = ready.marked_ids(restore_linux.load_options(data))
+            # Bound the whole list, even when several drives have stopped responding.
+            deadline = time.monotonic() + 2
+
+            def quick(args):
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return 127, ""
+                return export_settings.run_command(args, page_timeout=left)
+
+            return req.send_json({"places": probe.save_places(quick, home, marked=marked)})
         if route == "POST /api/pick-file":
             start = str(body.get("start") or "") if isinstance(body, dict) else ""
             entry, shown = picked_file(start)

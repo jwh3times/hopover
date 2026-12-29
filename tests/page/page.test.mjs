@@ -222,6 +222,71 @@ test('Back up lists the suggested places in order, and a copy gets a field of it
   assert.equal(await js(`document.querySelector('input[aria-label="Where to save it"]').value`), server.places[0], 'a place fills in Where to save it');
 }));
 
+test('Stop says which Backup stays while the second copy is running', { skip, timeout: 240000 }, () => flow('stop-copy', async () => {
+  await home();
+  // Hold a Back up at the two points where Stop has different consequences.
+  await js(`(() => {
+    const job = { id: 'fixture', kind: 'backup', name: 'Saved PC', status: 'running' };
+    const details = { path: 'USB/Saved PC.hopover.7z.001', copyTo: 'Other' };
+    const queue = [{ type: 'step-started', step: 'pack' }];
+    window.finishPacking = () => queue.push({ type: 'step-finished', step: 'pack', ok: true, details }, { type: 'step-started', step: 'copy' });
+    const fetchPage = window.fetch;
+    window.fetch = (url, options) => {
+      if (!url.startsWith('/api/jobs/fixture/')) return fetchPage(url, options);
+      if (url.endsWith('/stop')) {
+        job.status = 'stopped';
+        queue.push({ type: 'job-finished', code: 'job-stopped', ok: false, details });
+        return Promise.resolve(Response.json({ job }));
+      }
+      return Promise.resolve(Response.json({ job, events: queue.splice(0), next: 1 }));
+    };
+    followJob(job);
+  })()`);
+  await until('packing', shows('Packing and encrypting'));
+  await click('Stop…');
+  assert.ok(await js(shows("The Backup won't be made")));
+  await js('window.finishPacking()');
+  await until('copying', shows('Copying the Backup'));
+  assert.equal(await js(shows("The Backup won't be made")), false);
+  assert.ok(await js(shows('USB/Saved PC.hopover.7z.001')));
+  assert.ok(await js(shows('second copy')));
+  await click('Stop it');
+  await until('stopped', shows('Stopped.'));
+  assert.ok(await js(shows('USB/Saved PC.hopover.7z.001')));
+  assert.ok(await js(shows('second copy')));
+  assert.equal(await js(shows('No Backup was made')), false);
+}));
+
+test('Back up explains why Linux places are wiped and still accepts typing', { skip, timeout: 240000 }, () => flow('wiped-places', async () => {
+  await home();
+  // Give the shared page the Linux server's destinations, including a Dropbox on the system disk.
+  await js(`(() => {
+    const fetchPage = window.fetch;
+    const places = [
+      { path: '/mnt/data', kind: 'drive', wiped: true, wipeReason: 'system' },
+      { path: '/mnt/old', kind: 'drive', wiped: true, wipeReason: 'marked' },
+      { path: '/mnt/unidentified', kind: 'drive', wiped: true, wipeReason: 'unknown' },
+      { path: '/home/me/Dropbox/Hopover Backups', kind: 'synced', service: 'dropbox', wiped: false }
+    ];
+    window.fetch = (url, options) => url === '/api/destinations'
+      ? Promise.resolve(Response.json({ places })) : fetchPage(url, options);
+  })()`);
+  await click('Back up');
+  await until('the Linux places', `document.querySelector('.places button[title="/mnt/data"]') !== null`);
+  const places = await js(`[...document.querySelectorAll('.places button')].map(b => [b.disabled, b.textContent])`);
+  assert.equal(places.length, 8, 'the same choices for the Backup and its second copy');
+  assert.deepEqual(places.slice(4), places.slice(0, 4));
+  assert.deepEqual(places.slice(0, 4).map(([disabled]) => disabled), [true, true, true, false]);
+  assert.match(places[0][1], /a reinstall wipes this drive/);
+  assert.match(places[1][1], /you said you'll wipe this/);
+  assert.match(places[2][1], /can't tell whether this drive will survive/);
+  assert.ok(await js(`(() => {
+    const input = document.querySelector('input[aria-label="Where to save it"]');
+    input.value = '/mnt/data';
+    return !input.disabled && !input.readOnly && input.checkValidity();
+  })()`));
+}));
+
 test('Back up warns only for selected Docker volumes of unknown size', { skip, timeout: 240000 }, () => flow('docker-room', async () => {
   await home();
   await click('Back up');
@@ -232,6 +297,30 @@ test('Back up warns only for selected Docker volumes of unknown size', { skip, t
   await until('the warning to disappear', `!${warning}`);
   await pick('Developer tools');
   await until('the warning to return', warning);
+}));
+
+test('Back up explains missing Docker volumes until a fresh scan succeeds', { skip, timeout: 240000 }, () => flow('docker-warning', async () => {
+  await home();
+  await js(`(() => {
+    const fetchPage = window.fetch;
+    window.fetch = async (url, options) => {
+      const response = await fetchPage(url, options);
+      if (!url.includes('/events?since=')) return response;
+      const batch = await response.json();
+      if (batch.job.status === 'finished') {
+        batch.events.unshift({type: 'message', step: 'extras', code: 'docker-volumes-left-out', details: {reason: 'stopped'}});
+        window.fetch = fetchPage;
+      }
+      return new Response(JSON.stringify(batch));
+    };
+  })()`);
+  await click('Back up');
+  await until('the scan results', shows('Developer tools'));
+  const warning = shows('Docker volumes were left out because Docker is not running.');
+  assert.ok(await js(warning));
+  assert.ok(await js(shows('Start Docker, then choose Look again.')));
+  await click('Look again');
+  await until('fresh scan results', `${shows('Developer tools')} && !${warning}`);
 }));
 
 test('Back up waits for the catalog and warns if it cannot show the estimate', { skip, timeout: 240000 }, () => flow('catalog-error', async () => {

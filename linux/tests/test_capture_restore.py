@@ -10,7 +10,6 @@ restoring a Linux Backup on Linux (#35) relies on. Standard library only:
 import io
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,8 +32,10 @@ GH_TOKEN = "ghp_" + "Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2"
 
 class RoundTrip(unittest.TestCase):
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp(prefix="hopover-roundtrip-"))
-        self.addCleanup(shutil.rmtree, self.root, True)
+        # TemporaryDirectory retries read-only Git objects on Windows and reports cleanup errors.
+        scratch = tempfile.TemporaryDirectory(prefix="hopover-roundtrip-")
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
         self.old_home = self.root / "old"
         self.old_dev = self.old_home / "dev"
         self.new_home = self.root / "new"

@@ -370,13 +370,17 @@ def docker_volumes(ex, run):
     if not ex.wanted(name) or ex.left_out(name, "docker", ""):
         return
     problem, vols = docker_volume_names(run)
+    if problem == "missing":
+        ex.save(name, "docker", None, "", 0, "skipped", "Docker is not installed")
+        return
     if problem:
         note = {
             "stopped": "Docker is not running: start it, then back up again",
             "no-answer": "Docker did not answer: wait until it is running, or restart it, then back up again",
             "no-list": "Docker did not list its volumes: restart it, then back up again",
         }[problem]
-        ex.save(name, "docker", None, "", 0, "NOT RUN", note)
+        item = ex.save(name, "docker", None, "", 0, "NOT RUN", note)
+        item["DockerProblem"] = problem
         return
     vols = [v for v in vols if not ANONYMOUS_VOLUME.match(v)]
     if not ex.list_only and ex.plan is not None:

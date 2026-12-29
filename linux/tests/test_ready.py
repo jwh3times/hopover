@@ -74,6 +74,7 @@ def pc(copies, **values):
     return {
         "drives": [drive(**d) for d in DRIVES],
         "systemKnown": True,
+        "installerMedia": [],
         "syncedFolders": [],
         "cloudBackup": None,
         "repos": [],
@@ -104,6 +105,13 @@ LINUX_ONLY = (
     "copy-drive-no-id",
     "system-drive-unknown",
     "marked-drive-not-found",
+    "installer-found",
+    "no-installer",
+    "dropbox-stopped",
+    "windows-on-wiped-drive",
+    "windows-cant-read",
+    "confirm-bitlocker-key",
+    "confirm-microsoft-account",
 )
 
 
@@ -320,6 +328,68 @@ class MarkedDrives(unittest.TestCase):
 
 class BeforeTheInstaller(unittest.TestCase):
     """What to do about a drive that holds a copy which survives."""
+
+    def test_missing_installer_gives_linux_advice_without_failing(self):
+        copies = [place("/mnt/big/x", disks=["sdc"])]
+        found = check(copies)
+        self.assertTrue(found["ready"])
+        [warning] = [r for r in found["results"] if r["rule"] == "installer-media"]
+        self.assertEqual((warning["status"], warning["code"]), ("warn", "no-installer"))
+        self.assertIn("USB writer", ready.words(warning))
+        self.assertNotIn("Media Creation Tool", ready.words(warning))
+        found = check(copies, installerMedia=["Stick One, 32 GB"])
+        [passed] = [r for r in found["results"] if r["rule"] == "installer-media"]
+        self.assertEqual((passed["status"], passed["code"]), ("pass", "installer-found"))
+        self.assertIn("Stick One, 32 GB", ready.words(passed))
+
+    def test_warns_only_for_a_copy_in_a_stopped_dropbox(self):
+        box = {"service": "dropbox", "path": "/home/me/Dropbox", "running": False}
+        local = place("/mnt/big/x", disks=["sdc"])
+        copy = place("/home/me/Dropbox/x", disks=["sda"], synced="dropbox")
+        found = check([copy], syncedFolders=[box])
+        self.assertTrue(found["ready"])
+        self.assertIn("confirm-upload", codes(found["confirm"]))
+        [warning] = [r for r in found["results"] if r["code"] == "dropbox-stopped"]
+        self.assertEqual(warning["status"], "warn")
+        self.assertIn("Dropbox", ready.words(warning))
+        for here, running in ((local, False), (copy, True)):
+            found = check([here], syncedFolders=[{**box, "running": running}])
+            self.assertNotIn("dropbox-stopped", codes(found["results"]))
+
+    def test_only_the_surviving_copies_count_for_reading_on_windows(self):
+        gone = place("/x", disks=["sda"], fileSystem="ntfs")
+        linux = place("/mnt/data/x", disks=["sdc"])
+        locked = place("/media/usb/x", disks=["sdd"], fileSystem="exfat", encrypted=True)
+        found = check([gone, linux, locked])
+        self.assertTrue(found["ready"])
+        [note] = [r for r in found["results"] if r["code"] == "windows-cant-read"]
+        self.assertEqual(note["status"], "info")
+        self.assertIn("exFAT", ready.words(note))
+        for other in [
+            place("/mnt/nas/x", "network"),
+            place("/home/me/Dropbox/x", disks=["sda"], synced="dropbox"),
+            *(
+                place("/mnt/share/x", disks=["sdc"], fileSystem=fs)
+                for fs in ("ntfs", "ntfs3", "fuseblk", "exfat", "vfat")
+            ),
+        ]:
+            self.assertNotIn("windows-cant-read", codes(check([linux, other])["results"]))
+        self.assertNotIn("windows-cant-read", codes(check([gone])["results"]))
+
+    def test_windows_adds_account_items_and_a_note_only_on_an_always_wiped_disk(self):
+        copies = [place("/mnt/big/x", disks=["sdc"])]
+        for disk in ("sda", "sdb", "sdc", None):
+            drives = [drive(**d, volumes=[{"windows": d["device"] == disk}]) for d in DRIVES]
+            found = check(copies, drives=drives)
+            self.assertTrue(found["ready"])
+            for code in ("confirm-bitlocker-key", "confirm-microsoft-account"):
+                self.assertEqual(code in codes(found["confirm"]), disk is not None)
+            notes = [r for r in found["results"] if r["code"] == "windows-on-wiped-drive"]
+            self.assertEqual(len(notes), int(disk == "sda"))
+            if notes:
+                self.assertEqual(notes[0]["status"], "info")
+                self.assertIn("Fast One, 500 GB", ready.words(notes[0]))
+                self.assertIn("Windows", ready.words(notes[0]))
 
     def test_says_to_unplug_a_usb_drive_that_holds_a_copy(self):
         drives = [
