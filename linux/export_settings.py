@@ -264,7 +264,7 @@ DOCKER_SECONDS = restore_linux.DOCKER_SECONDS
 NO_ANSWER = restore_linux.NO_ANSWER
 
 
-def run_command(args):
+def run_command(args, *, page_timeout=10):
     """Runs a command and returns its exit code and output; 127 when it isn't installed, and
     NO_ANSWER when Docker doesn't answer a question in time."""
     asks_docker = args[0] == "docker"
@@ -273,7 +273,7 @@ def run_command(args):
             return restore_linux.run_volume(args), ""
         options = {"timeout": DOCKER_SECONDS if asks_docker else 300}
         if args[0] in PAGE_WAITS_FOR:
-            options = {"timeout": 10, "errors": "replace"}
+            options = {"timeout": page_timeout, "errors": "replace"}
         # Parse stable English fields from these, retaining UTF-8 names.
         if args[0] in ("nmcli", "lpstat", "lsblk"):
             options.update(
@@ -282,9 +282,16 @@ def run_command(args):
                 stdin=subprocess.DEVNULL,
             )
         r = subprocess.run(args, capture_output=True, text=True, **options)
+    except FileNotFoundError:
+        return 127, ""
     except (OSError, subprocess.SubprocessError) as e:
-        silent = asks_docker and isinstance(e, subprocess.TimeoutExpired)
-        return (NO_ANSWER if silent else 127), ""
+        if asks_docker:
+            return (NO_ANSWER if isinstance(e, subprocess.TimeoutExpired) else 126), ""
+        return 127, ""
+    # Reserve 127 for a missing command. A Docker wrapper that itself exits 127 still
+    # counts as installed and its volumes may need attention.
+    if asks_docker and r.returncode == 127:
+        return 126, ""
     return r.returncode, r.stdout
 
 
@@ -473,10 +480,12 @@ def export_packages(ex, home, run):
 
 
 def docker_volume_names(run):
-    """Docker's volumes, as (None, names), or why they can't be listed: "stopped", "no-answer" or
+    """Docker's volumes, as (None, names), or why they can't be listed: "missing", "stopped", "no-answer" or
     "no-list", with no names. A list that never came is not an empty one, which would call a Backup
     whole. Get-DockerVolumes in lib/Common.ps1 is the same."""
     code, version = run(["docker", "info", "--format", "{{.ServerVersion}}"])
+    if code == 127:
+        return "missing", []
     if code == NO_ANSWER:
         return "no-answer", []
     # Older clients end without an error when Docker is stopped, but give no version.
@@ -493,6 +502,10 @@ def export_docker(ex, run):
     md = f"# WSL and Docker{nl}{nl}## WSL distros{nl}{nl}_WSL is Windows only; this Backup was made on Linux._{nl}"
     md += f"{nl}## Docker{nl}{nl}"
     problem, vols = docker_volume_names(run)
+    if problem == "missing":
+        ex.write_out("dev/wsl-docker.md", md + f"_Docker is not installed._{nl}")
+        ex.note("Dev tools", "dev/wsl-docker.md", "Docker is not installed")
+        return
     listed = []
     for args in (
         ("ps", "-a", "--format", "{{.Names}}  {{.Image}}  {{.Status}}"),

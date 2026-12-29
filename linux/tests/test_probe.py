@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -34,6 +35,7 @@ class SavePlacesTests(unittest.TestCase):
         self.home.mkdir(parents=True)
         self.devices = []
         self.file_systems = {}
+        self.number = 0
 
     def device(self, *mounts, label=None, kind="ext2/ext3", children=(), **flags):
         """One of lsblk's rows, mounted on folders made for it under the scratch root."""
@@ -42,8 +44,25 @@ class SavePlacesTests(unittest.TestCase):
             p = self.root / m if m else self.root
             p.mkdir(parents=True, exist_ok=True)
             self.file_systems[str(p)] = kind
-            paths.append(str(p))
-        row = {"label": label, "mountpoints": paths or [None], "hotplug": False, "rm": False}
+            paths.append("/" + m)
+        self.number += 1
+        name = "sd" + chr(96 + self.number)
+        row = {
+            "kname": name,
+            "path": f"/dev/{name}",
+            "maj:min": f"8:{self.number}",
+            "type": "disk",
+            "size": 10**9,
+            "model": "Disk",
+            "tran": "sata",
+            "ptuuid": f"table-{name}",
+            "uuid": None,
+            "fstype": kind,
+            "label": label,
+            "mountpoints": paths or [None],
+            "hotplug": False,
+            "rm": False,
+        }
         return {**row, **flags, **({"children": list(children)} if children else {})}
 
     def run_tool(self, args):
@@ -72,7 +91,7 @@ class SavePlacesTests(unittest.TestCase):
             self.device(children=[self.device("")]),
             self.device(children=[self.device("mnt/data", label="Data")]),
             self.device(
-                hotplug=True,
+                tran="usb",
                 children=[self.device("media/me/STICK", label="STICK", kind="msdos")],
             ),
         ]
@@ -97,7 +116,7 @@ class SavePlacesTests(unittest.TestCase):
     def test_a_drive_is_removable_when_the_disk_it_is_on_is(self):
         # A USB disk's partition, and an encrypted one opened: only the disk says so.
         opened = self.device("run/media/me/Safe")
-        self.devices = [self.device(rm=True, children=[self.device(children=[opened])])]
+        self.devices = [self.device(tran="usb", children=[self.device(children=[opened])])]
         self.assertEqual([p["kind"] for p in self.places()], ["removable"])
 
     def test_leaves_out_the_system_and_what_isnt_where_drives_are_mounted(self):
@@ -114,8 +133,10 @@ class SavePlacesTests(unittest.TestCase):
             self.device("mnt/kept"),
         ]
         # lsblk's word for the swap partition, which has no folder.
-        self.devices.append({"label": None, "mountpoints": ["[SWAP]"]})
+        self.devices.append(self.device(mountpoints=["[SWAP]"]))
         self.assertEqual(self.paths(), ["mnt/kept"])
+        # With no mountinfo even the remaining internal disk could hold the system.
+        self.assertEqual(self.places()[0]["wipeReason"], "unknown")
 
     def test_leaves_out_a_drive_mounted_on_any_of_the_systems_folders_too(self):
         for folder in ("boot", "boot/efi", "efi", "home", "usr", "var"):
@@ -277,7 +298,7 @@ class SystemProbeTests(unittest.TestCase):
         columns = ("size", "model", "tran", "ptuuid", "uuid", "fstype", "label")
         row = {"name": name, "kname": self.kernel_names[name], "path": path}
         row.update({"maj:min": number, "type": kind})
-        row.update(dict.fromkeys(columns), size=10**9, mountpoints=[None])
+        row.update(dict.fromkeys(columns), size=10**9, mountpoints=[None], hotplug=False, rm=False)
         row.update(values)
         return {**row, "children": list(children)} if children else row
 
@@ -315,8 +336,10 @@ class SystemProbeTests(unittest.TestCase):
     def run_tool(self, args):
         """lsblk, printing the columns it is asked for. It nests a disk's volumes under it only
         when NAME is one of them; else it lists every device by itself."""
+        if args[:4] == ["stat", "-c", "%n", "--"]:
+            return 1, "\n".join(p for p in args[4:] if Path(p).exists())
         if args[0] == "stat":
-            return 0, ""
+            return 0, "ext2/ext3" if "-f" in args else ""
         if args[0] != "lsblk":
             return 127, ""
         self.assertEqual(args[:-1], ["lsblk", "--json", "--bytes", "--output"])
@@ -365,6 +388,130 @@ class SystemProbeTests(unittest.TestCase):
         self.mount("/mnt/data", "sda2")
         self.assertEqual(self.where("mnt/data/x"), ("disk", ["sda"]))
         self.assertEqual(self.drives("system"), {"sda": True})
+
+    def prepare_mounts(self):
+        (self.root / "proc/self").mkdir(parents=True, exist_ok=True)
+        (self.root / "proc/self/mountinfo").write_text(
+            "".join(self.lines), encoding="utf-8", newline="\n"
+        )
+        for line in self.lines:
+            (self.root / line.split()[4].lstrip("/")).mkdir(parents=True, exist_ok=True)
+
+    def suggested(self, **options):
+        self.prepare_mounts()
+        return probe.save_places(self.run_tool, self.home, self.root, **options)
+
+    def test_greys_out_a_partition_on_the_system_disk_and_a_marked_disk(self):
+        self.disk("sda", self.row("sda1"), self.row("sda2", mountpoints=["/mnt/data"]))
+        self.disk("sdb", self.row("sdb1", mountpoints=["/mnt/other"]), ptuuid="TABLE-B")
+        self.mount("/", "sda1")
+        self.mount("/mnt/data", "sda2")
+        self.mount("/mnt/other", "sdb1")
+        data, other = self.suggested(marked=["table-b", "table-sda"])
+        self.assertEqual((data["wiped"], data["wipeReason"]), (True, "system"))
+        self.assertEqual((other["wiped"], other["wipeReason"]), (True, "marked"))
+        self.assertFalse(self.suggested()[1]["wiped"])
+
+    def test_suggestions_follow_all_the_disks_of_a_pool_and_a_logical_volume(self):
+        both = self.row("pool", "lvm", mountpoints=["/mnt/lvm"])
+        self.disk("sda", self.row("sda1"), self.row("sda2"))
+        self.disk("sdb", self.row("sdb1", mountpoints=["/mnt/btrfs"]), both)
+        self.disk("sdc", both)
+        self.mount("/", "sda1")
+        self.mount("/mnt/btrfs", "0:40", "btrfs", "/dev/sdb1")
+        self.btrfs("sdb1", "sda2")
+        self.mount("/mnt/lvm", "pool")
+        pool, lvm = self.suggested(marked=["table-sdc"])
+        self.assertEqual((pool["wipeReason"], lvm["wipeReason"]), ("system", "marked"))
+        self.assertEqual([p["wiped"] for p in self.suggested()], [True, False])
+
+    def test_suggests_cards_and_usb_first_even_with_hot_plug_sata(self):
+        self.disk("sda", self.row("sda1"))
+        self.disk("sdb", mountpoints=["/mnt/a"], hotplug=True, rm=True)
+        self.disk("sdc", mountpoints=["/mnt/b"], tran="usb")
+        self.disk("mmcblk0", mountpoints=["/mnt/c"], tran=None)
+        card = self.root / "sys/block/mmcblk0/device"
+        card.mkdir(parents=True)
+        (card / "type").write_text("SD\n")
+        self.mount("/", "sda1")
+        self.mount("/mnt/a", "sdb")
+        self.mount("/mnt/b", "sdc")
+        self.mount("/mnt/c", "mmcblk0")
+        self.assertEqual(
+            [(Path(p["path"]).name, p["kind"]) for p in self.suggested()],
+            [("b", "removable"), ("c", "removable"), ("a", "drive")],
+        )
+
+    def test_destinations_reads_linux_marks_but_accepts_a_typed_path(self):
+        import hopover_server
+
+        self.disk("sda", self.row("sda1"))
+        self.disk("sdb", mountpoints=["/mnt/data"])
+        self.mount("/", "sda1")
+        self.mount("/mnt/data", "sdb")
+        self.prepare_mounts()
+        (self.home / ".dropbox").mkdir()
+        (self.home / "Dropbox").mkdir()
+        info = {"personal": {"path": str(self.home / "Dropbox")}}
+        (self.home / ".dropbox/info.json").write_text(json.dumps(info), encoding="utf-8")
+        options = self.root / "options.json"
+        options.write_text('{"linux":{"wipedDrives":["TABLE-SDB"]}}', encoding="utf-8")
+        env = {"HOPOVER_OPTIONS": str(options), "HOPOVER_DATA": str(self.root)}
+        server = hopover_server.Hopover()
+        req = mock.Mock(path="/api/destinations", headers={"X-Token": server.token})
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(os.path, "expanduser", return_value=str(self.home)),
+            mock.patch.object(probe, "save_places", partial(probe.save_places, root=self.root)),
+            mock.patch.object(
+                export_settings, "run_command", side_effect=lambda args, **kw: self.run_tool(args)
+            ),
+        ):
+            server.handle(req, "GET")
+        synced, disk = req.send_json.call_args.args[0]["places"]
+        self.assertFalse(synced["wiped"])
+        self.assertEqual((disk["wiped"], disk["wipeReason"]), (True, "marked"))
+        self.assertEqual(disk["path"], str(self.root / "mnt/data"))
+        req.path = "/api/backup"
+        req.read_body.return_value = json.dumps(
+            {
+                "name": "Laptop",
+                "password": "test fixture",
+                "passwordAgain": "test fixture",
+                "destination": disk["path"],
+            }
+        )
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(hopover_server.jobs, "jobs_root", return_value=self.root / "jobs"),
+            mock.patch.object(subprocess, "Popen") as job,
+        ):
+            job.return_value.poll.return_value = None
+            server.handle(req, "POST")
+        self.assertEqual(req.send_json.call_args.args[0]["job"]["destination"], disk["path"])
+
+    def test_destinations_has_one_short_budget_for_all_tools(self):
+        import hopover_server
+
+        self.disk("sda", mountpoints=["/mnt/data"])
+        self.mount("/", "sda")
+        self.mount("/mnt/data", "sda")
+        self.prepare_mounts()
+        server = hopover_server.Hopover()
+        req = mock.Mock(path="/api/destinations", headers={"X-Token": server.token})
+        env = {"HOPOVER_OPTIONS": str(self.root / "none"), "HOPOVER_DATA": str(self.root)}
+        done = SimpleNamespace(returncode=0, stdout=json.dumps({"blockdevices": self.disks}))
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(os.path, "expanduser", return_value=str(self.home)),
+            mock.patch.object(probe, "save_places", partial(probe.save_places, root=self.root)),
+            mock.patch.object(hopover_server.time, "monotonic", side_effect=[0, 0.25, 2]),
+            mock.patch.object(subprocess, "run", return_value=done) as ran,
+        ):
+            server.handle(req, "GET")
+        self.assertEqual(ran.call_count, 1)
+        self.assertEqual(ran.call_args.kwargs["timeout"], 1.75)
+        req.send_json.assert_called_once_with({"places": []})
 
     def test_the_disks_of_usr_var_and_home_hold_the_system_too(self):
         for folder in ("/usr", "/var", "/home"):
@@ -677,11 +824,46 @@ class SystemProbeTests(unittest.TestCase):
             self.drives("volumes"),
             {
                 "sda": [
-                    {"label": "STICK", "folder": "/media/me/STICK", "fileSystem": "vfat"},
-                    {"label": "Old PC", "folder": None, "fileSystem": "ntfs"},
+                    {
+                        "label": "STICK",
+                        "folder": "/media/me/STICK",
+                        "fileSystem": "vfat",
+                        "windows": False,
+                    },
+                    {"label": "Old PC", "folder": None, "fileSystem": "ntfs", "windows": False},
                 ]
             },
         )
+
+    def test_finds_windows_without_mistaking_a_data_drive_for_it(self):
+        (self.root / "mnt/dual/Windows/System32").mkdir(parents=True)
+        self.disk("sda", self.row("sda1", fstype="ntfs", mountpoints=["/mnt/dual"]))
+        self.disk("sdb", self.row("sdb1", fstype="ntfs", label="Data"))
+        self.disk("sdc", self.row("sdc1", fstype="BitLocker"))
+        self.disk("sdd", self.row("sdd1", fstype="ntfs", label="Windows"))
+        held = self.drives("volumes")
+        self.assertEqual([held[d][0]["windows"] for d in held], [True, False, True, True])
+
+    def test_finds_installer_media_only_on_external_drives_even_unmounted(self):
+        self.disk("sda", fstype="iso9660")
+        self.disk("sdb", tran="usb", fstype="vfat", label="DATA")
+        self.assertEqual(self.probe()["installerMedia"], [])
+        self.disk("sdc", tran="usb", fstype="iso9660")
+        self.disk("sdd", self.row("sdd1", fstype="udf"), tran="usb")
+        self.disk("sde", self.row("sde1", fstype="vfat", label="ESD-USB"), tran="usb")
+        self.assertEqual(self.probe()["installerMedia"], [f"Model sd{d}, 1 GB" for d in "cde"])
+
+    def test_finds_the_installer_files_on_a_mounted_usb(self):
+        self.disk("sda", tran="usb", mountpoints=["/media/me/STICK"])
+        stick = self.root / "media/me/STICK"
+        stick.mkdir(parents=True)
+        self.assertFalse(self.probe()["installerMedia"])
+        for name in ("sources/install.esd", ".disk/info", "casper", "live", "LiveOS", "arch/boot"):
+            path = stick / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+            self.assertEqual(self.probe()["installerMedia"], ["Model sda, 1 GB"], name)
+            path.unlink()
 
     def test_only_usb_drives_and_memory_cards_are_external(self):
         self.disk("sda", hotplug=True, rm=True)
@@ -759,7 +941,14 @@ class SystemProbeTests(unittest.TestCase):
         (self.home / ".dropbox/info.json").write_text(info, encoding="utf-8")
         found = self.probe("home/me/Dropbox/Backups/x", "home/me/Dropbox old/x")
         self.assertEqual([p["synced"] for p in found["copies"]], ["dropbox", None])
-        self.assertEqual(found["syncedFolders"], [{"service": "dropbox", "path": str(box)}])
+        folder = {"service": "dropbox", "path": str(box), "running": False}
+        self.assertEqual(found["syncedFolders"], [folder])
+        (self.root / "proc/123").mkdir()
+        process = self.root / "proc/123/comm"
+        process.write_bytes(b"dropbox-helper\n")
+        self.assertEqual(self.probe()["syncedFolders"], [folder])
+        process.write_bytes(b"dropbox\n")
+        self.assertEqual(self.probe()["syncedFolders"], [{**folder, "running": True}])
 
     @unittest.skipIf(os.name != "posix", "needs a symbolic link")
     def test_a_copy_a_link_in_dropbox_leads_to_isnt_synced(self):

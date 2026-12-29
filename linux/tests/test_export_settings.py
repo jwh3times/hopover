@@ -10,7 +10,6 @@ Standard library only, like the module:
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,8 +37,10 @@ class Machine:
     tool not in it isn't installed."""
 
     def __init__(self, test):
-        self.root = Path(tempfile.mkdtemp(prefix="hopover-export-"))
-        test.addCleanup(shutil.rmtree, self.root, True)
+        # TemporaryDirectory retries read-only Git objects on Windows and reports cleanup errors.
+        scratch = tempfile.TemporaryDirectory(prefix="hopover-export-")
+        test.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
         self.home = self.root / "home"
         self.dev = self.root / "home" / "dev"
         self.out = self.root / "out"
@@ -759,8 +760,9 @@ class CaptureOptions(unittest.TestCase):
     lists or as one name (appData.include and appData.exclude), for the extras and the scan."""
 
     def options(self, config):
-        root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
         (root / "config.json").write_text(json.dumps(config), encoding="utf-8")
         old = os.environ.get("HOPOVER_OPTIONS")
         os.environ["HOPOVER_OPTIONS"] = str(root / "no-options.json")
