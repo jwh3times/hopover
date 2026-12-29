@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.7] - 2026-12-28
+
+### Added
+
+- Windows Restore can use Linux app selections to install matching winget packages and list alternatives. It translates Git settings, keeps Linux-specific files for reference and puts SSH keys in the Windows profile.
+
 ## [0.36.6] - 2026-12-28
 
 ### Fixed
