@@ -711,8 +711,8 @@ def extract_clone(root, new):
 def copy_release(root, new, private):
     """A release copy's files, less its data folder and the folders in `private` (the data folder in
     use, and the save folders when they are inside), its Backups, the Hopover folders it holds, and the
-    __pycache__ that running it left. Copy-ToolFolder in lib/Backup.ps1 leaves out less: not a save
-    folder inside the tool, nor links. A folder that can't be read is an error, not a gap. Only the
+    __pycache__ that running it left. Unlike Copy-ToolFolder in lib/Backup.ps1, also
+    leave out file links. A folder that can't be read is an error, not a gap. Only the
     files' contents are copied: a USB drive may refuse their modes, and `bash hopover.sh` needs
     none."""
     skip = [Path(p) for p in private if Path(p).exists()]
