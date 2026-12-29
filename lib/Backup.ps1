@@ -395,17 +395,33 @@ function Copy-BackupTo {
         [Parameter(Mandatory)][string]$Destination,
         [securestring]$Password,
         [string]$SevenZip,
-        [switch]$Damage
+        [switch]$Damage,
+        [scriptblock]$OnCreated
     )
     $first = Join-Path $Destination (Split-Path -Leaf $Files[0])
     $copied = New-Object System.Collections.Generic.List[string]
-    $madeFolder = -not (Test-Path -LiteralPath $Destination -PathType Container)
+    $madeFolder = $false
     try {
-        New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+        if (-not (Test-Path -LiteralPath $Destination -PathType Container)) {
+            New-Item -ItemType Directory -Path $Destination | Out-Null
+            $madeFolder = $true
+            if ($OnCreated) { & $OnCreated '' $madeFolder }
+        }
         foreach ($f in $Files) {
-            $to = Join-Path $Destination (Split-Path -Leaf $f)
-            $copied.Add($to)
-            Copy-Item -LiteralPath $f -Destination $to -Force
+            $leaf = Split-Path -Leaf $f
+            $to = Join-Path $Destination $leaf
+            # A file can appear after the name check. Claim only a file we created, and
+            # record it before writing its contents in case the process is stopped.
+            $source = [IO.File]::OpenRead($f)
+            try {
+                $target = [IO.File]::Open($to, 'CreateNew', 'Write')
+                try {
+                    $copied.Add($to)
+                    if ($OnCreated) { & $OnCreated $leaf $madeFolder }
+                    $source.CopyTo($target)
+                } finally { $target.Dispose() }
+            } finally { $source.Dispose() }
+            [IO.File]::SetLastWriteTimeUtc($to, [IO.File]::GetLastWriteTimeUtc($f))
         }
         if ($Damage) {
             $last = $copied[$copied.Count - 1]

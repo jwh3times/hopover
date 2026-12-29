@@ -584,6 +584,58 @@ Describe 'A second copy of the Backup' {
         @($end.details.copies) | Should -Be @($first, $second)
     }
 
+    It 'keeps the packed Backup readable on interruption and removes only the pieces this copy created' {
+        . (Join-Path $root 'lib\Jobs.ps1')
+        $run = New-Run
+        $events = Get-JobEventsPath $run.Dir
+        $copy = New-TestFolder
+        $result = Invoke-NewBackup $run 'Saved' @('-EventLog', """$events""", '-CopyTo', """$copy""")
+        $result.ExitCode | Should -Be 0 -Because $result.Out
+        $job = @{ id = '20260101-000000-aaaaaa'; kind = 'backup'; name = 'Saved'; destination = $run.Out }
+        [IO.File]::WriteAllText((Join-Path $run.Dir 'job.json'), (ConvertTo-Json $job), $Utf8)
+        # Replay the real events up to the point where the job has written the copy but
+        # hasn't confirmed it. A file the job didn't create must survive, even a matching piece.
+        $before = [Collections.Generic.List[string]]::new()
+        foreach ($line in (Read-TextLines $events)) {
+            $entry = $line | ConvertFrom-Json
+            if ($entry.step -eq 'copy' -and $entry.type -eq 'step-finished') { break }
+            $before.Add($line)
+        }
+        # If the copy already passed its test, it stays too.
+        [IO.File]::WriteAllLines($events, [string[]]($before.ToArray() + $line), $Utf8)
+        Close-EndedJob $run.Dir 'job-interrupted' | Should -BeTrue
+        Join-Path $copy 'Saved.hopover.7z' | Should -Exist
+        (Read-JobEvents $events).Events[-1].details.copyTo | Should -BeNullOrEmpty
+
+        [IO.File]::WriteAllLines($events, $before.ToArray(), $Utf8)
+        $other = Join-Path $copy 'Saved.hopover.7z.002'
+        [IO.File]::WriteAllText($other, 'mine')
+        Close-EndedJob $run.Dir 'job-ended' @{ exitCode = 9 } | Should -BeTrue
+        Join-Path $copy 'Saved.hopover.7z' | Should -Not -Exist
+        [IO.File]::ReadAllText($other) | Should -Be 'mine'
+        $end = (Read-JobEvents $events).Events[-1]
+        $end.details.exitCode | Should -Be 9
+        $end.details.path | Should -Be (Join-Path $run.Out 'Saved.hopover.7z')
+        $end.details.copyTo | Should -Be $copy
+        $phrase = (New-Object System.Net.NetworkCredential('', 'correct horse battery')).SecurePassword
+        (Test-Backup -Path $end.details.path -Password $phrase -SevenZip $SevenZip).Result | Should -Be 'ok'
+    }
+
+    It 'never overwrites or removes a piece that appeared after the initial name check' {
+        $from = New-TestFolder
+        $copy = New-TestFolder
+        $files = foreach ($part in '001', '002') {
+            $path = Join-Path $from "Test.hopover.7z.$part"
+            [IO.File]::WriteAllText($path, 'piece')
+            $path
+        }
+        $existing = Join-Path $copy 'Test.hopover.7z.002'
+        [IO.File]::WriteAllText($existing, 'mine')
+        (Copy-BackupTo -Files $files -Destination $copy -SevenZip $SevenZip).Ok | Should -BeFalse
+        [IO.File]::ReadAllText($existing) | Should -Be 'mine'
+        Join-Path $copy 'Test.hopover.7z.001' | Should -Not -Exist
+    }
+
     It 'copies every piece of a split Backup, and tests the copy from its first piece' {
         # 3 MB that 7-Zip can't shrink, in 1 MB pieces.
         $source = New-TestFolder

@@ -118,7 +118,7 @@ When a step needs Windows to restart before the rest can work (a driver or a Win
 
 ### While Hopover runs
 
-- **It runs in the background.** Closing the browser tab doesn't stop it, and opening Hopover again shows how it's going. Only closing Hopover's window (on Linux, the terminal), or **Stop…** confirmed on the page, ends it; either way its working copy is removed, and so is the Backup unless it had finished packing. A stopped Restore keeps what it restored so far, since every step is safe to run again, and a stopped Restore or Open removes a copy it had only partly unpacked.
+- **It runs in the background.** Closing the browser tab doesn't stop it, and opening Hopover again shows how it's going. Only closing Hopover's window (on Linux, the terminal), or **Stop…** confirmed on the page, ends it; either way its working copy is removed, and so is the Backup unless it had finished packing. Once packing finishes, the page tells you where the Backup is saved. Stopping during the second copy removes its unfinished pieces and keeps the first Backup. A stopped Restore keeps what it restored so far, since every step is safe to run again, and a stopped Restore or Open removes a copy it had only partly unpacked.
 - **One Hopover at a time.** Starting it again while it runs just opens the page again.
 - **Only you can reach it.** The page is served on this PC only, every request to its API needs a token that changes each run, and the page can reach nothing but Hopover itself. Hopover makes no network request of its own except downloading 7-Zip when no copy came with it (and, when it restores, the apps it installs; on Linux, also what it needs to run).
 

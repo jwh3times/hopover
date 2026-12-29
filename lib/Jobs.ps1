@@ -11,7 +11,7 @@
 #                                    ready.json     what a Ready check found, which the page judges
 #
 # An event is { type, time, step?, code?, details?, percent?, ok? }. Types: job-started,
-# step-started, step-finished, item, percent, message, job-finished. Codes name a message in the
+# step-started, step-finished, copy-created, item, percent, message, job-finished. Codes name a message in the
 # page's string table; details fill it in.
 
 function Get-HopoverHome { Split-Path -Parent (Get-OptionsPath) }
@@ -179,7 +179,28 @@ function Close-EndedJob([string]$Dir, [string]$Code, $Details) {
     $read = Read-JobEvents $events
     if (@($read.Events | Where-Object { $_.type -eq 'job-finished' }).Count) { return $false }
     Remove-JobStaging $Dir
-    $packed = @($read.Events | Where-Object { $_.type -eq 'step-finished' -and $_.step -eq 'pack' -and $_.ok }).Count
+    $finished = @($read.Events | Where-Object { $_.type -eq 'step-finished' })
+    $packed = $finished | Where-Object { $_.step -eq 'pack' -and $_.ok } | Select-Object -Last 1
+    if ($job.kind -eq 'backup' -and $packed.details.path) {
+        if (-not $Details) { $Details = @{} }
+        $Details.path = $packed.details.path
+        $copyTo = $packed.details.copyTo
+        $copyEnd = $finished | Where-Object { $_.step -eq 'copy' } | Select-Object -Last 1
+        if ($copyTo -and -not $copyEnd.ok) {
+            $Details.copyTo = $copyTo
+            # The child cannot run its catch after a hard stop. Clear only files it opened
+            # with CreateNew, and only until it reported the result of its own cleanup.
+            $created = @($read.Events | Where-Object { $_.type -eq 'copy-created' })
+            if (-not $copyEnd -and $created.Count -and (Test-Path -LiteralPath $copyTo -PathType Container)) {
+                foreach ($file in @(Get-BackupFiles $copyTo $job.name)) {
+                    if ($file.Name -cin $created.details.name) { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue }
+                }
+                if ($created[0].details.madeFolder) {
+                    try { [IO.Directory]::Delete($copyTo) } catch { Write-Verbose "Could not remove $copyTo" }
+                }
+            }
+        }
+    }
     if ($job.kind -eq 'backup' -and -not $packed -and $job.destination -and $job.name -and (Test-Path -LiteralPath $job.destination)) {
         # FullName: in Windows PowerShell 5.1 a file from Get-ChildItem turns into its bare name.
         foreach ($f in @(Get-BackupFiles $job.destination $job.name)) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
