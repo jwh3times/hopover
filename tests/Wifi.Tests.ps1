@@ -261,7 +261,7 @@ Describe 'Wi-Fi networks added back by the Windows restore' {
         New-Network $new.Store $phone -Key 'new-pc-key'
         $plan = Join-Path $old.Folder 'plan.json'
         [IO.File]::WriteAllText($plan, (ConvertTo-Json -Depth 4 -InputObject @{ SkipSteps = @(); Skip = @{ wifi = @($cafe) } }), $Utf8)
-        $out = & (Join-Path $root 'Restore.ps1') -Steps wifi -DataDir (Join-Path $old.Folder 'data') -MigrationRoot $old.Folder -DevRoot (Join-Path $old.Folder 'no-dev') `
+        $out = & (Join-Path $root 'Restore.ps1') -LogDir $TestDrive -Steps wifi -DataDir (Join-Path $old.Folder 'data') -MigrationRoot $old.Folder -DevRoot (Join-Path $old.Folder 'no-dev') `
             -Plan $plan -Netsh $Netsh -WifiAdapter { $true } *>&1 | Out-String -Width 4096
         $out | Should -Match 'wifi\s+added 1 network\(s\); 1 already there, kept'
         Get-Added $new | Should -Be @('add Home all')
@@ -273,7 +273,7 @@ Describe 'Wi-Fi networks added back by the Windows restore' {
         $null = Invoke-WifiBackup $old
         $new = New-Pc
         $todo = Join-Path $old.Folder 'todo.json'
-        $null = & (Join-Path $root 'Restore.ps1') -Steps wifi -DataDir (Join-Path $old.Folder 'data') -MigrationRoot $old.Folder -DevRoot (Join-Path $old.Folder 'no-dev') `
+        $null = & (Join-Path $root 'Restore.ps1') -LogDir $TestDrive -Steps wifi -DataDir (Join-Path $old.Folder 'data') -MigrationRoot $old.Folder -DevRoot (Join-Path $old.Folder 'no-dev') `
             -IgnorePlan -Netsh $Netsh -WifiAdapter { $false } -TodoFile $todo *>&1
         $items = @(Read-JsonList $todo)
         @($items | ForEach-Object { "$($_.code)|$($_.step)|$($_.elevated)|$($_.finish)|$(@($_.details.names) -join ',')" }) | Should -Be @('todo-wifi-no-adapter|wifi|False|True|Home')

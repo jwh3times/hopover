@@ -528,7 +528,7 @@ function Copy-ToolFolder([string]$Destination, [string]$ToolRoot, [string]$Seven
 
 # START HERE.txt beside the Backups in a folder: each one there, with when it was made, and how to
 # put one back on Windows and on Linux, from the Hopover folder beside them, or from the download
-# when there is none ($ToolThere false). Each Back up into the folder writes it again.
+# when neither this run nor an earlier one left a copy. Each Back up writes it again.
 function Write-StartHere([string]$Destination, [bool]$ToolThere) {
     $backups = @(Get-ChildItem -LiteralPath $Destination -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.hopover\.7z(\.001)?$' } | Sort-Object LastWriteTime)
     $lines = @('Hopover Backups', '===============', '', 'This folder holds these Backups of a PC, made by Hopover:', '')
@@ -537,20 +537,28 @@ function Write-StartHere([string]$Destination, [bool]$ToolThere) {
         $lines += "  $($b.Name)   made $($b.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))$pieces"
     }
     $lines += ''
-    if ($ToolThere) {
+    $folder = Join-Path $Destination 'Hopover'
+    if ($ToolThere -or (Test-Path -LiteralPath (Join-Path $folder $ToolCopyMarker) -PathType Leaf)) {
         $lines += @(
             'To put one back on a fresh Windows PC:',
             '  1. Open the Hopover folder beside this file.',
             '  2. Double-click Hopover.cmd. Your browser opens Hopover''s page.',
             '  3. Choose Restore. It lists the Backups in this folder; if one isn''t listed,',
-            '     use Choose file... and pick it here.',
+            '     use Choose file... and pick it here.')
+        if (-not (Test-Path -LiteralPath (Join-Path $folder 'lib\7zr.exe') -PathType Leaf)) {
+            $lines += '  Hopover downloads 7-Zip there the first time, so that PC needs the network.'
+        }
+        $lines += @(
             '',
             'To put one back on Linux, open a terminal in this folder and run:',
             '  bash Hopover/hopover.sh',
-            'then choose Restore in the page it opens.')
+            'then choose Restore in the page it opens.',
+            '',
+            'If Restore says the Backup needs a newer Hopover, download the latest from',
+            '  https://github.com/jwh3times/hopover/releases/latest')
     } else {
         $lines += @(
-            'There is no Hopover folder here. Download Hopover from',
+            'Download Hopover from',
             '  https://github.com/jwh3times/hopover/releases/latest',
             'and unzip it. On Windows, double-click Hopover.cmd in it; on Linux, run bash hopover.sh',
             'in it. Then choose Restore, and Choose file... to pick a Backup from this folder.')
