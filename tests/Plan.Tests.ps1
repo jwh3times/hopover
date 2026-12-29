@@ -30,6 +30,25 @@ BeforeAll {
     function Find-Group($Groups, [string]$Id) { @($Groups | Where-Object id -EQ $Id)[0] }
 }
 
+Describe 'Linux Backup on Windows' {
+    It 'offers known apps by catalog key and shows alternatives without installing unknown launchers' {
+        $pc = New-FixturePc
+        $apps = @(
+            @{ catalogKey = 'Git.Git'; apt = 'git' }
+            @{ catalogKey = 'postman'; flatpak = 'com.getpostman.Postman' }
+            @{ catalogKey = 'linux:lutris'; apt = 'lutris' }
+            @{ launcher = 'GitHub.cli' }
+        )
+        [IO.File]::WriteAllText((Join-Path $pc.Root 'hopover.json'), (ConvertTo-Json @{ sourceOs = 'linux'; apps = $apps } -Depth 4), $Utf8)
+        $catalog = Get-FixtureCatalog $pc
+        (Find-PlanItem $catalog winget 'Git.Git').detail | Should -Match 'winget.*Git.Git'
+        (Find-PlanItem $catalog winget 'postman').detail | Should -Match 'Postman.Postman'
+        (Find-PlanItem $catalog winget 'linux:lutris').detail | Should -Match 'Steam'
+        (Find-PlanItem $catalog winget 'GitHub.cli').detail | Should -Match 'by hand'
+        Find-PlanItem $catalog winget 'Mozilla.Firefox' | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Customize file view' {
     It 'shows a file under a data folder reached through a short 8.3 name' {
         $data = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'long-named-data')).FullName
@@ -419,6 +438,19 @@ Describe 'A scan lists what a Back up would hold' {
         $out | Should -Match 'extract app-notepadplusplus\.zip'
     }
 
+    It 'keeps separate transcripts in the requested folder when two restores start together' {
+        $pc = New-FixturePc
+        $logs = New-Item -ItemType Directory -Path (Join-Path $pc.Root 'logs')
+        # An empty manifest exercises the transcript without restoring anything.
+        [IO.File]::WriteAllText((Join-Path $pc.Root 'extras\manifest.json'), '{"Items":[]}', $Utf8)
+        foreach ($run in 1, 2) {
+            & $Restore -LogDir $logs.FullName -Steps app-data -DataDir $pc.Data -MigrationRoot $pc.Root -DevRoot $pc.Dev -IgnorePlan *>&1 | Out-Null
+        }
+        $files = @(Get-ChildItem -LiteralPath $logs.FullName -Filter 'restore-*.log')
+        $files.Count | Should -Be 2
+        foreach ($file in $files) { $file.Name | Should -Match '-[a-f0-9]{32}(-admin)?\.log$' }
+    }
+
     It 'is never restored for real: a scan''s items have no archive to restore' {
         $pc = New-FixturePc
         $into = Join-Path $pc.Root 'restored'
@@ -427,7 +459,7 @@ Describe 'A scan lists what a Back up would hold' {
         $m = Read-JsonFile $manifest
         foreach ($i in @($m.Items)) { $i.Status = 'listed'; $i.RestoreTo = Join-Path $into 'App' }
         [IO.File]::WriteAllText($manifest, (ConvertTo-Json -Depth 4 -InputObject $m), $Utf8)
-        $out = & $Restore -Steps app-data -DataDir $pc.Data -MigrationRoot $pc.Root -DevRoot $pc.Dev -IgnorePlan *>&1 | Out-String
+        $out = & $Restore -LogDir $pc.Root -Steps app-data -DataDir $pc.Data -MigrationRoot $pc.Root -DevRoot $pc.Dev -IgnorePlan *>&1 | Out-String
         $out | Should -Match 'no app items'
         $out | Should -Not -Match 'extract app-notepadplusplus'
     }

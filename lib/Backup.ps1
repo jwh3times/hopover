@@ -454,11 +454,11 @@ $ToolCopyMarker = '.hopover-copy'
 # lib\version.txt. From a clone that is what git archive gives, under the rules .gitattributes sets
 # for the zip; a clone git can't read gets no folder (an error), never a copy of its whole tree.
 # From a release copy it is every file, less its data folder (and -DataDir, when it is inside),
-# its Backups and the Hopover folders it holds. A Hopover folder already there is replaced only
+# its save folders, its Backups and the Hopover folders it holds. A Hopover folder already there is replaced only
 # when Hopover wrote it ($ToolCopyMarker) and it holds no data folder; any other is left alone.
 # The new folder is built beside the old one and swapped in once whole. Returns
 # { Written; Path; Reason }.
-function Copy-ToolFolder([string]$Destination, [string]$ToolRoot, [string]$SevenZip, [string]$DataDir) {
+function Copy-ToolFolder([string]$Destination, [string]$ToolRoot, [string]$SevenZip, [string]$DataDir, [string[]]$SaveFolders) {
     $tool = Join-Path $Destination 'Hopover'
     $from = (Resolve-Path -LiteralPath $ToolRoot).ProviderPath.TrimEnd('\')
     # Never replace the running tool, even when reached through a short 8.3 name.
@@ -485,14 +485,25 @@ function Copy-ToolFolder([string]$Destination, [string]$ToolRoot, [string]$Seven
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             [IO.Compression.ZipFile]::ExtractToDirectory($zip, $new)
         } else {
-            $skip = @()
-            if ($DataDir -and (Test-Path -LiteralPath $DataDir)) { $skip += (Resolve-Path -LiteralPath $DataDir).ProviderPath.TrimEnd('\') }
-            foreach ($top in @(Get-ChildItem -LiteralPath $from -Force)) {
-                if ($top.Name -in 'data', '.git', 'START HERE.txt' -or $top.Name -like 'Hopover' -or $top.Name -like 'Hopover.partial-*') { continue }
-                $found = if ($top.PSIsContainer) { @(Get-ChildItem -LiteralPath $top.FullName -Recurse -File -Force) } else { @($top) }
-                foreach ($f in $found) {
+            # Compare long paths and prune before descending, including the temporary copy
+            # inside a save folder. Saving in the tool root itself still copies its files.
+            $from = [IO.Path]::GetFullPath($from)
+            $skip = foreach ($folder in (@($Destination, $DataDir) + $SaveFolders)) {
+                if ($folder -and (Test-Path -LiteralPath $folder)) {
+                    [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $folder).ProviderPath).TrimEnd('\')
+                }
+            }
+            $pending = New-Object 'System.Collections.Generic.Stack[string]'
+            $pending.Push($from)
+            while ($pending.Count) {
+                $here = $pending.Pop()
+                foreach ($f in Get-ChildItem -LiteralPath $here -Force) {
+                    if ($here -eq $from -and ($f.Name -in 'data', '.git', 'START HERE.txt', 'Hopover' -or $f.Name -like 'Hopover.partial-*')) { continue }
+                    if ($f.PSIsContainer) {
+                        if ($f.FullName -notin $skip -and -not ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $pending.Push($f.FullName) }
+                        continue
+                    }
                     if ($f.Name -match '\.hopover\.7z(\.\d{3})?$') { continue }
-                    if (@($skip | Where-Object { $f.FullName.StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
                     $dst = Join-Path $new $f.FullName.Substring($from.Length + 1)
                     $dir = Split-Path -Parent $dst
                     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
@@ -517,7 +528,7 @@ function Copy-ToolFolder([string]$Destination, [string]$ToolRoot, [string]$Seven
 
 # START HERE.txt beside the Backups in a folder: each one there, with when it was made, and how to
 # put one back on Windows and on Linux, from the Hopover folder beside them, or from the download
-# when there is none ($ToolThere false). Each Back up into the folder writes it again.
+# when neither this run nor an earlier one left a copy. Each Back up writes it again.
 function Write-StartHere([string]$Destination, [bool]$ToolThere) {
     $backups = @(Get-ChildItem -LiteralPath $Destination -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.hopover\.7z(\.001)?$' } | Sort-Object LastWriteTime)
     $lines = @('Hopover Backups', '===============', '', 'This folder holds these Backups of a PC, made by Hopover:', '')
@@ -526,20 +537,28 @@ function Write-StartHere([string]$Destination, [bool]$ToolThere) {
         $lines += "  $($b.Name)   made $($b.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))$pieces"
     }
     $lines += ''
-    if ($ToolThere) {
+    $folder = Join-Path $Destination 'Hopover'
+    if ($ToolThere -or (Test-Path -LiteralPath (Join-Path $folder $ToolCopyMarker) -PathType Leaf)) {
         $lines += @(
             'To put one back on a fresh Windows PC:',
             '  1. Open the Hopover folder beside this file.',
             '  2. Double-click Hopover.cmd. Your browser opens Hopover''s page.',
             '  3. Choose Restore. It lists the Backups in this folder; if one isn''t listed,',
-            '     use Choose file... and pick it here.',
+            '     use Choose file... and pick it here.')
+        if (-not (Test-Path -LiteralPath (Join-Path $folder 'lib\7zr.exe') -PathType Leaf)) {
+            $lines += '  Hopover downloads 7-Zip there the first time, so that PC needs the network.'
+        }
+        $lines += @(
             '',
             'To put one back on Linux, open a terminal in this folder and run:',
             '  bash Hopover/hopover.sh',
-            'then choose Restore in the page it opens.')
+            'then choose Restore in the page it opens.',
+            '',
+            'If Restore says the Backup needs a newer Hopover, download the latest from',
+            '  https://github.com/jwh3times/hopover/releases/latest')
     } else {
         $lines += @(
-            'There is no Hopover folder here. Download Hopover from',
+            'Download Hopover from',
             '  https://github.com/jwh3times/hopover/releases/latest',
             'and unzip it. On Windows, double-click Hopover.cmd in it; on Linux, run bash hopover.sh',
             'in it. Then choose Restore, and Choose file... to pick a Backup from this folder.')
