@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.14] - 2026-12-28
+
+### Fixed
+
+- A Back up or Restore stops waiting if Docker stops answering during a volume transfer. Hopover names the affected volumes and lets a later Restore retry a volume it couldn't fill.
+
 ## [0.36.13] - 2026-12-28
 
 ### Fixed
