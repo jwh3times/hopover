@@ -35,6 +35,9 @@ import restore_linux
 
 TOOL = Path(__file__).resolve().parent.parent
 
+# Linux may report a userspace NTFS mount as fuseblk. Don't warn on that evidence alone.
+WINDOWS_READABLE = ("vfat", "msdos", "exfat", "ntfs", "ntfs3", "fuseblk", "iso9660", "udf")
+
 
 def result(status, rule, code, **details):
     return {"status": status, "rule": rule, "code": code, "details": details}
@@ -216,6 +219,28 @@ def judge(copies, options, probe, tested, now, max_age_hours=24):
     if repos and not unsaved:
         add("pass", "repos", "repos-saved", count=len(repos))
 
+    media = probe.get("installerMedia", [])
+    if media:
+        add("pass", "installer-media", "installer-found", drives=media)
+    else:
+        add("warn", "installer-media", "no-installer")
+    if any(places[c]["synced"] == "dropbox" for c in kept) and any(
+        f["service"] == "dropbox" and f.get("running") is False for f in probe["syncedFolders"]
+    ):
+        add("warn", "survives-wipe", "dropbox-stopped")
+
+    windows = [d for d in probe["drives"] if any(v.get("windows") for v in d["volumes"])]
+    for d in windows:
+        if d["system"]:
+            add("info", "windows", "windows-on-wiped-drive", drive=d["name"])
+    if kept and all(
+        p["kind"] == "disk"
+        and not p["synced"]
+        and (p["encrypted"] or p["fileSystem"] not in WINDOWS_READABLE)
+        for p in (places[c] for c in kept)
+    ):
+        add("info", "windows", "windows-cant-read")
+
     # A USB drive holding the Backup is safest unplugged while the installer runs, and an encrypted
     # drive is no use without its passphrase.
     on_drives = [places[c] for c in kept if not why_wiped(places[c], options, probe)]
@@ -232,6 +257,8 @@ def judge(copies, options, probe, tested, now, max_age_hours=24):
     built_in = ["confirm-password-manager", "confirm-recovery-codes"]
     if cloud:
         built_in.append("confirm-cloud-backup-account")
+    if windows:
+        built_in += ["confirm-bitlocker-key", "confirm-microsoft-account"]
     built_in += ["confirm-sync-clients", "confirm-licences"]
     confirm += [result("confirm", "confirm-yourself", c) for c in built_in]
     for text in dict.fromkeys(as_list(options.get("confirm"))):
@@ -282,6 +309,8 @@ RULE_NAMES = {
     "recent": "Recent",
     "your-files": "Your files",
     "repos": "Repos",
+    "installer-media": "Installer USB",
+    "windows": "Windows",
 }
 TAG_COLORS = {"pass": "32", "fail": "31", "warn": "33", "info": "90"}
 SERVICES = {"dropbox": "Dropbox", "backblaze": "Backblaze"}
@@ -290,6 +319,19 @@ ELSEWHERE = "a USB drive, a network share or your Dropbox folder"
 # What the command says for each code, filled in by the result's details. The page words the codes
 # both systems share in its own table (MSG in ui/index.html).
 WORDS = {
+    "installer-found": "found a possible installer on {drives}. Check that it boots.",
+    "no-installer": "no installer USB found. Plug one in or use your distribution's USB writer "
+    "to write the installer image to a spare stick before you wipe.",
+    "dropbox-stopped": "Dropbox doesn't appear to be running. Start it and check that the "
+    "Backup finishes uploading.",
+    "windows-on-wiped-drive": "{drive} also appears to hold Windows. Erasing the whole drive "
+    "removes Windows too.",
+    "windows-cant-read": "Windows can't read the drives holding your surviving copies. "
+    "If you're moving to Windows, save a copy on an exFAT or NTFS drive without LUKS.",
+    "confirm-bitlocker-key": "If BitLocker is on, you have its recovery key somewhere "
+    "other than this PC.",
+    "confirm-microsoft-account": "Your Microsoft account password and 2FA work for Windows "
+    "activation and OneDrive.",
     "backup-survives": "a copy survives: {copies}",
     "all-copies-wiped": "no copy is sure to survive the wipe: {copies}. "
     f"Copy the Backup to {ELSEWHERE}.",
