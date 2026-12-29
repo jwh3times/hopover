@@ -43,6 +43,32 @@
     "Obsidian.Obsidian": "obsidian", "Postman.Postman": "postman", "Discord.Discord.Canary": "Discord.Discord"
   },
 
+  "windows": {
+    "winget": {
+      "postman": "Postman.Postman", "obsidian": "Obsidian.Obsidian", "gimp": "GIMP.GIMP",
+      "teamviewer": "TeamViewer.TeamViewer", "zoom": "Zoom.Zoom", "wowup": "WowUp.Wowup.CF"
+    },
+    "alternatives": {
+      "linux:lutris": "Steam or the game's Windows launcher",
+      "linux:build-tools": "Visual Studio Build Tools",
+      "linux:solaar": "Logitech Options+",
+      "linux:kdiskmark": "CrystalDiskMark",
+      "linux:gsmartcontrol": "CrystalDiskInfo",
+      "linux:flameshot": "Snipping Tool",
+      "linux:meld": "WinMerge",
+      "linux:heroic": "the Heroic Games Launcher Windows installer",
+      "linux:jetbrains-toolbox": "the JetBrains Toolbox Windows installer",
+      "linux:claude-code": "the Claude Code Windows installer",
+      "python3": "the Python install manager",
+      "dotnet-sdk": "the matching .NET SDK for Windows",
+      "dotnet-runtime": "the matching .NET runtime for Windows",
+      "dotnet-aspnetcore": "the matching ASP.NET Core runtime for Windows",
+      "msopenjdk": "Microsoft Build of OpenJDK for Windows",
+      "oracle-jdk": "Oracle JDK for Windows",
+      "openjdk": "Eclipse Temurin for Windows"
+    }
+  },
+
   "packages": {
     "linux:build-tools": { "name": "C/C++ build tools", "methods": [ { "distro": { "apt": ["build-essential", "pkg-config"], "dnf": ["gcc", "gcc-c++", "make", "pkgconf-pkg-config"], "pacman": ["base-devel"] } } ] },
     "Git.Git":           { "name": "Git", "methods": [ { "distro": "git" } ] },

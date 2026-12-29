@@ -14,6 +14,72 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.8] - 2026-12-28
+
+### Added
+
+- Restore on Linux uses the new distro’s install methods for apps saved on Linux, reports unmapped launchers and keeps Linux Git credential helpers. Preview restore now shows a dry run of an open Backup.
+
+## [0.36.7] - 2026-12-28
+
+### Added
+
+- Windows Restore can use Linux app selections to install matching winget packages and list alternatives. It translates Git settings, keeps Linux-specific files for reference and puts SSH keys in the Windows profile.
+
+## [0.36.6] - 2026-12-28
+
+### Fixed
+
+- On Windows, saving a Backup inside Hopover’s own folder no longer puts files from either save folder in the copy of Hopover beside the Backup.
+
+## [0.36.5] - 2026-12-28
+
+### Fixed
+
+- A scan or Back up on Windows or Linux skips Docker volumes without a warning when the Docker command is missing. A stopped Docker still needs attention.
+
+## [0.36.4] - 2026-12-28
+
+### Fixed
+
+- If Hopover can’t save a fresh copy of itself beside your Backup, `START HERE.txt` now points to the earlier copy when it’s still there. Beside an unrelated folder it tells you where to download Hopover.
+
+## [0.36.3] - 2026-12-28
+
+### Fixed
+
+- A Linux Restore now puts the selected Docker volumes on your to-do list when Docker is missing, stopped or refuses access.
+
+## [0.36.2] - 2026-12-28
+
+### Changed
+
+- The Google Drive research now includes shared test cases for ambiguous ownership, upload state, stale roots and per-account failures. Automatic exclusions remain disabled.
+
+## [0.36.1] - 2026-12-28
+
+### Fixed
+
+- Restore logs have unique names even when two runs start in the same second. Tests keep logs in their scratch folders and clean up read-only Git objects on Windows.
+
+## [0.36.0] - 2026-12-28
+
+### Added
+
+- The Linux Ready check warns about a missing installer USB and a stopped Dropbox. It flags Windows on a drive the reinstall wipes, asks about BitLocker and your Microsoft account when it detects Windows, and tells you if Windows can't read any surviving copy.
+
+## [0.35.9] - 2026-12-28
+
+### Fixed
+
+- The contributor guide explains why native command stand-ins accept repeated flags and how to avoid competing for the same restore log.
+
+## [0.35.8] - 2026-12-28
+
+### Fixed
+
+- The website now explains that Windows can start a restore offline and Linux may need a connection to install missing tools.
+
 ## [0.35.7] - 2026-12-27
 
 ### Changed

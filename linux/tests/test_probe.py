@@ -315,6 +315,8 @@ class SystemProbeTests(unittest.TestCase):
     def run_tool(self, args):
         """lsblk, printing the columns it is asked for. It nests a disk's volumes under it only
         when NAME is one of them; else it lists every device by itself."""
+        if args[:4] == ["stat", "-c", "%n", "--"]:
+            return 1, "\n".join(p for p in args[4:] if Path(p).exists())
         if args[0] == "stat":
             return 0, ""
         if args[0] != "lsblk":
@@ -677,11 +679,46 @@ class SystemProbeTests(unittest.TestCase):
             self.drives("volumes"),
             {
                 "sda": [
-                    {"label": "STICK", "folder": "/media/me/STICK", "fileSystem": "vfat"},
-                    {"label": "Old PC", "folder": None, "fileSystem": "ntfs"},
+                    {
+                        "label": "STICK",
+                        "folder": "/media/me/STICK",
+                        "fileSystem": "vfat",
+                        "windows": False,
+                    },
+                    {"label": "Old PC", "folder": None, "fileSystem": "ntfs", "windows": False},
                 ]
             },
         )
+
+    def test_finds_windows_without_mistaking_a_data_drive_for_it(self):
+        (self.root / "mnt/dual/Windows/System32").mkdir(parents=True)
+        self.disk("sda", self.row("sda1", fstype="ntfs", mountpoints=["/mnt/dual"]))
+        self.disk("sdb", self.row("sdb1", fstype="ntfs", label="Data"))
+        self.disk("sdc", self.row("sdc1", fstype="BitLocker"))
+        self.disk("sdd", self.row("sdd1", fstype="ntfs", label="Windows"))
+        held = self.drives("volumes")
+        self.assertEqual([held[d][0]["windows"] for d in held], [True, False, True, True])
+
+    def test_finds_installer_media_only_on_external_drives_even_unmounted(self):
+        self.disk("sda", fstype="iso9660")
+        self.disk("sdb", tran="usb", fstype="vfat", label="DATA")
+        self.assertEqual(self.probe()["installerMedia"], [])
+        self.disk("sdc", tran="usb", fstype="iso9660")
+        self.disk("sdd", self.row("sdd1", fstype="udf"), tran="usb")
+        self.disk("sde", self.row("sde1", fstype="vfat", label="ESD-USB"), tran="usb")
+        self.assertEqual(self.probe()["installerMedia"], [f"Model sd{d}, 1 GB" for d in "cde"])
+
+    def test_finds_the_installer_files_on_a_mounted_usb(self):
+        self.disk("sda", tran="usb", mountpoints=["/media/me/STICK"])
+        stick = self.root / "media/me/STICK"
+        stick.mkdir(parents=True)
+        self.assertFalse(self.probe()["installerMedia"])
+        for name in ("sources/install.esd", ".disk/info", "casper", "live", "LiveOS", "arch/boot"):
+            path = stick / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+            self.assertEqual(self.probe()["installerMedia"], ["Model sda, 1 GB"], name)
+            path.unlink()
 
     def test_only_usb_drives_and_memory_cards_are_external(self):
         self.disk("sda", hotplug=True, rm=True)
@@ -759,7 +796,14 @@ class SystemProbeTests(unittest.TestCase):
         (self.home / ".dropbox/info.json").write_text(info, encoding="utf-8")
         found = self.probe("home/me/Dropbox/Backups/x", "home/me/Dropbox old/x")
         self.assertEqual([p["synced"] for p in found["copies"]], ["dropbox", None])
-        self.assertEqual(found["syncedFolders"], [{"service": "dropbox", "path": str(box)}])
+        folder = {"service": "dropbox", "path": str(box), "running": False}
+        self.assertEqual(found["syncedFolders"], [folder])
+        (self.root / "proc/123").mkdir()
+        process = self.root / "proc/123/comm"
+        process.write_bytes(b"dropbox-helper\n")
+        self.assertEqual(self.probe()["syncedFolders"], [folder])
+        process.write_bytes(b"dropbox\n")
+        self.assertEqual(self.probe()["syncedFolders"], [{**folder, "running": True}])
 
     @unittest.skipIf(os.name != "posix", "needs a symbolic link")
     def test_a_copy_a_link_in_dropbox_leads_to_isnt_synced(self):

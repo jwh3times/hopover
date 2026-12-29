@@ -69,7 +69,7 @@ Only you can do these: no check can see them.
 3. On the page, click **Restore**, pick the Backup (or **Choose file…**), type its password and click **Open**.
 4. Turn off any group you don't want back or use **Customize…** to untick individual items. **Back to Restore** saves your choices.
 5. Click **Restore** and leave the terminal open until it's done.
-6. Work through the to-do list on Hopover's start page, ticking each item as you go: what has no Linux version (with alternatives), sign-ins, Wi-Fi networks to join by hand, Docker volumes to restore again if Docker didn't answer, bookmarks to import, extensions to install again, printers to set up again, and config files set aside as `*.windows.*` to merge.
+6. Work through the to-do list on Hopover's start page, ticking each item as you go: what has no Linux version (with alternatives), sign-ins, Wi-Fi networks to join by hand, Docker volumes to restore again if Docker was unavailable, bookmarks to import, extensions to install again, printers to set up again, and config files set aside as `*.windows.*` to merge.
 7. Click **I'm done** once the restore is finished, which deletes the unpacked copy, then log out and back in so PATH, secret environment variables and group changes (docker) apply.
 8. Games: launch Steam once and enable Proton; install Battle.net, the EA app and others through Lutris, and Epic/GOG games through Heroic. Copy game settings and addons from the Backup's extras into the Wine prefix if you want them.
 
