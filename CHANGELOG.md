@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.2] - 2026-12-28
+
+### Changed
+
+- The Google Drive research now includes shared test cases for ambiguous ownership, upload state, stale roots and per-account failures. Automatic exclusions remain disabled.
+
 ## [0.36.1] - 2026-12-28
 
 ### Fixed
