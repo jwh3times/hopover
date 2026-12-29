@@ -111,17 +111,22 @@ one, so neither step starts a scan. Follow the `land` skill's step for a `blocke
 
 ## Merging several PRs
 
-`main` requires branches up to date, and auto-merge is disabled for the repository (`--auto` is
-refused). Once one PR merges, the next shows `BEHIND`: `gh pr update-branch <n>`, poll
-`mergeStateStatus` until `CLEAN`, then `gh pr merge <n> --merge`.
-
-- **PRs merge in any order.** No branch names a version or edits `CHANGELOG.md`: each writes its
-  own `changelog.d/<branch-slug>.md` fragment
-  ([ADR 0001](../adr/0001-stamp-changelog-on-tag.md)), so open PRs don't collide over the changelog.
+- **Independent PRs can merge in any order.** Each branch writes its own
+  `changelog.d/<branch-slug>.md` fragment ([ADR 0001](../adr/0001-stamp-changelog-on-tag.md)).
+  The release workflow names the version and updates `CHANGELOG.md`.
+- **Merge stacked PRs parent first.** Once the parent lands, retarget the child to `main` if needed.
+  Run `gh pr view <n> --json baseRefName,closingIssuesReferences,body`. Check that the base is
+  `main` and that every issue the child should close appears in `closingIssuesReferences`.
+  If a link is missing despite a correct closing keyword, update any stale stack note in the
+  PR body that still describes the old base or pending parent. Run the same query again and
+  verify the link before merging.
 - **Wait for the stamp before updating the next branch.** About a minute after each merge, the
   release workflow's `tag` job pushes a `chore(release): v<x.y.z> [skip ci]` commit that moves
-  `main` again. Run `gh pr update-branch` after that, or the branch needs a second update and a
-  second CI run.
+  `main` again. Updating earlier can cost a second branch update and CI run.
+- **Bring the next branch up to date.** `main` requires this and the repository disables auto-merge.
+  If the PR is `BEHIND`, run `gh pr update-branch <n>`. Recheck the required checks and
+  `mergeStateStatus` as described [above](#before-merging). Once the PR is `CLEAN` and the
+  checks pass, merge with `gh pr merge <n> --merge`.
 
 ## After the merge
 

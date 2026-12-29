@@ -26,5 +26,6 @@ public-contributor state, and the scripts take `-DataDir` or `$env:HOPOVER_DATA`
 
 ## Dev stack
 
-none: Hopover runs no local services. `linux/tests/Test-LinuxRestore.ps1` and
-`linux/tests/Test-HopoverSh.ps1` start throwaway Docker containers and remove them themselves.
+none. Hopover runs no local services. The manual integration checks `linux/tests/Test-LinuxRestore.ps1`,
+`linux/tests/Test-HopoverSh.ps1` and `bash linux/tests/check-linux-source.sh` need Docker and network
+access. Each removes its own containers. CI runs none of these checks.

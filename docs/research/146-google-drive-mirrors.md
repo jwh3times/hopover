@@ -208,7 +208,10 @@ pause and sync status in the client. Compare both probe modes in both shells
 against that observation, recording only synthetic account and location labels,
 elapsed times and verdicts. Require a stable owner across restarts and a distinct
 owner when a path changes hands. Repeat across independently prepared states
-without changing Drive settings during probing. CI uses only the fixture.
+without changing Drive settings during probing.
+
+The shared fixture has been checked locally. It is proposed input for CI.
+No automated test reads it yet.
 
 All positive cases below are hypothetical. No live client state transition,
 ownership mapping, metadata layout or timeout budget has been validated here.
