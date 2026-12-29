@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.5] - 2026-12-28
+
+### Fixed
+
+- A scan or Back up on Windows or Linux skips Docker volumes without a warning when the Docker command is missing. A stopped Docker still needs attention.
+
 ## [0.36.4] - 2026-12-28
 
 ### Fixed
