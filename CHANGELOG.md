@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.9] - 2026-12-28
+
+### Fixed
+
+- On Windows and Linux, Back up now explains when Docker is stopped, does not answer or cannot list its volumes, and how to try again after a scan or Back up.
+
 ## [0.36.8] - 2026-12-28
 
 ### Added
