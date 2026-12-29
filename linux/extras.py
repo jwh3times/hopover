@@ -36,6 +36,7 @@ import socket
 import stat
 import sys
 import tempfile
+import uuid
 import zipfile
 from datetime import datetime
 from fnmatch import fnmatchcase
@@ -397,28 +398,34 @@ def docker_volumes(ex, run):
     folder.mkdir(parents=True, exist_ok=True)
     done, failed = 0, []
     for v in vols:
-        code, _ = run(
-            [
-                "docker",
-                "run",
-                "--rm",
-                "-v",
-                f"{v}:/data:ro",
-                "-v",
-                f"{folder}:/backup",
-                "alpine",
-                "tar",
-                "czf",
-                f"/backup/{v}.tgz",
-                "-C",
-                "/data",
-                ".",
-            ]
-        )
-        if code == 0 and (folder / f"{v}.tgz").is_file():
-            done += 1
-        else:
-            failed.append(v)
+        # Restore takes every .tgz, even after an interrupted capture.
+        partial = folder / f"{uuid.uuid4().hex}.part"
+        try:
+            code, _ = run(
+                [
+                    "docker",
+                    "run",
+                    "--rm",
+                    "-v",
+                    f"{v}:/data:ro",
+                    "-v",
+                    f"{folder}:/backup",
+                    "alpine",
+                    "tar",
+                    "czf",
+                    f"/backup/{partial.name}",
+                    "-C",
+                    "/data",
+                    ".",
+                ]
+            )
+            if code == 0 and partial.is_file():
+                partial.replace(folder / f"{v}.tgz")
+                done += 1
+            else:
+                failed.append(v)
+        finally:
+            partial.unlink(missing_ok=True)
     note = f"{done} of {len(vols)} named volumes" + (
         f"; failed: {', '.join(failed)}" if failed else ""
     )

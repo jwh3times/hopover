@@ -471,6 +471,23 @@ class DockerVolumes(unittest.TestCase):
         )
         self.assertIn("pgdata:/data:ro", m.docker_runs[0])
 
+    def test_a_failed_volume_leaves_only_the_complete_archives(self):
+        m = Machine(self)
+        m.docker_up = True
+        m.volumes = ["ok", "broken"]
+        run = m.run
+
+        def failing(args):
+            result = run(args)  # writes even the archive that fails
+            return (1, "") if "broken:/data:ro" in args else result
+
+        m.run = failing
+        self.assertEqual(m.backup(), ["docker-volumes"])
+        item = m.items()["docker-volumes"]
+        self.assertEqual(item["Status"], "PARTIAL")
+        self.assertIn("failed: broken", item["Note"])
+        self.assertEqual([p.name for p in (m.dest / "docker-volumes").iterdir()], ["ok.tgz"])
+
     def test_says_docker_is_not_running(self):
         m = Machine(self)
         m.backup()

@@ -46,6 +46,7 @@ import urllib.request
 import uuid
 import zipfile
 from collections import namedtuple
+from contextlib import suppress
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree
 
@@ -2116,6 +2117,38 @@ def step_dev_extras(ctx):
             f"Windows app data in the extras archive ({', '.join(others)}): copy what you need into the Linux app's folder (World of Warcraft: into the Wine/Lutris prefix's WoW folder).",
         )
     return f"{total} file(s) from {len(items)} archive(s)"
+
+
+def run_volume(cmd):
+    """Let tar finish while the engine answers. Bound both the probe and container cleanup."""
+    name = "hopover-" + uuid.uuid4().hex
+    quiet = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    client = subprocess.Popen([*cmd[:2], "--name", name, *cmd[2:]], **quiet)
+    try:
+        while True:
+            try:
+                return client.wait(timeout=DOCKER_SECONDS)
+            except subprocess.TimeoutExpired:
+                try:
+                    probe = subprocess.run(["docker", "info"], timeout=DOCKER_SECONDS, **quiet)
+                except (OSError, subprocess.TimeoutExpired):
+                    break
+                if probe.returncode:
+                    break
+        # The transfer may have finished while the probe was running.
+        code = client.poll()
+        return NO_ANSWER if code is None else code
+    finally:
+        if client.poll() is None:
+            client.kill()
+            client.wait()
+            # A stuck engine may not accept the cleanup request either.
+            with suppress(OSError, subprocess.TimeoutExpired):
+                subprocess.run(["docker", "rm", "-f", name], timeout=DOCKER_SECONDS, **quiet)
 
 
 def volume_archives(root):
