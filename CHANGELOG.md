@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.4] - 2026-12-28
+
+### Fixed
+
+- If Hopover can’t save a fresh copy of itself beside your Backup, `START HERE.txt` now points to the earlier copy when it’s still there. Beside an unrelated folder it tells you where to download Hopover.
+
 ## [0.36.3] - 2026-12-28
 
 ### Fixed
