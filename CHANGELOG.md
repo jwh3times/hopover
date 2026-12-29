@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.6] - 2026-12-28
+
+### Fixed
+
+- On Windows, saving a Backup inside Hopover’s own folder no longer puts files from either save folder in the copy of Hopover beside the Backup.
+
 ## [0.36.5] - 2026-12-28
 
 ### Fixed
