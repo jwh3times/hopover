@@ -257,6 +257,36 @@ test('Stop says which Backup stays while the second copy is running', { skip, ti
   assert.equal(await js(shows('No Backup was made')), false);
 }));
 
+test('Back up explains why Linux places are wiped and still accepts typing', { skip, timeout: 240000 }, () => flow('wiped-places', async () => {
+  await home();
+  // Give the shared page the Linux server's destinations, including a Dropbox on the system disk.
+  await js(`(() => {
+    const fetchPage = window.fetch;
+    const places = [
+      { path: '/mnt/data', kind: 'drive', wiped: true, wipeReason: 'system' },
+      { path: '/mnt/old', kind: 'drive', wiped: true, wipeReason: 'marked' },
+      { path: '/mnt/unidentified', kind: 'drive', wiped: true, wipeReason: 'unknown' },
+      { path: '/home/me/Dropbox/Hopover Backups', kind: 'synced', service: 'dropbox', wiped: false }
+    ];
+    window.fetch = (url, options) => url === '/api/destinations'
+      ? Promise.resolve(Response.json({ places })) : fetchPage(url, options);
+  })()`);
+  await click('Back up');
+  await until('the Linux places', `document.querySelector('.places button[title="/mnt/data"]') !== null`);
+  const places = await js(`[...document.querySelectorAll('.places button')].map(b => [b.disabled, b.textContent])`);
+  assert.equal(places.length, 8, 'the same choices for the Backup and its second copy');
+  assert.deepEqual(places.slice(4), places.slice(0, 4));
+  assert.deepEqual(places.slice(0, 4).map(([disabled]) => disabled), [true, true, true, false]);
+  assert.match(places[0][1], /a reinstall wipes this drive/);
+  assert.match(places[1][1], /you said you'll wipe this/);
+  assert.match(places[2][1], /can't tell whether this drive will survive/);
+  assert.ok(await js(`(() => {
+    const input = document.querySelector('input[aria-label="Where to save it"]');
+    input.value = '/mnt/data';
+    return !input.disabled && !input.readOnly && input.checkValidity();
+  })()`));
+}));
+
 test('Back up warns only for selected Docker volumes of unknown size', { skip, timeout: 240000 }, () => flow('docker-room', async () => {
   await home();
   await click('Back up');

@@ -264,14 +264,14 @@ DOCKER_SECONDS = restore_linux.DOCKER_SECONDS
 NO_ANSWER = restore_linux.NO_ANSWER
 
 
-def run_command(args):
+def run_command(args, *, page_timeout=10):
     """Runs a command and returns its exit code and output; 127 when it isn't installed, and
     NO_ANSWER when Docker doesn't answer a question in time."""
     asks_docker = args[0] == "docker" and args[1:2] != ["run"]
     try:
         options = {"timeout": DOCKER_SECONDS if asks_docker else 300}
         if args[0] in PAGE_WAITS_FOR:
-            options = {"timeout": 10, "errors": "replace"}
+            options = {"timeout": page_timeout, "errors": "replace"}
         # Parse stable English fields from these, retaining UTF-8 names.
         if args[0] in ("nmcli", "lpstat", "lsblk"):
             options.update(

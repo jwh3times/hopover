@@ -131,27 +131,15 @@ def dropbox_folders(home):
     return [Path(p) for p in paths if p and isinstance(p, str)]
 
 
-def mounted_volumes(run):
-    """Each mounted file system on a disk of this PC, from lsblk: (the folders it's mounted on, its
-    label, is it on a removable disk). Network drives aren't disks, so they aren't here."""
-    _, out = run(["lsblk", "--json", "--output", "LABEL,MOUNTPOINTS,HOTPLUG,RM"])
-    try:
-        rows = json.loads(out)["blockdevices"] or []
-    except (ValueError, TypeError, KeyError):
-        return []
-    volumes = []
-
-    def walk(rows, removable):
-        for r in rows:
-            # A partition, or an encrypted volume opened on one, is as removable as its disk.
-            on_removable = bool(removable or r.get("hotplug") or r.get("rm"))
-            mounts = [m for m in r.get("mountpoints") or [] if m]
-            if mounts:
-                volumes.append((mounts, r.get("label"), on_removable))
-            walk(r.get("children") or [], on_removable)
-
-    walk(rows, False)
-    return volumes
+def drive_state(drive, marked, system_known):
+    """The Ready check and Back up agree on which drives a reinstall wipes."""
+    if drive["system"]:
+        return "system"
+    if not drive["id"]:
+        return "no-id"
+    if drive["id"].lower() in marked:
+        return "marked"
+    return "kept" if system_known or drive["removable"] else "may-hold-system"
 
 
 def is_drive_folder(folder, root):
@@ -162,18 +150,17 @@ def is_drive_folder(folder, root):
     return any(len(rel.parts) == p.count("/") + 1 and rel.match(p) for p in DRIVE_FOLDERS)
 
 
-def save_places(run, home, root="/"):
+def save_places(run, home, root="/", marked=()):
     """The places the page suggests saving a Backup, as Get-SavePlaces in lib/Probe.ps1 gives them:
     removable drives first, then each synced folder's Hopover Backups folder, then the other
     drives, each as { path, kind (removable, synced, drive), service, label, freeBytes, fileSystem,
-    wiped }. A drive is one mounted on one of DRIVE_FOLDERS that you can write to and that isn't
-    the system's, nor a disc. Of the synced folders it knows Dropbox's, whose client runs on Linux.
-    Nothing says yet which drives you'll wipe, so `wiped` is always False."""
+    wiped }. A wiped place also has wipeReason: system, marked or unknown. Only the disk check
+    runs here: no scan for repos or inspection of drive contents while the page waits."""
     root = Path(root)
     system = {root / f for f in SYSTEM_FOLDERS}
     found = {"removable": {}, "synced": {}, "drive": {}}
 
-    def add(kind, path, on, label, service=None):
+    def add(kind, path, on, label, service=None, reason=None):
         """A place saved in at `path`, on the drive that the folder `on` is on, when `on` is there
         and takes new files."""
         fs = file_system(on, run)
@@ -191,13 +178,36 @@ def save_places(run, home, root="/"):
             "label": label or None,
             "freeBytes": free,
             "fileSystem": fs,
-            "wiped": False,
+            "wiped": bool(reason),
+            **({"wipeReason": reason} if reason else {}),
         }
 
-    for mounts, label, removable in mounted_volumes(run):
-        folders = sorted(Path(m) for m in mounts if is_drive_folder(Path(m), root))
-        if folders and not system.intersection(map(Path, mounts)):
-            add("removable" if removable else "drive", folders[0], folders[0], label)
+    mounts = read_mounts(root / "proc/self/mountinfo")
+    drives, volumes = read_disks(run, root)
+    holding, known = system_disks(root, home, mounts, volumes)
+    disks = {d["device"]: {**d, "system": d["device"] in holding} for d in drives}
+    for volume in volumes.values():
+        paths = [root / m.lstrip("/") for m in volume.mounts if m and m.startswith("/")]
+        folders = sorted(p for p in paths if is_drive_folder(p, root))
+        if not folders or system.intersection(paths):
+            continue
+        folder = folders[0]
+        path = "/" + folder.relative_to(root).as_posix()
+        # lsblk repeats an LVM or RAID volume under each member. For btrfs only the kernel's
+        # membership list shows them all.
+        mount = mount_of(path, mounts)
+        devices = volume.under
+        if mount and mount.file_system == "btrfs":
+            devices = place_of(path, mounts, volumes, root)["disks"]
+        if not devices or not set(devices).issubset(disks):
+            continue
+        members = [disks[d] for d in devices]
+        states = {drive_state(d, marked, known) for d in members}
+        reason = next((s for s in ("system", "marked") if s in states), None)
+        if not reason and states != {"kept"}:
+            reason = "unknown"
+        kind = "removable" if all(d["removable"] for d in members) else "drive"
+        add(kind, folder, folder, volume.label, reason=reason)
     for folder in dropbox_folders(home):
         add("synced", folder / SYNCED_BACKUP_FOLDER, folder, folder.name, "dropbox")
     return [found[kind][p] for kind in found for p in sorted(found[kind])]
@@ -208,7 +218,7 @@ LSBLK = "NAME,KNAME,PATH,MAJ:MIN,TYPE,SIZE,MODEL,TRAN,PTUUID,UUID,FSTYPE,LABEL,M
 
 # A block device and what it is on: `under` is each device at the bottom of it (a disk's name, or
 # "memory" or "other" for what is no disk), and `encrypted` those it is encrypted on.
-Volume = namedtuple("Volume", "name path under encrypted")
+Volume = namedtuple("Volume", "name path under encrypted mounts label")
 
 
 def read_disks(run, root):
@@ -220,7 +230,10 @@ def read_disks(run, root):
 
     def walk(row, bottom, encrypted, held):
         encrypted = encrypted or row["type"] == "crypt"
-        v = volumes.setdefault(row["maj:min"], Volume(row["kname"], row["path"], set(), set()))
+        v = volumes.setdefault(
+            row["maj:min"],
+            Volume(row["kname"], row["path"], set(), set(), row["mountpoints"] or [], row["label"]),
+        )
         v.under.add(bottom)
         if encrypted:
             v.encrypted.add(bottom)
@@ -452,36 +465,42 @@ def repos_of(run, options):
     return found
 
 
+def real_path(path, root):
+    """Where a path leads, as the kernel names it."""
+    inside = Path(os.path.realpath(path)).relative_to(os.path.realpath(root)).as_posix()
+    return "/" if inside == "." else "/" + inside
+
+
+def system_disks(root, home, mounts, volumes):
+    """Which disks hold the system, and whether all were identified."""
+    folders = [root / f for f in WIPED_FOLDERS] + [home]
+    system = [place_of(real_path(f, root), mounts, volumes, root) for f in folders]
+    holding = {d for p in system for d in p["disks"]}
+    # The others need no disk when they are held in memory or on another PC.
+    known = system[0]["kind"] == "disk" and all(
+        p["kind"] in ("disk", "memory", "network") for p in system
+    )
+    return holding, known
+
+
 def system_probe(run, home, options, copies, root="/"):
     """What the Ready check needs to know about this PC, and where each of the `copies` of a
     Backup is, in the shape above."""
     root = Path(root)
-    top = os.path.realpath(root)
-
-    def real(path):
-        """Where a path leads, as the kernel names it."""
-        inside = Path(os.path.realpath(path)).relative_to(top).as_posix()
-        return "/" if inside == "." else "/" + inside
 
     # The copies first: opening its folder is what mounts a drive that mounts itself. stat asks,
     # since it can be given up on: a share whose PC is off holds up whatever asks about it.
     for c in copies:
         if run(["stat", "--", str(c)])[0] == 127:
             raise TimeoutError(f"{c} didn't answer. Is its drive or network share still there?")
-    copies = [(str(c), real(c)) for c in copies]
-    synced = [(str(f), real(f)) for f in dropbox_folders(home) if f.is_dir()]
+    copies = [(str(c), real_path(c, root)) for c in copies]
+    synced = [(str(f), real_path(f, root)) for f in dropbox_folders(home) if f.is_dir()]
     mounts = read_mounts(root / "proc/self/mountinfo")
     drives, volumes = read_disks(run, root)
     installers = inspect_volumes(drives, root, run)
     running = bool(synced) and dropbox_running(root)
 
-    folders = [root / f for f in WIPED_FOLDERS] + [home]
-    system = [place_of(real(f), mounts, volumes, root) for f in folders]
-    holding = {d for p in system for d in p["disks"]}
-    # The others need no disk when they are held in memory or on another PC.
-    known = system[0]["kind"] == "disk" and all(
-        p["kind"] in ("disk", "memory", "network") for p in system
-    )
+    holding, known = system_disks(root, home, mounts, volumes)
 
     def service(path):
         inside = any(path.startswith(folder + "/") for _, folder in synced)

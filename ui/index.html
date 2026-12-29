@@ -721,6 +721,8 @@ const MSG = {
   'place-pieces': () => 'saved in 4 GB pieces (FAT32)',
   'place-uploads': () => 'kept once it has uploaded',
   'place-wiped': () => 'you said you\'ll wipe this',
+  'place-system': () => 'a reinstall wipes this drive',
+  'place-unknown': () => "Hopover can't tell whether this drive will survive a reinstall",
   'password-too-short': () => 'The password needs at least 8 characters.',
   'passwords-differ': () => 'The two passwords are different.',
   'confirm-needed': () => 'That needs a confirmation first.',
@@ -1656,7 +1658,10 @@ function renderBackupForm(values) {
     const notes = place.freeBytes == null ? [] : [t('place-free', { bytes: place.freeBytes })];
     if (place.fileSystem === 'FAT32') notes.push(t('place-pieces'));
     if (place.kind === 'synced') notes.push(t('place-uploads'));
-    if (place.wiped) notes.push(t('place-wiped'));
+    if (place.wiped) {
+      const reason = { system: 'place-system', unknown: 'place-unknown' }[place.wipeReason];
+      notes.push(t(reason || 'place-wiped'));
+    }
     const kind = place.kind === 'synced' ? t('place-synced', place) : t('place-' + place.kind);
     return el('button', { class: 'btn', disabled: !!place.wiped, title: place.path, onclick: () => { input.value = place.path; } },
       place.kind === 'synced' ? (place.label && place.label !== kind ? `${kind}: ${place.label}` : kind)
