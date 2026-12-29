@@ -396,8 +396,8 @@ if ((Test-Wanted 'docker-volumes') -and -not (Test-LeftOut 'docker-volumes' 'doc
             $partName = [guid]::NewGuid().ToString('N') + '.part'
             $partial = Join-Path $volDir $partName
             try {
-                & $Docker run --rm -v "${v}:/data:ro" -v "${volDir}:/backup" alpine tar czf "/backup/$partName" -C /data . 2>$null | Out-Null
-                if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $partial -PathType Leaf)) {
+                $archive = Invoke-Docker 'run', '--rm', '-v', "${v}:/data:ro", '-v', "${volDir}:/backup", 'alpine', 'tar', 'czf', "/backup/$partName", '-C', '/data', '.' -Docker $Docker -Seconds $DockerSeconds
+                if ($archive.State -eq 'ok' -and (Test-Path -LiteralPath $partial -PathType Leaf)) {
                     Move-Item -LiteralPath $partial -Destination (Join-Path $volDir "$v.tgz") -Force
                     $done++
                 } else { $fail += $v }

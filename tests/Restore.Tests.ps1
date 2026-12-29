@@ -412,6 +412,26 @@ Describe 'Restore.ps1 with a Docker that does not answer' -Skip:$ElevatedAtDisco
             [pscustomobject]@{ Out = $out; Todo = @(Read-JsonList $todo); Calls = @(Read-TextLines $log) }
         }
     }
+    It 'names a stuck create and never tries to fill that volume' {
+        $r = Invoke-VolumeRestore -Hangs 'create' -DockerSeconds 3
+        $r.Todo.code | Should -Be @('todo-docker-failed') -Because $r.Out
+        $r.Todo[0].details.names | Should -Be @('new')
+        @($r.Calls | Where-Object { $_ -match ' run | volume rm |late create' }) | Should -BeNullOrEmpty
+    }
+    It 'stops a stuck transfer and removes only its own volume so a retry can fill it' {
+        $r = Invoke-VolumeRestore -Hangs 'transfer' -DockerSeconds 3
+        $r.Todo.code | Should -Be @('todo-docker-failed') -Because $r.Out
+        $r.Todo[0].details.names | Should -Be @('new')
+        ($r.Calls -join ' ') | Should -Match 'run --name (hopover-[a-f0-9]+).*info.*rm -f \1.*volume rm new'
+        ($r.Calls -join ' ') | Should -Not -Match 'volume rm data'
+    }
+    It 'lets a long transfer finish while the engine answers' {
+        $r = Invoke-VolumeRestore -Hangs 'working' -DockerSeconds 3
+        $r.Out | Should -Match 'restored 1 of 2'
+        ($r.Calls -join ' ') | Should -Match 'run .*info'
+        ($r.Calls -join ' ') | Should -Not -Match 'volume rm'
+    }
+
     It 'ends, and puts the volumes on the to-do list to finish once Docker answers' {
         $r = Invoke-VolumeRestore -Hangs 'info' -DockerSeconds 2
         $r.Todo.code | Should -Be @('todo-docker-no-answer') -Because $r.Out
