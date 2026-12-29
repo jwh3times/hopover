@@ -389,7 +389,7 @@ test('Check on Linux offers both copies, browses and marks whole disks by ID', {
   await js(`(() => {
     const copies = ['/mnt/data/PC.7z', '/media/usb/PC.7z'];
     const drives = [
-      { id: 'os', name: 'System SSD, 500 GB', system: true, wiped: true },
+      { id: 'os', name: 'System SSD, 500 GB', system: true, wiped: true, removable: true },
       { id: 'data', name: 'Second SSD, 1 TB', volumes: [{ label: 'Work', folder: '/mnt/data', fileSystem: 'ext4' }] },
       { id: 'usb', name: 'Stick, 32 GB', removable: true }
     ];
@@ -425,6 +425,7 @@ test('Check on Linux offers both copies, browses and marks whole disks by ID', {
   await until('the saved mark', `(${boxes})[3].join() === 'false,true'`);
   await click('Choose file…');
   await until('the folder browser', shows('Spare'));
+  assert.doesNotMatch(await text(), /Choose the Backup to restore/);
   await pick('Spare');
   assert.equal(await js(`document.querySelector('input[aria-label="Spare"]').checked`), true);
 }));

@@ -25,6 +25,7 @@ Standard library only, Python 3.10+.
 import argparse
 import os
 import re
+import signal
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -432,7 +433,8 @@ def saved_probe(probe):
 
 def ready_view(record, options, done):
     """Judge the saved tests with today's Options and time, without reading a copy again."""
-    probe = record["probe"]
+    # The Linux probe gets the provider entirely from Options, so it can change between checks.
+    probe = dict(record["probe"], cloudBackup=system.cloud_backup(options))
     check = judge(
         record["copies"],
         options,
@@ -455,10 +457,14 @@ def ready_view(record, options, done):
     return {"check": check, "drives": drives}
 
 
+def copy_paths(paths):
+    return list(dict.fromkeys(os.path.abspath(p) for p in paths))
+
+
 def check(args):
     """Run the same check from the page and the command line. Return whether it is a go."""
     log = args.event_log
-    copies = list(dict.fromkeys(os.path.abspath(c) for c in args.copy))
+    copies = copy_paths(args.copy)
     options = restore_linux.load_options(
         args.data or os.environ.get("HOPOVER_DATA") or TOOL / "data"
     )
@@ -515,6 +521,11 @@ def check(args):
     return found["ready"]
 
 
+def _stopped(signum, frame):
+    # Unwind run_seven_zip so it also stops 7-Zip, which runs in its own session.
+    raise SystemExit(128 + signum)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Go or no-go before wiping, for one Backup.")
     ap.add_argument("copy", nargs="+", help="a copy of the Backup: its .hopover.7z, or its .001")
@@ -523,6 +534,8 @@ def main(argv=None):
     ap.add_argument("--probe-file", help="for tests: a system probe to read instead of this PC")
     ap.add_argument("--event-log", type=Path, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
+    if args.event_log:
+        signal.signal(signal.SIGTERM, _stopped)
     # Root's Options aren't the user's: the drives they marked would seem kept.
     if getattr(os, "geteuid", lambda: 1)() == 0 and os.environ.get("SUDO_USER"):
         print(

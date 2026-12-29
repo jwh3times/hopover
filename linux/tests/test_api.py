@@ -347,10 +347,7 @@ class ApiCases(ServerTest):
 
     def run_case(self, case):
         profile = self.new_profile()
-        if case.get("options"):
-            path = profile.config / "hopover" / "options.json"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(case["options"]), encoding="utf-8")
+        options = dict(case.get("options") or {})
         waits = case.get("helper") == "waits"
         stub = case.get("backup") or "finishes"
         values = {
@@ -373,6 +370,12 @@ class ApiCases(ServerTest):
         if case.get("probe"):
             probe = ready_probe(expand(case["probe"], values), profile.backups)
             backup.write_json(profile.dir / "probe.json", probe)
+            if cloud := probe["cloudBackup"]:
+                options.setdefault("backup", {"provider": cloud["service"]})
+        if options:
+            path = values["options"]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            backup.write_json(path, options)
         server = self.start_server(profile, waits, stub)
         for n, raw in enumerate(case["steps"], 1):
             if raw.get("os") and "linux" not in raw["os"]:
@@ -731,6 +734,7 @@ class ServerOwnTests(ServerTest):
         path.parent.mkdir(exist_ok=True)
         settings = {
             "_comment": "keep me",
+            "backup": {"provider": "crashplan"},
             "linux": {"devRoot": "/work", "wipedDrives": ["id-marked"]},
         }
         backup.write_json(path, settings)
@@ -768,16 +772,36 @@ class ServerOwnTests(ServerTest):
             self.assertEqual(view.json["check"]["ready"], expected)
         settings["linux"]["wipedDrives"] = ["id-kept"]
         self.assertEqual(backup.read_json(path), settings)
+        settings["backup"]["provider"] = "none"
+        backup.write_json(path, settings)
+        check = self.api(server, "GET", "/api/ready").json["check"]
+        self.assertFalse(check["ready"])
+        self.assertIn("no-cloud-backup", [r["code"] for r in check["results"]])
 
-    def test_ready_can_be_stopped_while_probing_and_keeps_its_password_off_the_command_line(self):
+    def test_ready_can_be_stopped_during_7zip_and_keeps_its_password_off_the_command_line(self):
         profile = self.new_profile()
-        # Reading the fixture waits until a writer opens this pipe.
-        os.mkfifo(profile.dir / "probe.json")
+        # Like the real 7-Zip, this starts in its own session, outside the job's process group.
+        seven = profile.dir / "7z"
+        seven.write_text("#!/bin/sh\nexec sleep 20\n", encoding="utf-8")
+        seven.chmod(0o755)
+        path = str(profile.backups / "Fixture PC.hopover.7z")
+        backup.write_json(
+            profile.dir / "probe.json", test_ready.pc([test_ready.place(path, disks=["sdc"])])
+        )
         server = self.start_server(profile)
-        body = {"paths": [str(profile.backups / "Fixture PC.hopover.7z")], "password": PASSWORD}
+        body = {"paths": [path], "password": PASSWORD}
         job = self.api(server, "POST", "/api/ready", body).json["job"]["id"]
-        self.wait_job(server, job, lambda r: any(e.get("step") == "probe" for e in r["events"]))
-        lines = [c for _, c in self.children_of(server.proc.pid)]
+        self.wait_job(
+            server,
+            job,
+            lambda r: (
+                r["job"]["status"] != "running"
+                or any("sleep 20" in c for _, c in self.children_of(server.proc.pid))
+            ),
+        )
+        children = self.children_of(server.proc.pid)
+        lines = [c for _, c in children]
+        self.assertTrue(any("sleep 20" in c for c in lines), lines)
         self.assertTrue(any("ready.py" in c for c in lines), lines)
         self.assertFalse(any("horse" in c for c in lines), lines)
         active = self.api(server, "GET", "/api/state").json["activeJob"]
@@ -788,6 +812,7 @@ class ServerOwnTests(ServerTest):
         view = self.api(server, "GET", "/api/ready").json
         self.assertEqual(view["latest"]["status"], "stopped")
         self.assertIsNone(view["check"])
+        self.assertFalse(any(self.still_running(pid) for pid, _ in children))
 
     def test_room_check_uses_the_finished_scan_before_starting_capture(self):
         profile = self.new_profile()

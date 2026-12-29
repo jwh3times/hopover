@@ -295,6 +295,10 @@
         {
           "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" },
           "expect": { "status": 200, "json": { "events": [ { "type": "job-finished", "ok": false, "code": "job-stopped", "details": { "path": "{destination}/Saved PC.hopover.7z.001", "copyTo": "{destination}/Copy" } } ] } }
+        },
+        {
+          "request": { "method": "GET", "path": "/api/ready" },
+          "expect": { "status": 200, "json": { "lastBackup": { "copies": [ "{destination}/Saved PC.hopover.7z.001" ] } } }
         }
       ]
     },
@@ -831,7 +835,7 @@
         "installerMedia": [ { "letter": "{usb}", "kind": "windows" } ]
       },
       "steps": [
-        { "request": { "method": "POST", "path": "/api/ready", "body": { "paths": [ "{backups}/Fixture PC.hopover.7z" ], "password": "correct horse battery" } }, "expect": { "status": 200, "json": { "job": { "kind": "ready", "status": "running", "name": "Fixture PC" } } }, "save": { "job": "job.id" } },
+        { "request": { "method": "POST", "path": "/api/ready", "body": { "paths": [ "{backups}/Fixture PC.hopover.7z" ], "password": "correct horse battery" } }, "expect": { "status": 200, "json": { "job": { "kind": "ready", "status": "running", "name": "Fixture PC", "copies": [ "{backups}/Fixture PC.hopover.7z" ] } } }, "save": { "job": "job.id" } },
         {
           "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" },
           "until": { "job": { "status": "finished" } },

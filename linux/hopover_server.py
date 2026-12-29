@@ -240,12 +240,12 @@ def picked_file(start):
         return None, False
     start = start if start and os.path.isdir(start) else os.path.expanduser("~")
     if dialog == "zenity":
-        cmd = ["zenity", "--file-selection", "--title=Choose the Backup to restore"]
+        cmd = ["zenity", "--file-selection", "--title=Choose a Backup"]
         cmd += [f"--filename={start.rstrip('/')}/"]
         cmd += ["--file-filter=Hopover Backups | *.hopover.7z *.hopover.7z.001"]
         cmd += ["--file-filter=7-Zip files | *.7z *.7z.001", "--file-filter=All files | *"]
     else:
-        cmd = ["kdialog", "--title", "Choose the Backup to restore", "--getopenfilename", start]
+        cmd = ["kdialog", "--title", "Choose a Backup", "--getopenfilename", start]
         cmd += [
             "Hopover Backups (*.hopover.7z *.hopover.7z.001)\n7-Zip files (*.7z *.7z.001)\nAll files (*)"
         ]
@@ -436,15 +436,14 @@ class Hopover:
         return None
 
     def last_backup(self):
-        """Offer the last Backup made, even if its second copy failed."""
+        """Offer the last Backup made, even if its second copy failed or was stopped."""
+        kept = ("copy-failed", "job-stopped", "job-interrupted", "job-ended")
         for folder in jobs.job_dirs():
             if (jobs.read_job(folder) or {}).get("kind") != "backup":
                 continue
             _, events, _ = jobs.read_job_events(jobs.events_path(folder))
             for end in reversed(events):
-                if end["type"] != "job-finished" or not (
-                    end.get("ok") or end.get("code") == "copy-failed"
-                ):
+                if end["type"] != "job-finished" or not (end.get("ok") or end.get("code") in kept):
                     continue
                 details = end.get("details") or {}
                 if path := details.get("path"):
@@ -467,7 +466,7 @@ class Hopover:
                 return req.send_error_code(400, "backup-path-missing")
             if not os.path.isabs(path):
                 return req.send_error_code(400, "backup-path-not-whole", {"path": path})
-        copies = list(dict.fromkeys(os.path.abspath(p) for p in paths))
+        copies = ready.copy_paths(paths)
         job_id = jobs.new_job_id()
         folder = jobs.jobs_root() / job_id
         name = backup.backup_name(copies[0])
@@ -764,7 +763,8 @@ class Hopover:
                 proc.stdin.write((str(password) + "\n").encode("utf-8"))
             proc.stdin.close()
         except OSError as e:
-            code = "ready-failed" if job["kind"] == "ready" else "restore-failed"
+            kind = "restore" if job["kind"] == "open" else job["kind"]
+            code = kind + "-failed"
             jobs.close_ended_job(folder, code, {"reason": str(e)})
             raise
         self.running[job["id"]] = proc
@@ -837,17 +837,7 @@ class Hopover:
         # The tests' quick Backup, as on Windows; the page sends none, so every step runs.
         if "steps" in body:
             cmd += ["--steps", ",".join(str(s) for s in body.get("steps") or []) + ","]
-        try:
-            # The password on standard input, never on the command line.
-            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, preexec_fn=_die_with_parent)
-            proc.stdin.write((password + "\n").encode("utf-8"))
-            proc.stdin.close()
-        except OSError as e:
-            jobs.close_ended_job(folder, "backup-failed", {"reason": str(e)})
-            raise
-        self.running[job_id] = proc
-        print(f"Back up started: {name} -> {destination}", flush=True)
-        req.send_json({"job": self.sync_job(folder)})
+        return self.launch_job(req, folder, job, cmd, password)
 
     def stop_job(self, req, folder, body):
         if not (isinstance(body, dict) and body.get("confirm") is True):
