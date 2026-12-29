@@ -800,15 +800,47 @@ $StepList = @(
         return 'skipped: start Docker Desktop, then restore again'
     }
     $have = @($listed.Names)
-    $n = 0
+    $n = 0; $failed = @()
+    $pendingDir = Join-Path (Split-Path -Parent (Get-OptionsPath)) 'docker-pending'
     foreach ($t in $tgz) {
         $v = $t.BaseName
         if (-not (Test-Planned 'docker-volumes' $v)) { continue }
-        if ($have -contains $v) { continue }
+        if ($v -notmatch '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$') { $failed += $v; continue }
+        $pending = Join-Path $pendingDir "volume-$v.txt"
+        if ($have -ccontains $v) {
+            if ($DryRun -or -not (Test-Path -LiteralPath $pending -PathType Leaf)) { continue }
+            # A previous attempt may have lost contact with Docker before it could remove its
+            # unfinished volume. Never remove an existing volume without both proofs of ownership.
+            $owner = Invoke-Docker 'volume', 'inspect', '--format', '{{.Labels.hopover_restore}}', $v -Seconds $DockerSeconds
+            if ($owner.State -ne 'ok') { $failed += $v; continue }
+            if (-not $owner.Lines -or $owner.Lines[0] -cne [IO.File]::ReadAllText($pending)) { continue }
+            if ((Invoke-Docker 'volume', 'rm', $v -Seconds $DockerSeconds).State -ne 'ok') { $failed += $v; continue }
+        }
         if (Invoke-Change "restore volume $v" {
-            docker volume create $v | Out-Null
-            docker run --rm -v "${v}:/data" -v "${dir}:/backup:ro" alpine tar xzf "/backup/$($t.Name)" -C /data
-        }) { $n++ }
+            $token = [guid]::NewGuid().ToString('N')
+            New-Item -ItemType Directory -Path $pendingDir -Force | Out-Null
+            [IO.File]::WriteAllText($pending, $token)
+            $created = Invoke-Docker 'volume', 'create', '--label', "hopover_restore=$token", $v -Seconds $DockerSeconds
+            $owner = Invoke-Docker 'volume', 'inspect', '--format', '{{.Labels.hopover_restore}}', $v -Seconds $DockerSeconds
+            if ($owner.Lines[0] -cne $token) { throw "Cannot confirm creation of $v." }
+            $filled = $false
+            if ($created.State -eq 'ok') {
+                $result = Invoke-Docker 'run', '--rm', '-v', "${v}:/data", '-v', "${dir}:/backup:ro", 'alpine', 'tar', 'xzf', "/backup/$($t.Name)", '-C', '/data' -Seconds $DockerSeconds
+                $filled = $result.State -eq 'ok'
+            }
+            if (-not $filled) {
+                $owner = Invoke-Docker 'volume', 'inspect', '--format', '{{.Labels.hopover_restore}}', $v -Seconds $DockerSeconds
+                if ($owner.Lines[0] -ceq $token -and (Invoke-Docker 'volume', 'rm', $v -Seconds $DockerSeconds).State -eq 'ok') {
+                    Remove-Item -LiteralPath $pending
+                }
+                throw "Could not fill $v."
+            }
+            Remove-Item -LiteralPath $pending
+        }) { $n++ } else { $failed += $v }
+    }
+    if ($failed.Count) {
+        Add-Todo 'todo-docker-failed' @{ names = $failed } "Check Docker and restore again for these volumes: $($failed -join ', ')." -Finish
+        return "restored $n of $($tgz.Count); failed: $($failed -join ', ')"
     }
     "restored $n of $($tgz.Count)" } }
 )

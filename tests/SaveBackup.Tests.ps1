@@ -140,6 +140,13 @@ Describe 'Docker volume scan' {
         $target | Should -Exist
         @(Get-ChildItem -LiteralPath $target -File).Count | Should -Be 0
     }
+    It 'names an archive that stalled and stops its container when Docker stops answering' {
+        $item = Invoke-VolumeScan -BackUp -Hangs 'transfer' -DockerSeconds 3
+        $item.Status | Should -Be 'PARTIAL'
+        $item.Note | Should -Match 'failed: data'
+        ($DockerCalls -join ' ') | Should -Match 'run --name (hopover-[a-f0-9]+).*info.*rm -f \1'
+    }
+
     It 'stops waiting for a Docker that never answers, and says the volumes were not saved' {
         $item = Invoke-VolumeScan -Hangs 'info' -DockerSeconds 2
         $item.Status | Should -Be 'NOT RUN'
