@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.11] - 2026-12-28
+
+### Added
+
+- Back up on Linux greys out suggested places on disks the reinstall wipes and explains why. You can still type a path for an extra copy. USB drives and memory cards come first, ahead of internal drives even when they support hot plugging.
+
 ## [0.36.10] - 2026-12-28
 
 ### Fixed
