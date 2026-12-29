@@ -5,3 +5,4 @@
 ### Fixed
 
 - If you stop a second copy, **Check I'm ready** still offers the Backup that finished saving. Reopening the page during a check shows the copies being tested.
+- **Check I'm ready** no longer shows `null` around the result when an optional section is absent.

@@ -1532,7 +1532,9 @@ function renderReady(job) {
     const inside = (R.drives || []).filter(d => d.system || !d.removable);
     // A newer check that didn't finish: what's shown is the one before it.
     const older = R.latest && R.latest.id !== c.job && R.latest.status !== 'running';
-    result.replaceChildren(older ? el('div', { class: 'warn' }, t('ready-older', R.latest)) : null, verdict,
+    const sections = [
+      older ? el('div', { class: 'warn' }, t('ready-older', R.latest)) : null,
+      verdict,
       el('div', { class: 'hint' }, t('ready-checked-at', c)),
       el('ul', { class: 'events' }, c.results.map(r => el('li', { class: r.status === 'fail' ? 'note-line' : null },
         el('span', { class: 'mark', title: r.status }, READY_MARK[r.status] || '·'),
@@ -1560,7 +1562,9 @@ function renderReady(job) {
           const box = el('input', { type: 'checkbox', checked: i.done, 'aria-label': t(i.code, i.details) });
           box.onchange = () => { box.disabled = true; send('/api/ready/confirm', { id: i.id, done: box.checked }); };
           return el('label', { class: 'group-row' + (i.done ? ' done' : '') }, box, el('div', { class: 'body' }, t(i.code, i.details)));
-        }))) : null);
+        }))) : null
+    ];
+    result.replaceChildren(...sections.filter(Boolean));
   };
   const load = async () => {
     try { R = await (await api('/api/ready')).json(); }

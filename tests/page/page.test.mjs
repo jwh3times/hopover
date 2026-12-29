@@ -416,6 +416,8 @@ test('Check on Linux offers both copies, browses and marks whole disks by ID', {
   assert.doesNotMatch(await text(), /Check I'm ready come/);
   await click("Check I'm ready");
   await until('the second disk', shows('Second SSD, 1 TB'));
+  assert.match(await text(), /Ready to wipe\./);
+  assert.doesNotMatch(await text(), /null/);
   assert.match(await text(), /Work.*\/mnt\/data.*ext4/);
   assert.match(await text(), /Stick, 32 GB holds the Backup/);
   assert.doesNotMatch(await text(), /Windows' own drive/);
