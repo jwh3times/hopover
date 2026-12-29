@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.13] - 2026-12-28
+
+### Fixed
+
+- The checklist, glossary and saved plan explain that some skipped items stay in the Backup for another restore.
+
 ## [0.36.12] - 2026-12-28
 
 ### Fixed
