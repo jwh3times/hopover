@@ -383,3 +383,51 @@ test("Check I'm ready opens on its first view", { skip, timeout: 240000 }, () =>
   await click("Check I'm ready");
   await until('its first view', shows('Hopover checks that the Backup will survive the wipe'));
 }));
+
+test('Check on Linux offers both copies, browses and marks whole disks by ID', { skip, timeout: 240000 }, () => flow('ready-linux', async () => {
+  await home();
+  await js(`(() => {
+    const copies = ['/mnt/data/PC.7z', '/media/usb/PC.7z'];
+    const drives = [
+      { id: 'os', name: 'System SSD, 500 GB', system: true, wiped: true, removable: true },
+      { id: 'data', name: 'Second SSD, 1 TB', volumes: [{ label: 'Work', folder: '/mnt/data', fileSystem: 'ext4' }] },
+      { id: 'usb', name: 'Stick, 32 GB', removable: true }
+    ];
+    const view = { lastBackup: { copies, path: copies[0], made: '2026-11-02' }, drives,
+      check: { ready: true, copies: [], checked: '2026-11-01', confirm: [],
+        results: [{ status: 'info', rule: 'survives-wipe', code: 'unplug-drive', details: { drive: 'Stick, 32 GB' } }] } };
+    const fetchPage = window.fetch;
+    window.fetch = async (url, options) => {
+      if (url === '/api/state') return Response.json({ os: 'linux' });
+      if (url === '/api/backups') return Response.json({ backups: [] });
+      if (url === '/api/ready') return Response.json(view);
+      if (url === '/api/pick-file') return Response.json({ picker: false });
+      if (url.startsWith('/api/browse?')) return Response.json({ folders: [], path: '/mnt/data',
+        backups: [{ name: 'Spare', path: '/mnt/data/Spare.7z' }] });
+      if (url === '/api/ready/drive') {
+        const { id, wiped } = JSON.parse(options.body);
+        drives.find(d => d.id === id).wiped = wiped;
+        return Response.json(view);
+      }
+      return fetchPage(url, options);
+    };
+    return startHome();
+  })()`);
+  assert.doesNotMatch(await text(), /Check I'm ready come/);
+  await click("Check I'm ready");
+  await until('the second disk', shows('Second SSD, 1 TB'));
+  assert.match(await text(), /Ready to wipe\./);
+  assert.doesNotMatch(await text(), /null/);
+  assert.match(await text(), /Work.*\/mnt\/data.*ext4/);
+  assert.match(await text(), /Stick, 32 GB holds the Backup/);
+  assert.doesNotMatch(await text(), /Windows' own drive/);
+  const boxes = `[...document.querySelectorAll('.group-row input')].map(b => [b.disabled, b.checked])`;
+  assert.deepEqual(await js(boxes), [[false, true], [false, true], [true, true], [false, false]]);
+  await pick('Second SSD, 1 TB');
+  await until('the saved mark', `(${boxes})[3].join() === 'false,true'`);
+  await click('Choose file…');
+  await until('the folder browser', shows('Spare'));
+  assert.doesNotMatch(await text(), /Choose the Backup to restore/);
+  await pick('Spare');
+  assert.equal(await js(`document.querySelector('input[aria-label="Spare"]').checked`), true);
+}));

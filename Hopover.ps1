@@ -147,6 +147,7 @@ function Sync-Job([string]$Dir) {
     $status = Get-JobStatusFromEvents (Read-JobEvents $events).Events
     $summary = [ordered]@{ id = $job.id; kind = $job.kind; status = $status; started = $job.started; name = $job.name; destination = $job.destination }
     if ($job.kind -in $CopyJobKinds) { $summary.backup = $job.backup }
+    if ($job.kind -eq 'ready') { $summary.copies = @($job.copies) }
     $summary
 }
 
@@ -541,8 +542,9 @@ function Get-LastBackupMade {
     foreach ($dir in Get-JobDirs) {
         $job = Read-Job $dir
         if ($job.kind -ne 'backup') { continue }
-        # A Back up whose copy failed still made its Backup.
-        $end = @((Read-JobEvents (Get-JobEventsPath $dir)).Events | Where-Object { $_.type -eq 'job-finished' -and ($_.ok -or $_.code -eq 'copy-failed') -and $_.details.path }) | Select-Object -Last 1
+        # A stopped or failed second copy still leaves the packed Backup.
+        $kept = 'copy-failed', 'job-stopped', 'job-interrupted', 'job-ended'
+        $end = @((Read-JobEvents (Get-JobEventsPath $dir)).Events | Where-Object { $_.type -eq 'job-finished' -and ($_.ok -or $_.code -in $kept) -and $_.details.path }) | Select-Object -Last 1
         if ($end) {
             $copies = @(@($end.details.copies) | Where-Object { $_ } | ForEach-Object { [string]$_ })
             if (-not $copies.Count) { $copies = @([string]$end.details.path) }
@@ -568,14 +570,11 @@ function Send-ReadyView($Ctx, $Record) {
 function Set-HopoverWipedDrive($Ctx, $Body) {
     $record = Get-ReadyRecord
     if (-not $record) { Send-Error $Ctx 404 'ready-check-needed'; return }
-    $letter = ([string]$Body.letter).Trim().TrimEnd('\', '/', ':').ToUpper()
+    $letter = ([string]$Body.id).Trim().TrimEnd('\', '/', ':').ToUpper()
     $drive = @($record.probe.drives | Where-Object { $_ -and ([string]$_.letter).ToUpper() -eq $letter }) | Select-Object -First 1
     if (-not $drive) { Send-Error $Ctx 400 'drive-unknown' @{ drive = $letter }; return }
-    if ($drive.system) {
-        if ($Body.wiped -ne $true) { Send-Error $Ctx 400 'drive-windows' @{ drive = $letter }; return }
-    } else {
-        Set-WipedDrive (Get-Options (Resolve-DataDir $null)) $letter ($Body.wiped -eq $true)
-    }
+    if ($drive.system) { Send-Error $Ctx 400 'drive-windows' @{ drive = $letter }; return }
+    Set-WipedDrive (Get-Options (Resolve-DataDir $null)) $letter ($Body.wiped -eq $true)
     Send-ReadyView $Ctx $record
 }
 
