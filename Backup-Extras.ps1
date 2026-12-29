@@ -375,6 +375,7 @@ if ((Test-Wanted 'docker-volumes') -and -not (Test-LeftOut 'docker-volumes' 'doc
         Save-Entry 'docker-volumes' 'docker' $null '' $false 0 'skipped' 'Docker is not installed'
     } elseif ($problem) {
         Save-Entry 'docker-volumes' 'docker' $null '' $false 0 'NOT RUN' "$problem, then rerun with -Only docker-volumes"
+        $entries['docker-volumes'] | Add-Member -NotePropertyName DockerProblem -NotePropertyValue $listed.State
     } elseif ($ListOnly) {
         $vols = $named
         $sizes = if ($vols.Count) { Get-DockerVolumeSizes }

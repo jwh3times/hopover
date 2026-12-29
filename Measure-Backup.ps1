@@ -71,7 +71,7 @@ foreach ($step in $todo) {
     $global:LASTEXITCODE = 0
     & $runs[$step] | Out-Host
     $exit = $LASTEXITCODE
-    if ($exit) { Send-Event -Type 'message' -Step $step -Code 'scan-step-problem' -Details @{ exitCode = $exit } }
+    if ($exit) { Add-CaptureProblem $EventLog $step $exit $Destination 'scan-step-problem' }
     $done++
     Send-Event -Type 'step-finished' -Step $step -Ok (-not $exit)
     Send-Event -Type 'percent' -Percent ([int](100 * $done / $todo.Count))

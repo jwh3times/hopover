@@ -742,6 +742,11 @@ const MSG = {
   'stop-text': d => d.kind === 'restore' ? 'What Hopover has restored so far stays. You can restore again afterwards, and it carries on.'
     : `${d.kind === 'backup' ? 'The Backup won\'t be made, and what' : 'What'} Hopover has done so far is removed. You can start again afterwards.`,
   'docker-size-unknown': d => `The space estimate leaves out ${d.count} Docker volume${d.count === 1 ? '' : 's'} of unknown size. The Backup may need more space.`,
+  'docker-volumes-left-out': d => {
+    const stopped = d.reason === 'stopped';
+    const why = stopped ? 'is not running' : d.reason === 'no-answer' ? 'did not answer' : 'could not list its volumes';
+    return `Docker volumes were left out because Docker ${why}. ${stopped ? 'Start' : 'Restart'} Docker, then ${d.kind === 'scan' ? 'choose Look again' : 'back up again'}.`;
+  },
   'docker-estimate-unavailable': () => 'The space estimate may leave out Docker volumes. Choose Look again to retry the scan.',
   'password-warning': () => 'Hopover can\'t recover a forgotten password, and nobody else can either. Keep it in your password manager.',
   // the scan, the groups and Customize
@@ -1031,6 +1036,7 @@ function groupsSection(go, open) {
     if (!open) go.disabled = false;
   };
   let following = null;
+  const scanNotes = [];
 
   const show = async () => {
     try { D = await (await api(overQ('/api/data'))).json(); }
@@ -1057,6 +1063,7 @@ function groupsSection(go, open) {
     const unknown = volumes && allItems(volumes).filter(({ i }) => i.size == null && !isSkipped(docker, i.key)).length;
     say(el('div', { class: 'hint' }, open ? t('groups-intro-backup') : found.length ? t('groups-intro') : t('groups-none')),
       el('div', { class: 'group-rows' }, rows),
+      ...scanNotes.map(e => el('div', { class: 'warn' }, t(e.code, { ...e.details, kind: 'scan' }))),
       unknown ? el('div', { class: 'warn' }, t('docker-size-unknown', { count: unknown })) : null,
       el('div', { class: 'row', style: 'margin-top: 8px' },
         el('button', { class: 'btn small', onclick: () => openCustomize(draw) }, 'Customize…'), again()));
@@ -1071,13 +1078,18 @@ function groupsSection(go, open) {
   };
   const follow = job => {
     go.disabled = true;
+    scanNotes.length = 0;
     let next = 0, percent = 0;
     const tick = async () => {
       try {
         const r = await (await api(`/api/jobs/${encodeURIComponent(job.id)}/events?since=${next}`)).json();
         next = r.next;
         let end = null;
-        for (const e of r.events) { if (e.type === 'percent') percent = e.percent; if (e.type === 'job-finished') end = e; }
+        for (const e of r.events) {
+          if (e.type === 'percent') percent = e.percent;
+          if (e.type === 'message' && e.code === 'docker-volumes-left-out') scanNotes.push(e);
+          if (e.type === 'job-finished') end = e;
+        }
         if (r.job.status === 'running') { say(el('div', { class: 'hint' }, t('scanning', { percent }))); following = setTimeout(tick, 1000); return; }
         if (!estimating) go.disabled = false;
         H.scan = r.job;
@@ -1096,8 +1108,8 @@ function groupsSection(go, open) {
 
   const s = H.scan;
   if (estimating) go.disabled = true;
-  if (open || (s && s.status === 'finished')) show();
-  else if (s && s.status === 'running') follow(s);
+  if (open) show();
+  else if (s && ['running', 'finished'].includes(s.status)) follow(s);
   else startScan();
   return box;
 }

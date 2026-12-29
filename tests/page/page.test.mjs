@@ -234,6 +234,30 @@ test('Back up warns only for selected Docker volumes of unknown size', { skip, t
   await until('the warning to return', warning);
 }));
 
+test('Back up explains missing Docker volumes until a fresh scan succeeds', { skip, timeout: 240000 }, () => flow('docker-warning', async () => {
+  await home();
+  await js(`(() => {
+    const fetchPage = window.fetch;
+    window.fetch = async (url, options) => {
+      const response = await fetchPage(url, options);
+      if (!url.includes('/events?since=')) return response;
+      const batch = await response.json();
+      if (batch.job.status === 'finished') {
+        batch.events.unshift({type: 'message', step: 'extras', code: 'docker-volumes-left-out', details: {reason: 'stopped'}});
+        window.fetch = fetchPage;
+      }
+      return new Response(JSON.stringify(batch));
+    };
+  })()`);
+  await click('Back up');
+  await until('the scan results', shows('Developer tools'));
+  const warning = shows('Docker volumes were left out because Docker is not running.');
+  assert.ok(await js(warning));
+  assert.ok(await js(shows('Start Docker, then choose Look again.')));
+  await click('Look again');
+  await until('fresh scan results', `${shows('Developer tools')} && !${warning}`);
+}));
+
 test('Back up waits for the catalog and warns if it cannot show the estimate', { skip, timeout: 240000 }, () => flow('catalog-error', async () => {
   await home();
   // Hold only the catalog request, then simulate a connection failure.

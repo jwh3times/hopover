@@ -378,7 +378,8 @@ def docker_volumes(ex, run):
             "no-answer": "Docker did not answer: wait until it is running, or restart it, then back up again",
             "no-list": "Docker did not list its volumes: restart it, then back up again",
         }[problem]
-        ex.save(name, "docker", None, "", 0, "NOT RUN", note)
+        item = ex.save(name, "docker", None, "", 0, "NOT RUN", note)
+        item["DockerProblem"] = problem
         return
     vols = [v for v in vols if not ANONYMOUS_VOLUME.match(v)]
     if not ex.list_only and ex.plan is not None:

@@ -712,6 +712,15 @@ class MakesTheBackup(NeedsSevenZip):
         copy = backup.expand_backup(first, PASSWORD, m.root / "restore", seven_zip=SEVEN_ZIP)
         self.assertEqual(Path(copy.folder, "data/NOTES.md").read_bytes(), notes)
 
+    def test_backup_names_docker_and_why_the_volumes_were_left_out(self):
+        m = Machine(self)
+        run = m.run
+        m.run = lambda args: (1, "") if args[0] == "docker" else run(args)
+        m.back_up(steps=["extras"])
+        notes = [e for e in m.event_list() if e["type"] == "message" and e.get("step") == "extras"]
+        self.assertEqual([e["code"] for e in notes], ["docker-volumes-left-out"])
+        self.assertEqual(notes[0]["details"], {"reason": "stopped"})
+
     def test_says_how_it_goes_in_the_job_s_events(self):
         m = self.pc()
         made = m.back_up()

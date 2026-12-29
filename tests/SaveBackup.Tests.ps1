@@ -73,6 +73,7 @@ Describe 'Docker volume scan' {
                 & (Join-Path $root 'Backup-Extras.ps1') -DataDir $dir -DevRoot (Join-Path $dir 'no-dev') -Destination $out -Only docker-volumes -ListOnly:(-not $BackUp) -Docker $stub -DockerSeconds $DockerSeconds *>&1 | Out-Null
             } finally { $env:HOPOVER_STUB_DOCKER_HANGS = $saved; $env:HOPOVER_STUB_DOCKER_LOG = $null }
             $script:DockerCalls = @(Read-TextLines $log)
+            $script:VolumeScanDir = $dir
             (Read-JsonFile (Join-Path $out 'manifest.json')).Items[0]
         }
     }
@@ -99,6 +100,19 @@ Describe 'Docker volume scan' {
             }
         }
     }
+    It 'explains on the page why Docker volumes were left out of a scan or Back up' {
+        . (Join-Path $root 'lib\Jobs.ps1')
+        foreach ($backup in $true, $false) {
+            $item = Invoke-VolumeScan -BackUp:$backup -Hangs 'volume' -DockerSeconds 2
+            $item.DockerProblem | Should -Be 'no-list'
+            $log = Join-Path $VolumeScanDir 'events.jsonl'
+            Add-CaptureProblem $log 'extras' 1 $VolumeScanDir 'step-problem'
+            $message = Read-JsonFile $log
+            $message.code | Should -Be 'docker-volumes-left-out'
+            $message.details.reason | Should -Be 'no-list'
+        }
+    }
+
     It 'matches decimal sizes to named volumes and keeps an unknown distinct from zero' {
         $item = Invoke-VolumeScan
         $item.Volumes | Should -Be @('empty', 'cache', 'data', 'missing')
