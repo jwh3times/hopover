@@ -527,7 +527,7 @@ It asks for the password again (Enter for an unprotected Backup; pipe it in from
 | `vscode` | VS Code settings and extensions |
 | `claude` | Claude Code config and memory (memory folders are renamed from the Windows dev root to the Linux one) and user MCP servers, with their header and env values from a Backup that includes passwords and keys (each added with `claude mcp add-json` and its settings on standard input; one started through `cmd /c` runs its command directly; one whose command is written for Windows, whose name isn't letters, digits, `-`, `_` or `.`, or whose values the Backup doesn't hold goes on the to-do list, and so does one Claude Code refuses) |
 | `codex` | Codex config |
-| `docker-volumes` | Docker named volumes from the extras archive |
+| `docker-volumes` | Docker named volumes from the extras archive. If Docker is unavailable, the selected volumes go on your to-do list. Start Docker, or log out and in after joining the `docker` group, then restore again. |
 
 **How apps are chosen.** Each catalog entry lists install methods. The first one that works on the running distro wins, after ranking them by `linux.prefer`:
 

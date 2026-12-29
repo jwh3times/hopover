@@ -2116,12 +2116,14 @@ def step_docker_volumes(ctx):
     root = find_extras(ctx)
     if not root:
         return "skipped: extras archive not found"
-    tgz = volume_archives(root)
+    tgz = [p for p in volume_archives(root) if ctx.planned("docker-volumes", p.stem)]
     if not tgz:
-        return "skipped: no volume archives"
+        return "skipped: no volume archives selected"
     up = ctx.run.query(["docker", "info"], timeout=DOCKER_SECONDS).code if ctx.tool("docker") else 1
     if up not in (0, NO_ANSWER):
-        return "skipped: Docker isn't running (start it, or log out and in after joining the docker group), then restore again"
+        action = "Start Docker, or log out and in after joining the docker group, then restore again for your Docker volumes."
+        ctx.todo("todo-linux-start-docker", {"volumes": len(tgz)}, action)
+        return f"skipped: Docker isn't available. {action}"
     listed = None
     if up == 0:
         listed = ctx.run.query(
@@ -2139,8 +2141,8 @@ def step_docker_volumes(ctx):
     have = set(listed.out.split())
     n = 0
     for t in tgz:
-        v = t.name[:-4]
-        if not ctx.planned("docker-volumes", v) or v in have:
+        v = t.stem
+        if v in have:
             continue
         ctx.run.run(["docker", "volume", "create", v])
         if (
