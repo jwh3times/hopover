@@ -430,6 +430,29 @@ Describe 'The Hopover folder and START HERE.txt beside a Backup' {
         Join-Path $run.Out 'Hopover\Hopover.cmd' | Should -Exist
     }
 
+    It 'points to a previous marked copy after a failure and recommends a download beside an unrelated folder' {
+        $dest = New-TestFolder
+        $tool = Join-Path $dest 'Hopover'
+        New-Item -ItemType File -Path (Join-Path $tool 'Hopover.cmd') -Force | Out-Null
+        $file = Join-Path $dest 'START HERE.txt'
+        Write-StartHere -Destination $dest -ToolThere $false
+        $start = [IO.File]::ReadAllText($file)
+        $start | Should -Match 'releases/latest'
+        $start | Should -Not -Match 'no Hopover folder|beside this file'
+
+        New-Item -ItemType File -Path (Join-Path $tool '.hopover-copy') | Out-Null
+        Write-StartHere -Destination $dest -ToolThere $false
+        $start = [IO.File]::ReadAllText($file)
+        $start | Should -Match 'Open the Hopover folder beside this file'
+        $start | Should -Match 'bash Hopover/hopover.sh'
+        $start | Should -Match 'newer'
+        $start | Should -Match 'needs the network'
+        New-Item -ItemType File -Path (Join-Path $tool 'lib\7zr.exe') -Force | Out-Null
+        Write-StartHere -Destination $dest -ToolThere $false
+        [IO.File]::ReadAllText($file) | Should -Not -Match 'needs the network'
+        $start | Should -Match 'releases/latest'
+    }
+
     It 'lists every Backup in the folder, and replaces its own Hopover folder' {
         $run = New-Run
         (Invoke-NewBackup $run 'First').ExitCode | Should -Be 0

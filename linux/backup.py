@@ -757,9 +757,8 @@ def copy_pinned_seven_zip(root, new):
 def write_start_here(destination, tool_there):
     """START HERE.txt beside the Backups in a folder: each one there, with when it was made, and
     how to put one back on Windows and on Linux, from the Hopover folder beside them, or from the
-    download when there is none, in the words Write-StartHere in lib/Backup.ps1 writes, with one
-    line more when the Hopover folder has no 7-Zip for Windows, as only one saved from Linux can
-    lack it. Its lines end as Windows' Notepad has always read them. Each Back up into the folder
+    download when neither this run nor an earlier one left a copy, in the words Write-StartHere
+    in lib/Backup.ps1 writes. Its lines end as Windows' Notepad has always read them. Each Back up into the folder
     writes it again."""
     destination = Path(destination)
     lines = [
@@ -781,7 +780,7 @@ def write_start_here(destination, tool_there):
         name = name.encode("utf-8", "replace").decode("utf-8")
         lines.append(f"  {name}   made {datetime.fromtimestamp(modified):%Y-%m-%d %H:%M}{note}")
     lines.append("")
-    if tool_there:
+    if tool_there or (destination / TOOL_FOLDER / TOOL_COPY_MARKER).is_file():
         lines += [
             "To put one back on a fresh Windows PC:",
             "  1. Open the Hopover folder beside this file.",
@@ -798,10 +797,13 @@ def write_start_here(destination, tool_there):
             "To put one back on Linux, open a terminal in this folder and run:",
             "  bash Hopover/hopover.sh",
             "then choose Restore in the page it opens.",
+            "",
+            "If Restore says the Backup needs a newer Hopover, download the latest from",
+            "  https://github.com/jwh3times/hopover/releases/latest",
         ]
     else:
         lines += [
-            "There is no Hopover folder here. Download Hopover from",
+            "Download Hopover from",
             "  https://github.com/jwh3times/hopover/releases/latest",
             "and unzip it. On Windows, double-click Hopover.cmd in it; on Linux, run bash hopover.sh",
             "in it. Then choose Restore, and Choose file... to pick a Backup from this folder.",
