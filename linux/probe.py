@@ -7,12 +7,13 @@ of the same shape:
                     never saved: it can be another disk's after a restart), id (what an Option can
                     name it by, or None), name (its model and size), sizeBytes, system (it holds /,
                     /usr, /var, /home or the user's home folder), removable (a USB drive or a memory card),
-                    volumes (label, folder, fileSystem)
+                    volumes (label, folder, fileSystem, windows)
     systemKnown     whether every disk that holds the system was found
     copies          where each copy of the Backup is: path, kind (disk, network, memory, zfs,
                     unidentified), disks (the devices it is on), fileSystem, encrypted, synced (the
                     service that keeps its folder online, or None)
-    syncedFolders   service (dropbox), path
+    syncedFolders   service (dropbox), path, running
+    installerMedia  names of external drives that look like installer media
     cloudBackup     None, or service and supported (False: Hopover can read none on Linux)
     repos           path, name (below the dev root), readable, remotes, uncommitted, unpushed, stashes
 
@@ -224,7 +225,7 @@ def read_disks(run, root):
         if encrypted:
             v.encrypted.add(bottom)
         folders = [m for m in row["mountpoints"] or [] if m and m.startswith("/")]
-        if row["label"] or folders:
+        if row["label"] or folders or row["fstype"] in ("BitLocker", "iso9660", "udf"):
             held.append(
                 {
                     "label": row["label"],
@@ -361,6 +362,64 @@ def place_of(path, mounts, volumes, root):
     }
 
 
+def dropbox_running(root):
+    """Look only for this user's Dropbox process. It can exit while we look."""
+    proc = root / "proc"
+    with contextlib.suppress(OSError):
+        user = (proc / "self").stat().st_uid
+        for process in proc.glob("[0-9]*"):
+            with contextlib.suppress(OSError):
+                if (
+                    process.stat().st_uid == user
+                    and (process / "comm").read_bytes() == b"dropbox\n"
+                ):
+                    return True
+    return False
+
+
+# Get-ProbeInstallerMedia's files and folders in lib/Probe.ps1.
+INSTALLER_FILES = (
+    "sources/install.wim",
+    "sources/install.esd",
+    "sources/install.swm",
+    ".disk/info",
+    "casper",
+    "live",
+    "LiveOS",
+    "arch/boot",
+)
+
+
+def inspect_volumes(drives, root, run):
+    """Mark volumes with signs of Windows and find installer sticks without mounting anything.
+    A written ISO or the ESD-USB label Windows setup uses can show even without a mount."""
+    installers = []
+    for d in drives:
+        installer = False
+        for v in d["volumes"]:
+            fs, label = v["fileSystem"], (v["label"] or "").casefold()
+            # A shared NTFS data partition alone doesn't mean this PC has Windows.
+            windows = fs == "BitLocker" or (fs == "ntfs" and label == "windows")
+            if d["removable"] and (fs in ("iso9660", "udf") or label == "esd-usb"):
+                installer = True
+            if v["folder"] and (fs == "ntfs" or d["removable"]):
+                folder = root / v["folder"].lstrip("/")
+                # Ask once, with stat's timeout. It prints the names found even when others
+                # are absent and its exit code is nonzero.
+                names = list(INSTALLER_FILES) if d["removable"] else []
+                if fs == "ntfs":
+                    names.append("Windows/System32")
+                paths = [str(folder / name) for name in names]
+                _, out = run(["stat", "-c", "%n", "--", *paths])
+                found = set(out.splitlines())
+                windows |= str(folder / "Windows/System32") in found
+                installer |= any(str(folder / name) in found for name in INSTALLER_FILES)
+            v["windows"] = windows
+        if installer:
+            installers.append(d["name"])
+    return installers
+
+
 def cloud_backup(options):
     """The cloud backup service the Options name (backup.provider). Hopover can read none's status
     on Linux, so it finds none by itself."""
@@ -413,6 +472,8 @@ def system_probe(run, home, options, copies, root="/"):
     synced = [(str(f), real(f)) for f in dropbox_folders(home) if f.is_dir()]
     mounts = read_mounts(root / "proc/self/mountinfo")
     drives, volumes = read_disks(run, root)
+    installers = inspect_volumes(drives, root, run)
+    running = bool(synced) and dropbox_running(root)
 
     folders = [root / f for f in WIPED_FOLDERS] + [home]
     system = [place_of(real(f), mounts, volumes, root) for f in folders]
@@ -433,7 +494,10 @@ def system_probe(run, home, options, copies, root="/"):
             {"path": given, **place_of(path, mounts, volumes, root), "synced": service(path)}
             for given, path in copies
         ],
-        "syncedFolders": [{"service": "dropbox", "path": path} for path, _ in synced],
+        "syncedFolders": [
+            {"service": "dropbox", "path": path, "running": running} for path, _ in synced
+        ],
+        "installerMedia": installers,
         "cloudBackup": cloud_backup(options),
         "repos": repos_of(run, options),
     }

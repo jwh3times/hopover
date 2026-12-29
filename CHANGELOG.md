@@ -14,6 +14,42 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.3] - 2026-12-28
+
+### Fixed
+
+- A Linux Restore now puts the selected Docker volumes on your to-do list when Docker is missing, stopped or refuses access.
+
+## [0.36.2] - 2026-12-28
+
+### Changed
+
+- The Google Drive research now includes shared test cases for ambiguous ownership, upload state, stale roots and per-account failures. Automatic exclusions remain disabled.
+
+## [0.36.1] - 2026-12-28
+
+### Fixed
+
+- Restore logs have unique names even when two runs start in the same second. Tests keep logs in their scratch folders and clean up read-only Git objects on Windows.
+
+## [0.36.0] - 2026-12-28
+
+### Added
+
+- The Linux Ready check warns about a missing installer USB and a stopped Dropbox. It flags Windows on a drive the reinstall wipes, asks about BitLocker and your Microsoft account when it detects Windows, and tells you if Windows can't read any surviving copy.
+
+## [0.35.9] - 2026-12-28
+
+### Fixed
+
+- The contributor guide explains why native command stand-ins accept repeated flags and how to avoid competing for the same restore log.
+
+## [0.35.8] - 2026-12-28
+
+### Fixed
+
+- The website now explains that Windows can start a restore offline and Linux may need a connection to install missing tools.
+
 ## [0.35.7] - 2026-12-27
 
 ### Changed

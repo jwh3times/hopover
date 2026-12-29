@@ -937,14 +937,15 @@ class RunnerTests(unittest.TestCase):
 class DockerVolumesTests(UnpackedCopyCase):
     """The docker-volumes step, over a Backup with two volumes, one of them already here."""
 
-    def restore(self, info=0, volumes=0):
+    def restore(self, info=0, volumes=0, skip=()):
         root = self.make_copy("copy")
         folder = root / "extras" / "docker-volumes"
         folder.mkdir()
         for v in ("here", "new"):
             (folder / f"{v}.tgz").write_bytes(b"volume")
         ctx = self.ctx(root)
-        ctx.tool = lambda name: name == "docker"
+        ctx.tool = lambda name: info is not None and name == "docker"
+        ctx.skip["docker-volumes"] = skip
         self.waits, self.ran = [], []
 
         def query(cmd, cwd=None, timeout=None):
@@ -965,6 +966,23 @@ class DockerVolumesTests(UnpackedCopyCase):
         self.assertEqual(self.ran[0], ["volume", "create", "new"])
         self.assertEqual(len(self.ran), 2)
         self.assertEqual(self.codes(ctx), [])
+
+    def test_only_selected_volumes_need_attention_when_docker_is_missing_or_refuses_access(self):
+        for info in (None, 1, 125):
+            with self.subTest(info=info):
+                shutil.rmtree(self.tmp / "copy", ignore_errors=True)
+                ctx, _ = self.restore(info=info, skip=("here",))
+                self.assertEqual(self.codes(ctx), ["todo-linux-start-docker"])
+                self.assertEqual(ctx.items[0]["details"], {"volumes": 1})
+                self.assertIn("log out", ctx.manual[0])
+                self.assertEqual(self.ran, [])
+                self.assertEqual(self.waits, [] if info is None else [restore_linux.DOCKER_SECONDS])
+
+    def test_leaving_all_volumes_out_needs_no_docker_or_to_do(self):
+        ctx, _ = self.restore(info=1, skip=("here", "new"))
+        self.assertEqual(self.waits, [])
+        self.assertEqual(self.codes(ctx), [])
+        self.assertEqual(ctx.plan_hits, 2)
 
     def test_puts_them_on_the_to_do_list_when_docker_gives_no_answer_or_no_list(self):
         # Without the list, a volume already here would be restored over.

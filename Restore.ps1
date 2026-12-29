@@ -72,6 +72,8 @@ param(
     [string]$RestartFile,
     [string]$After,
     [string]$RestartAfter,
+    # Tests keep transcripts with the rest of their scratch files.
+    [string]$LogDir = $env:USERPROFILE,
     # For tests: Your files' folders on this PC (name -> path; default Get-UserFolders)...
     [System.Collections.IDictionary]$UserFolders,
     # ...netsh, or a stand-in for it (tests\fixtures\Stub-Netsh.ps1)...
@@ -820,7 +822,7 @@ if (-not (Test-Path -LiteralPath $MigrationRoot)) {
     Write-Host "${why}; steps that need the extras or drivers will be skipped." -ForegroundColor Yellow
 }
 
-$log = Join-Path $env:USERPROFILE "restore-$Stamp$(if ($IsAdmin) { '-admin' }).log"
+$log = Join-Path $LogDir "restore-$Stamp-$([guid]::NewGuid().ToString('N'))$(if ($IsAdmin) { '-admin' }).log"
 if (-not $DryRun) { Start-Transcript -Path $log | Out-Null }
 
 Write-Host "Restore from $DataDir  ($(if ($IsAdmin) { 'elevated' } else { 'normal' }) prompt$(if ($DryRun) { ', DRY RUN' }))" -ForegroundColor Cyan
