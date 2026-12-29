@@ -41,6 +41,8 @@ LINUX = ROOT / "linux"
 sys.path.insert(0, str(LINUX))
 
 import backup  # noqa: E402
+import ready  # noqa: E402
+import test_ready  # noqa: E402
 
 CASES = json.loads((ROOT / "tests" / "api-cases.json").read_text(encoding="utf-8"))["cases"]
 LINUX_CASES = [c for c in CASES if not c.get("os") or "linux" in c["os"]]
@@ -68,8 +70,9 @@ def make_fixture_backup(folder):
     stage = Path(folder) / "fixture-staging"
     (stage / "data" / "settings" / "dev").mkdir(parents=True)
     (stage / "extras").mkdir()
+    created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     (stage / "hopover.json").write_text(
-        '{ "formatVersion": 1, "hopoverVersion": "v0.9.0", "created": "2026-11-27T09:00:00.0000000Z", '
+        f'{{ "formatVersion": 1, "hopoverVersion": "v0.9.0", "created": "{created}", '
         '"sourceOs": "windows", "computerName": "FIXTURE-PC", "encrypted": true, '
         '"includesPasswordsAndKeys": false, "captured": ["settings", "extras"], '
         '"groups": ["settings"], "apps": [] }',
@@ -116,6 +119,42 @@ def make_fixture_backup(folder):
     if r.returncode != 0:
         raise RuntimeError(r.stdout.decode("utf-8", "replace"))
     return archive
+
+
+def ready_probe(probe, backups):
+    """Give each drive in a shared case a disk of its own. The fixture is on 'here'."""
+    drives = []
+    for disk in probe["drives"]:
+        label = disk["label"]
+        drives.append(
+            {
+                "device": "sd" + chr(97 + len(drives)),
+                "id": disk["letter"],
+                "name": f"{label} SSD",
+                "sizeBytes": disk["sizeBytes"],
+                "system": disk["system"],
+                "removable": disk["removable"],
+                "volumes": [{"label": label, "folder": "/", "fileSystem": "ext4"}],
+            }
+        )
+    here = next(d for d in drives if d["id"] == "data-id")
+    synced = probe["syncedFolders"]
+    return {
+        **probe,
+        "drives": drives,
+        "systemKnown": True,
+        "copies": [
+            {
+                "path": str(backups / "Fixture PC.hopover.7z"),
+                "kind": "disk",
+                "disks": [here["device"]],
+                "fileSystem": "ext4",
+                "encrypted": False,
+                "synced": synced[0]["service"] if synced else None,
+            }
+        ],
+        "installerMedia": [d["name"] for d in drives if d["removable"] and probe["installerMedia"]],
+    }
 
 
 def matches(expected, actual):
@@ -226,6 +265,8 @@ class ServerTest(unittest.TestCase):
         port = random.randint(20000, 45000)
         cmd = [sys.executable, str(SERVER), "--no-browser", "--port", str(port)]
         cmd += ["--search-folder", str(profile.backups)]
+        if (profile.dir / "probe.json").exists():
+            cmd += ["--probe-file", str(profile.dir / "probe.json")]
         if not real_scan:
             cmd += ["--scan-script", str(STUB_SCAN)]
         if waits:
@@ -312,7 +353,6 @@ class ApiCases(ServerTest):
             path.write_text(json.dumps(case["options"]), encoding="utf-8")
         waits = case.get("helper") == "waits"
         stub = case.get("backup") or "finishes"
-        server = self.start_server(profile, waits, stub)
         values = {
             "destination": profile.out,
             "home": profile.home,
@@ -323,7 +363,17 @@ class ApiCases(ServerTest):
             "restore": profile.share / "hopover" / "restore",
             "userstep": "dev-extras",
             "os": "linux",
+            "options": profile.config / "hopover" / "options.json",
+            "systemError": "drive-system",
+            "windows": "system-id",
+            "here": "data-id",
+            "hereName": "Windows SSD",
+            "usb": "usb-id",
         }
+        if case.get("probe"):
+            probe = ready_probe(expand(case["probe"], values), profile.backups)
+            backup.write_json(profile.dir / "probe.json", probe)
+        server = self.start_server(profile, waits, stub)
         for n, raw in enumerate(case["steps"], 1):
             if raw.get("os") and "linux" not in raw["os"]:
                 continue
@@ -674,6 +724,70 @@ class ServerOwnTests(ServerTest):
         self.assertTrue(any("restore_job.py" in c for c in lines), lines)
         self.assertFalse(any("horse" in c for c in lines), lines)
         self.api(server, "POST", f"/api/jobs/{job}/stop", {"confirm": True})
+
+    def test_ready_rejudges_both_copies_without_the_files_or_the_password(self):
+        profile = self.new_profile()
+        path = profile.config / "hopover/options.json"
+        path.parent.mkdir(exist_ok=True)
+        settings = {
+            "_comment": "keep me",
+            "linux": {"devRoot": "/work", "wipedDrives": ["id-marked"]},
+        }
+        backup.write_json(path, settings)
+        first = profile.backups / "Fixture PC.hopover.7z"
+        other = profile.backups / "old/renamed.7z"
+        probe = test_ready.pc(
+            [
+                test_ready.place(str(first), disks=["sdb"]),
+                test_ready.place(str(other), disks=["sdc"]),
+            ],
+            cloudBackup={"service": "crashplan", "supported": False},
+        )
+        backup.write_json(profile.dir / "probe.json", probe)
+        server = self.start_server(profile)
+        body = {"paths": [str(first), str(other)], "password": PASSWORD}
+        job = self.api(server, "POST", "/api/ready", body).json["job"]["id"]
+        result = self.wait_job(server, job, lambda r: r["job"]["status"] != "running")
+        self.assertEqual(result["job"]["status"], "finished")
+        folder = profile.state / "hopover/jobs" / job
+        for name in ("job.json", "events.jsonl", "ready.json"):
+            file = folder / name
+            record = file.read_text(encoding="utf-8")
+            self.assertNotIn(PASSWORD, record)
+            self.assertNotIn('"sdb"', record)
+        first.unlink()
+        other.unlink()
+        for disk in ("id-usb", "id-system", None):
+            refused = self.api(server, "POST", "/api/ready/drive", {"id": disk, "wiped": True})
+            self.assertEqual(refused.status, 400)
+            error = "drive-system" if disk == "id-system" else "drive-unknown"
+            self.assertEqual(refused.json["error"], error)
+        for disk, wiped, expected in (("id-kept", True, False), ("id-marked", False, True)):
+            view = self.api(server, "POST", "/api/ready/drive", {"id": disk, "wiped": wiped})
+            self.assertEqual(view.status, 200, view.text)
+            self.assertEqual(view.json["check"]["ready"], expected)
+        settings["linux"]["wipedDrives"] = ["id-kept"]
+        self.assertEqual(backup.read_json(path), settings)
+
+    def test_ready_can_be_stopped_while_probing_and_keeps_its_password_off_the_command_line(self):
+        profile = self.new_profile()
+        # Reading the fixture waits until a writer opens this pipe.
+        os.mkfifo(profile.dir / "probe.json")
+        server = self.start_server(profile)
+        body = {"paths": [str(profile.backups / "Fixture PC.hopover.7z")], "password": PASSWORD}
+        job = self.api(server, "POST", "/api/ready", body).json["job"]["id"]
+        self.wait_job(server, job, lambda r: any(e.get("step") == "probe" for e in r["events"]))
+        lines = [c for _, c in self.children_of(server.proc.pid)]
+        self.assertTrue(any("ready.py" in c for c in lines), lines)
+        self.assertFalse(any("horse" in c for c in lines), lines)
+        active = self.api(server, "GET", "/api/state").json["activeJob"]
+        self.assertEqual(active["id"], job)
+        self.assertEqual(active["copies"], body["paths"])
+        self.assertEqual(self.api(server, "POST", "/api/ready", body).status, 409)
+        self.api(server, "POST", f"/api/jobs/{job}/stop", {"confirm": True})
+        view = self.api(server, "GET", "/api/ready").json
+        self.assertEqual(view["latest"]["status"], "stopped")
+        self.assertIsNone(view["check"])
 
     def test_room_check_uses_the_finished_scan_before_starting_capture(self):
         profile = self.new_profile()
@@ -1221,9 +1335,10 @@ class StringTableTests(unittest.TestCase):
 
     def test_words_every_message_code_the_linux_scripts_send(self):
         page = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-        codes = set()
+        codes = set(ready.WORDS) | {"rule-" + name for name in ready.RULE_NAMES}
         for f in (
             "hopover_server.py",
+            "ready.py",
             "backup_job.py",
             "restore_job.py",
             "restore_linux.py",

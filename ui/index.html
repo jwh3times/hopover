@@ -814,7 +814,7 @@ const MSG = {
     : 'Windows asks for administrator rights once, as the restore starts: choose Yes. Hopover then restores the drivers and Windows settings, your apps and their settings, then the app data that needs the apps installed first.',
   'restore-intro': () => onLinux() ? 'Hopover puts a Windows PC\'s Backup onto this Linux install: the Linux versions of your apps, their settings, and your developer setup. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.'
     : 'Hopover puts a Backup onto this PC: your apps, their settings and data, and Windows\' settings. It runs in the background: you can close this tab, and opening Hopover again shows how it is going.',
-  'linux-later': () => 'On Linux, a Back up holds your apps, files, settings and developer setup. Include passwords and keys to save Wi-Fi networks. Desktop settings and Check I\'m ready come in a later version.',
+  'linux-later': () => 'On Linux, a Back up holds your apps, files, settings and developer setup. Include passwords and keys to save Wi-Fi networks. Desktop settings come in a later version.',
   'linux-backup-what': () => 'Include passwords and keys to save supported NetworkManager Wi-Fi profiles. Desktop settings stay behind.',
   'browse-title': () => 'Choose the Backup to restore',
   'browse-folder-title': () => 'Choose where to save the Backup',
@@ -930,7 +930,8 @@ const MSG = {
   'ready-checked': d => d.ready ? 'Checked: every rule passes.' : 'Checked: something needs putting right before you wipe.',
   'ready-failed': d => `The check couldn't finish: ${d.reason}`,
   'ready-check-needed': () => 'Run the check first.',
-  'drive-unknown': d => `The check didn't find a drive ${d.drive}: on this PC. Check again.`,
+  'drive-unknown': d => onLinux() ? 'The check could not identify that internal disk. Check again.' : `The check didn't find a drive ${d.drive}: on this PC. Check again.`,
+  'drive-system': () => 'A reinstall always wipes a disk holding your system or home folder.',
   'drive-windows': () => 'Windows\' own drive is always wiped when Windows is installed again.',
   'confirm-not-found': () => 'That item isn\'t on the list any more. Check again.',
   'step-ready-probe': () => 'Looking at this PC\'s drives, synced folders, cloud backup and repos',
@@ -947,6 +948,10 @@ const MSG = {
   'ready-drives': () => 'Drives the reinstall wipes',
   'ready-drives-intro': () => 'The drives inside this PC. Tick each one the reinstall will erase: the check judges again at once.',
   'ready-drive-windows': () => 'Windows\' own drive: always wiped',
+  'ready-drive-system': () => 'Always wiped because this disk holds your system or home folder.',
+  'ready-drive-no-id': () => 'This disk has no stable ID. Hopover cannot count on copies here surviving.',
+  'ready-drive-uncertain': () => 'This disk might hold the system. Hopover counts copies here as wiped.',
+  'ready-drive-mark': () => 'I will erase this whole disk.',
   'ready-drive-wiped': () => 'This drive will be wiped',
   'ready-confirm-intro': () => 'No check can see these. Tick each one once you\'ve made sure; Hopover remembers your ticks.',
   'rule-survives-wipe': () => 'Survives the wipe',
@@ -958,9 +963,23 @@ const MSG = {
   'rule-installer-media': () => 'Installer USB',
   'rule-dynamic-volumes': () => 'Dynamic volumes',
   'rule-confirm-yourself': () => 'Confirm yourself',
+  'rule-windows': () => 'Windows',
+  'dropbox-stopped': () => "Dropbox appears to be stopped. Start it and check that the Backup finishes uploading.",
+  'windows-on-wiped-drive': d => `${d.drive} also appears to hold Windows. Erasing this disk removes Windows too.`,
+  'windows-cant-read': () => "Windows can't read the drives holding your surviving copies. If you're moving to Windows, save a copy on an exFAT or NTFS drive without LUKS.",
+  'copy-on-wiped-drive': d => `${d.path} is on ${drives(d.drives)}. A reinstall can erase the whole disk, including every partition.`,
+  'copy-in-memory': d => `${d.path} is in memory. It disappears when you turn off this PC.`,
+  'copy-on-zfs': d => `${d.path} is on ZFS. Hopover can't tell which disks it uses.`,
+  'copy-place-unknown': d => `Hopover can't tell where ${d.path} is stored, so it counts as wiped.`,
+  'copy-drive-no-id': d => `${d.path} is on a disk without a stable ID. Hopover can't tell it apart from the disks you'll erase.`,
+  'system-drive-unknown': d => `Hopover can't identify every system disk. It counts ${d.path} on an internal disk as wiped.`,
+  'marked-drive-not-found': d => `No disk here has the ID ${d.id} saved in linux.wipedDrives. Check which disks you'll erase.`,
+  'copy-newer': d => `A newer Hopover made ${d.path}. Check it with that version.`,
+  'confirm-passphrase': d => `You can unlock the encrypted drive holding ${d.path} with its passphrase and without a key file kept on this PC.`,
   'backup-survives': d => `A copy survives the wipe: ${(d.copies || []).join(', ')}.`,
-  'all-copies-wiped': d => `Every copy is on a drive that will be wiped (${drives(d.wiped)}). Copy the Backup to a USB drive, a network share, a synced folder or a drive you'll keep, tick that copy, and check again.`,
-  'unplug-drive': d => `${d.drive}:${d.label ? ` (${d.label})` : ''} holds the Backup. Unplug it before you start the installer, so setup can't erase it.`,
+  'all-copies-wiped': d => onLinux() ? "No copy is sure to survive. Copy the Backup to a USB drive, network share or Dropbox folder, tick that copy and check again."
+    : `Every copy is on a drive that will be wiped (${drives(d.wiped)}). Copy the Backup to a USB drive, a network share, a synced folder or a drive you'll keep, tick that copy, and check again.`,
+  'unplug-drive': d => `${drives([d.drive])}${d.label ? ` (${d.label})` : ''} holds the Backup. Unplug it before you start the installer, so setup can't erase it.`,
   'copy-opens': d => `${d.path} opens with that password.`,
   'copy-wrong-password': d => `That password doesn't open ${d.path}. Type the one you chose when you made it, and check again.`,
   'copy-password-needed': d => `${d.path} is encrypted: type its password, and check again.`,
@@ -981,8 +1000,9 @@ const MSG = {
   'repos-saved': d => `${d.count === 1 ? 'One repo, committed' : `${d.count} repos, all committed`} and pushed.`,
   'repo-unsaved': d => `${d.name}: ${[d.uncommitted ? `${d.uncommitted} uncommitted` : '', d.unpushed ? `${d.unpushed} unpushed` : '', d.stashes ? `${d.stashes} stashed` : '', d.remotes ? '' : 'no remote'].filter(x => x).join(', ')}. Commit and push it.`,
   'repo-unreadable': d => `git couldn't read ${d.path} (is git installed, and does it trust the folder?). Make sure it's pushed.`,
-  'installer-found': d => `An installer USB is plugged in (${drives(d.drives)}).`,
-  'no-installer': () => 'None is plugged in. Make one with Microsoft\'s Media Creation Tool (or your Linux distribution\'s USB writer) before you wipe.',
+  'installer-found': d => onLinux() ? `Possible installer on ${drives(d.drives)}. Check that it boots.` : `An installer USB is plugged in (${drives(d.drives)}).`,
+  'no-installer': () => onLinux() ? "No installer USB found. Plug one in or use your distribution's USB writer to make one before you wipe."
+    : 'None is plugged in. Make one with Microsoft\'s Media Creation Tool (or your Linux distribution\'s USB writer) before you wipe.',
   'dynamic-volume': d => `${d.drive}: is on dynamic disks ${(d.disks || []).join(', ')}. To keep it, leave those disks alone in setup, then use Disk Management > Import Foreign Disks. To reuse them, delete the volume and convert the disks to basic.`,
   'confirm-upload': d => `${service(d.service)} shows ${d.path} has finished uploading.`,
   'confirm-password-manager': () => 'Password manager: you can sign in from another device, and its recovery kit or secret key is somewhere other than this PC.',
@@ -990,12 +1010,12 @@ const MSG = {
   'confirm-cloud-backup-account': () => 'Cloud backup service: you know the account password and 2FA, and its version history keeps deleted files long enough to restore them.',
   'confirm-bitlocker-key': () => 'BitLocker recovery key is at https://account.microsoft.com/devices/recoverykey (if BitLocker is on).',
   'confirm-microsoft-account': () => 'Microsoft account password and 2FA work, for Windows activation and OneDrive.',
-  'confirm-sync-clients': () => 'OneDrive (or any other sync client) shows "up to date", with no pending uploads.',
+  'confirm-sync-clients': () => onLinux() ? 'Dropbox or your other sync client shows no pending uploads.' : 'OneDrive (or any other sync client) shows "up to date", with no pending uploads.',
   'confirm-licences': () => 'Licences for anything not tied to an account sign-in are saved.',
   'confirm-custom': d => d.text
 };
 // The Ready check's words: drive letters, cloud services, hours ago and sizes.
-const drives = l => (l || []).map(x => `${x}:`).join(', ');
+const drives = l => (l || []).map(x => onLinux() ? x : `${x}:`).join(', ');
 const SERVICE = { onedrive: 'OneDrive', dropbox: 'Dropbox', 'google-drive': 'Google Drive', backblaze: 'Backblaze' };
 const service = s => SERVICE[s] || s;
 const ago = h => h < 1 ? 'less than an hour' : `${Math.round(h)} hour${Math.round(h) === 1 ? '' : 's'}`;
@@ -1192,16 +1212,15 @@ function renderHome(...kids) { document.getElementById('homeView').replaceChildr
 function renderHomeStart(note) {
   const last = H && H.lastJob;
   const card = (glyph, title, text, onclick) => el('button', { class: 'card', onclick }, icon(glyph), el('strong', {}, title), el('span', {}, text));
-  // On Linux the page backs up and restores; Check I'm ready comes later (#33).
   const linux = onLinux();
   renderHome(
     el('h2', {}, 'What would you like to do?'),
-    el('div', { class: 'sub' }, linux ? 'Moving to a new PC, or reinstalling this one: back up first, then restore on the new install. A Backup made on Windows restores here too.'
-      : 'Moving to a new PC, or reinstalling this one: back up first, check you are ready, then restore on the new install.'),
+    el('div', { class: 'sub' }, 'Moving to a new PC or reinstalling this one? Back up first, check you are ready, then restore on the new install.' +
+      (linux ? ' A Backup made on Windows restores here too.' : '')),
     el('div', { class: 'cards' },
       card('back-up', 'Back up', linux ? 'Save this PC\'s apps, files, settings and developer setup into one encrypted file that you keep somewhere safe.'
         : 'Save this PC\'s apps, settings and files into one encrypted file that you keep somewhere safe.', () => renderBackupForm()),
-      linux ? null : card('ready', 'Check I\'m ready', 'Before you wipe this PC: make sure the Backup is good and somewhere the wipe won\'t reach.', () => renderReady()),
+      card('ready', 'Check I\'m ready', 'Before you wipe this PC: make sure the Backup is good and somewhere the wipe won\'t reach.', () => renderReady()),
       card('restore', 'Restore', 'Put a Backup onto this PC: apps, settings and files.', () => renderRestoreForm())),
     note ? el('div', { class: 'note' }, note) : null,
     H && H.restart ? el('div', { class: 'warn' }, t('restart-waiting-note', H.restart),
@@ -1252,8 +1271,14 @@ function browseFolders(start, pick, folder) {
   open(start);
 }
 
-// Pick a Backup (found on the drives and in the user's folders, or chosen with the file dialog),
-// type its password once, and restore. $chosen keeps the pick when the page comes back to it.
+// Restore and Check I'm ready both fall back to the page's browser without a desktop dialog.
+async function chooseBackup(start, pick) {
+  const r = await (await api('/api/pick-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start }) })).json();
+  if (r.backup) pick(r.backup);
+  else if (r.picker === false) browseFolders(start, pick);
+}
+
+// Pick a Backup, type its password once, and restore. $chosen keeps the pick when the page comes back to it.
 function renderRestoreForm(chosen, problem) {
   let picked = chosen || null, found = [];
   const list = el('div', {}, el('div', { class: 'hint' }, t('looking-for-backups')));
@@ -1283,9 +1308,7 @@ function renderRestoreForm(chosen, problem) {
     choose.disabled = true;
     try {
       const start = picked ? picked.path.replace(/[\\/][^\\/]*$/, '') : '';
-      const r = await (await api('/api/pick-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start }) })).json();
-      if (r.backup) { picked = r.backup; draw(); }
-      else if (r.picker === false) browseFolders(start, b => { picked = b; draw(); });
+      await chooseBackup(start, b => { picked = b; draw(); });
     } catch (e) { say(e.message); }
     finally { choose.disabled = false; }
   } }, 'Choose file…');
@@ -1430,8 +1453,11 @@ function renderReady(job) {
     choose.disabled = true;
     try {
       const start = picked.length ? picked[0].replace(/[\\/][^\\/]*$/, '') : '';
-      const r = await (await api('/api/pick-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start }) })).json();
-      if (r.backup) { if (!found.some(b => samePath(b.path, r.backup.path))) found.unshift(r.backup); if (!isPicked(r.backup.path)) picked.push(r.backup.path); drawList(); }
+      await chooseBackup(start, b => {
+        if (!found.some(f => samePath(f.path, b.path))) found.unshift(b);
+        if (!isPicked(b.path)) picked.push(b.path);
+        drawList();
+      });
     } catch (e) { say(e.message); }
     finally { choose.disabled = false; }
   } }, 'Choose file…');
@@ -1515,12 +1541,17 @@ function renderReady(job) {
         el('h3', { style: 'margin-top: 0' }, t('ready-drives')),
         el('div', { class: 'hint' }, t('ready-drives-intro')),
         el('div', { class: 'group-rows' }, inside.map(d => {
-          const box = el('input', { type: 'checkbox', checked: d.wiped, disabled: d.system, 'aria-label': `${d.letter}:` });
-          box.onchange = () => { box.disabled = true; send('/api/ready/drive', { letter: d.letter, wiped: box.checked }); };
+          const box = el('input', { type: 'checkbox', checked: d.wiped, disabled: d.system || !d.id, 'aria-label': d.name });
+          box.onchange = () => { box.disabled = true; send('/api/ready/drive', { id: d.id, wiped: box.checked }); };
+          const hint = d.system ? (onLinux() ? 'ready-drive-system' : 'ready-drive-windows')
+            : !d.id ? 'ready-drive-no-id' : onLinux() ? 'ready-drive-mark' : 'ready-drive-wiped';
           return el('label', { class: 'group-row' }, box,
-            el('div', { class: 'body' }, el('div', {}, `${d.letter}:${d.label ? ' ' + d.label : ''}`),
-              el('div', { class: 'hint' }, d.system ? t('ready-drive-windows') : t('ready-drive-wiped'))),
-            d.sizeBytes ? el('span', { class: 'size' }, size(d.sizeBytes)) : null);
+            el('div', { class: 'body' }, el('div', {}, d.name),
+              (d.volumes || []).map(v => el('div', { class: 'hint' },
+                [v.label, v.folder, v.fileSystem, v.windows && 'Windows'].filter(Boolean).join(' · '))),
+              d.state === 'may-hold-system' ? el('div', { class: 'hint' }, t('ready-drive-uncertain')) : null,
+              el('div', { class: 'hint' }, t(hint))),
+            !onLinux() && d.sizeBytes ? el('span', { class: 'size' }, size(d.sizeBytes)) : null);
         }))) : null,
       c.confirm.length ? el('div', { class: 'form' },
         el('h3', { style: 'margin-top: 0' }, t('rule-confirm-yourself')),
@@ -1554,10 +1585,11 @@ function renderReady(job) {
     // too, so one on a drive that's kept counts at once.
     const last = R && R.lastBackup;
     const newer = last && (!R.check || Date.parse(last.made) > Date.parse(R.check.checked));
-    picked = newer ? [...(last.copies || [last.path])] : R && R.check ? [...R.check.copies] : [];
+    const active = job || (R && R.latest && R.latest.status === 'running' ? R.latest : null);
+    picked = active && active.copies ? [...active.copies] : newer ? [...(last.copies || [last.path])] : R && R.check ? [...R.check.copies] : [];
     drawList();
     look();
-    if (job) follow(job);
+    if (active) follow(active);
   })();
   pw.focus();
 }

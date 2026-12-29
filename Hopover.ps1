@@ -568,14 +568,11 @@ function Send-ReadyView($Ctx, $Record) {
 function Set-HopoverWipedDrive($Ctx, $Body) {
     $record = Get-ReadyRecord
     if (-not $record) { Send-Error $Ctx 404 'ready-check-needed'; return }
-    $letter = ([string]$Body.letter).Trim().TrimEnd('\', '/', ':').ToUpper()
+    $letter = ([string]$Body.id).Trim().TrimEnd('\', '/', ':').ToUpper()
     $drive = @($record.probe.drives | Where-Object { $_ -and ([string]$_.letter).ToUpper() -eq $letter }) | Select-Object -First 1
     if (-not $drive) { Send-Error $Ctx 400 'drive-unknown' @{ drive = $letter }; return }
-    if ($drive.system) {
-        if ($Body.wiped -ne $true) { Send-Error $Ctx 400 'drive-windows' @{ drive = $letter }; return }
-    } else {
-        Set-WipedDrive (Get-Options (Resolve-DataDir $null)) $letter ($Body.wiped -eq $true)
-    }
+    if ($drive.system) { Send-Error $Ctx 400 'drive-windows' @{ drive = $letter }; return }
+    Set-WipedDrive (Get-Options (Resolve-DataDir $null)) $letter ($Body.wiped -eq $true)
     Send-ReadyView $Ctx $record
 }
 

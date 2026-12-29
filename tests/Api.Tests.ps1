@@ -193,6 +193,7 @@ BeforeAll {
         $here = $where.Dir.Substring(0, 1).ToUpper()
         $vars = @{ destination = $where.Out; missing = (Join-Path $where.Dir 'nowhere'); data = $where.Data; backups = $where.Backups; appdata = $where.AppData
             restore = (Join-Path $where.AppData 'Hopover\restore'); userstep = 'app-data'; os = 'windows'
+            options = (Join-Path $where.AppData 'Hopover\options.json'); systemError = 'drive-windows'; hereName = $here
             here = $here; windows = @('W', 'V' | Where-Object { $_ -ne $here })[0]; usb = @('U', 'T' | Where-Object { $_ -ne $here })[0] }
         $probeFile = $null
         if ($Case.probe) {

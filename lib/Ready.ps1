@@ -270,7 +270,8 @@ function Get-ReadyView($Record, $Options, [datetime]$Now = (Get-Date)) {
         [ordered]@{ id = $id; status = $c.status; rule = $c.rule; code = $c.code; details = $c.details; done = $ticked -contains $id }
     })
     $drives = @(foreach ($d in @($Record.probe.drives | Where-Object { $_ })) {
-        [ordered]@{ letter = [string]$d.letter; label = [string]$d.label; sizeBytes = [long]$d.sizeBytes; system = [bool]$d.system; removable = [bool]$d.removable
+        $name = ([string]$d.letter + ': ' + [string]$d.label).TrimEnd()
+        [ordered]@{ id = [string]$d.letter; name = $name; letter = [string]$d.letter; label = [string]$d.label; sizeBytes = [long]$d.sizeBytes; system = [bool]$d.system; removable = [bool]$d.removable
             wiped = @($check.wiped) -contains ([string]$d.letter).ToUpper() }
     })
     return [ordered]@{

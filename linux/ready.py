@@ -7,6 +7,7 @@ counterpart of lib/Ready.ps1 and Test-WipeReady.ps1.
     --max-age-hours n   how old the Backup may be (default 24)
     --data              data folder whose Options apply (default: $HOPOVER_DATA, else <tool>/data)
     --probe-file        for tests: read this system probe (JSON) instead of this PC
+    --event-log         on the page: report progress here and save ready.json beside it
 
 It asks for the Backup's password again (Enter for an unprotected Backup), or reads it from standard
 input when a program pipes it in. Exit code 0 means go; 1 means no-go, or a check that couldn't
@@ -30,8 +31,10 @@ from pathlib import Path
 
 import backup
 import export_settings
+import jobs
 import probe as system
 import restore_linux
+import todo
 
 TOOL = Path(__file__).resolve().parent.parent
 
@@ -416,20 +419,81 @@ def print_drives(probe, options, options_file):
     )
 
 
+def saved_probe(probe):
+    """Keep the links between copies and disks without saving reusable kernel device names.
+    Even two disks with the same (or no) persistent ID need distinct references here."""
+    refs = {d["device"]: i for i, d in enumerate(probe["drives"])}
+    return {
+        **probe,
+        "drives": [dict(d, device=refs[d["device"]]) for d in probe["drives"]],
+        "copies": [dict(p, disks=[refs.get(dev) for dev in p["disks"]]) for p in probe["copies"]],
+    }
+
+
+def ready_view(record, options, done):
+    """Judge the saved tests with today's Options and time, without reading a copy again."""
+    probe = record["probe"]
+    check = judge(
+        record["copies"],
+        options,
+        probe,
+        record["tested"],
+        datetime.now(timezone.utc),
+        record["maxAgeHours"],
+    )
+    for item in check["confirm"]:
+        item["id"] = todo.todo_id(item["code"], item["details"])
+        item["done"] = item["id"] in done
+    drives = []
+    for disk in probe["drives"]:
+        drive = {k: v for k, v in disk.items() if k != "device"}
+        drive["wiped"] = disk["device"] in check["wiped"]
+        drive["state"] = drive_state(disk, options, probe)
+        drives.append(drive)
+    check["wiped"] = [d["id"] for d in drives if d["wiped"] and d["id"]]
+    check.update({k: record[k] for k in ("job", "name", "checked", "copies")})
+    return {"check": check, "drives": drives}
+
+
 def check(args):
-    """The check as the command line runs it. Returns whether it is a go."""
+    """Run the same check from the page and the command line. Return whether it is a go."""
+    log = args.event_log
     copies = list(dict.fromkeys(os.path.abspath(c) for c in args.copy))
     options = restore_linux.load_options(
         args.data or os.environ.get("HOPOVER_DATA") or TOOL / "data"
     )
     password = backup.read_password("Type the Backup's password again (Enter if it has none)")
     print("Checking this PC and testing the Backup; a big Backup takes a while...", flush=True)
+    if log:
+        jobs.add_job_event(log, "step-started", step="probe")
     if args.probe_file:
         probe = restore_linux.load_json(args.probe_file)
     else:
         probe = system.system_probe(export_settings.run_command, Path.home(), options, copies)
-    tested = test_copies(surviving(copies, options, probe) or copies, password)
+    if log:
+        jobs.add_job_event(log, "step-finished", step="probe", ok=True)
+        jobs.add_job_event(log, "percent", percent=50)
+        jobs.add_job_event(log, "step-started", step="test")
+    # A switch on the page can make a discarded copy count again.
+    tested = test_copies(copies if log else surviving(copies, options, probe) or copies, password)
     found = judge(copies, options, probe, tested, datetime.now(timezone.utc), args.max_age_hours)
+    if log:
+        jobs.add_job_event(log, "step-finished", step="test", ok=True)
+        backup.write_json(
+            log.parent / "ready.json",
+            {
+                "copies": copies,
+                "checked": jobs.now_utc(millis=True),
+                "maxAgeHours": args.max_age_hours,
+                "probe": saved_probe(probe),
+                "tested": tested,
+            },
+        )
+        jobs.add_job_event(log, "percent", percent=100)
+        jobs.add_job_event(
+            log, "job-finished", ok=True, code="ready-checked", details={"ready": found["ready"]}
+        )
+        return found["ready"]
 
     print()
     print_drives(probe, options, restore_linux.options_path())
@@ -457,6 +521,7 @@ def main(argv=None):
     ap.add_argument("--max-age-hours", type=int, default=24, help="how old it may be")
     ap.add_argument("--data", help="data folder (default: $HOPOVER_DATA, else <tool>/data)")
     ap.add_argument("--probe-file", help="for tests: a system probe to read instead of this PC")
+    ap.add_argument("--event-log", type=Path, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     # Root's Options aren't the user's: the drives they marked would seem kept.
     if getattr(os, "geteuid", lambda: 1)() == 0 and os.environ.get("SUDO_USER"):
@@ -469,6 +534,14 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("\nStopped: the check didn't finish.", file=sys.stderr)
     except Exception as e:
+        if args.event_log:
+            jobs.add_job_event(
+                args.event_log,
+                "job-finished",
+                ok=False,
+                code="ready-failed",
+                details={"reason": str(e)},
+            )
         print(f"The check couldn't finish: {e}", file=sys.stderr)
     return 1
 

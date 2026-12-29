@@ -9,7 +9,8 @@ Back up first looks through this PC (scan.py, a job of its own) for the groups a
 would hold, which its "What to back up" and Customize show and turn off in the restore plan
 (plan.py), and suggests places to save (probe.py): mounted drives and Dropbox. Then it makes a
 Backup of this PC with its password, and a second copy when asked, as a job in a child process
-(backup_job.py), leaving out what the plan turns off. Restore lists the Backups it finds on
+(backup_job.py), leaving out what the plan turns off. Check I'm ready runs ready.py as a job
+and judges its saved results again when the user marks a disk. Restore lists the Backups it finds on
 mounted drives (/media, /run/media, /mnt), in Dropbox's Hopover Backups folder, in the Downloads
 folder (XDG_DOWNLOAD_DIR, else ~/Downloads) and beside Hopover's folder (or one chosen in a file
 dialog, or in the page's own folder browser where there is none). Open unpacks a Backup for Customize. Restore uses that copy
@@ -30,6 +31,7 @@ Options:
     --restore-script    for tests: the script a Restore runs in place of restore_linux.py
     --backup-script     for tests: the script a Back up runs in place of backup_job.py
     --scan-script       for tests: the script a scan runs in place of scan.py
+    --probe-file        for tests: the Ready check's system probe
 
 Standard library only, Python 3.10+. Run it as your normal user, not with sudo.
 """
@@ -70,6 +72,7 @@ PAGE = TOOL / "ui" / "index.html"
 RESTORE_JOB = HERE / "restore_job.py"
 BACKUP_JOB = HERE / "backup_job.py"
 SCAN_JOB = HERE / "scan.py"
+READY_JOB = HERE / "ready.py"
 # Customize's part of the page API (Hopover.ps1 serves lib/Plan.ps1's), and the method each takes.
 # Only an open Backup has the archives needed for Preview restore.
 PLAN_ROUTES = {
@@ -91,6 +94,16 @@ JOB_ROUTE = re.compile(r"^/api/jobs/([^/]+)/(events|stop)$")
 # Windows refuses in a file name, a dot at either end, and a name Windows keeps for a device.
 BAD_NAME_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 DEVICE_NAME = re.compile(r"^(con|prn|aux|nul|com[0-9]|lpt[0-9])$", re.IGNORECASE)
+
+
+def save_settings(path, settings):
+    """Replace the file only after the whole update is on disk."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        tmp = Path(folder) / path.name
+        backup.write_json(tmp, settings)
+        tmp.chmod(0o600)
+        tmp.replace(path)
 
 
 def computer_name():
@@ -364,7 +377,12 @@ class Hopover:
     """The server's state: its token, the jobs it started, and what it serves."""
 
     def __init__(
-        self, search_folder=None, restore_script=None, backup_script=None, scan_script=None
+        self,
+        search_folder=None,
+        restore_script=None,
+        backup_script=None,
+        scan_script=None,
+        probe_file=None,
     ):
         self.token = secrets.token_hex(16)
         self.running = {}  # job id -> the Popen of a job this server started
@@ -372,6 +390,7 @@ class Hopover:
         self.restore_script = restore_script
         self.backup_script = backup_script
         self.scan_script = scan_script
+        self.probe_file = probe_file
 
     # ---------------------------------------------------------------- jobs
     def sync_job(self, folder):
@@ -399,6 +418,8 @@ class Hopover:
         }
         if job.get("kind") in jobs.COPY_JOBS:
             summary["backup"] = job.get("backup")
+        if job.get("kind") == "ready":
+            summary["copies"] = job.get("copies")
         return summary
 
     def active_job(self):
@@ -410,9 +431,114 @@ class Hopover:
 
     def last_job(self):
         for folder in jobs.job_dirs():
-            if (jobs.read_job(folder) or {}).get("kind") not in ("scan", "open"):
+            if (jobs.read_job(folder) or {}).get("kind") not in ("scan", "open", "ready"):
                 return self.sync_job(folder)
         return None
+
+    def last_backup(self):
+        """Offer the last Backup made, even if its second copy failed."""
+        for folder in jobs.job_dirs():
+            if (jobs.read_job(folder) or {}).get("kind") != "backup":
+                continue
+            _, events, _ = jobs.read_job_events(jobs.events_path(folder))
+            for end in reversed(events):
+                if end["type"] != "job-finished" or not (
+                    end.get("ok") or end.get("code") == "copy-failed"
+                ):
+                    continue
+                details = end.get("details") or {}
+                if path := details.get("path"):
+                    return {
+                        "name": backup.backup_name(path),
+                        "path": path,
+                        "copies": details.get("copies") or [path],
+                        "made": end["time"],
+                    }
+        return None
+
+    def start_ready(self, req, body):
+        if self.active_job():
+            return req.send_error_code(409, "job-running")
+        paths = body.get("paths")
+        if not isinstance(paths, list) or not paths:
+            return req.send_error_code(400, "backup-path-missing")
+        for path in paths:
+            if not isinstance(path, str) or not path or "\0" in path:
+                return req.send_error_code(400, "backup-path-missing")
+            if not os.path.isabs(path):
+                return req.send_error_code(400, "backup-path-not-whole", {"path": path})
+        copies = list(dict.fromkeys(os.path.abspath(p) for p in paths))
+        job_id = jobs.new_job_id()
+        folder = jobs.jobs_root() / job_id
+        name = backup.backup_name(copies[0])
+        job = {
+            "id": job_id,
+            "kind": "ready",
+            "name": name,
+            "copies": copies,
+            "started": jobs.now_utc(),
+        }
+        jobs.write_job(folder, job)
+        events = jobs.events_path(folder)
+        jobs.add_job_event(
+            events, "job-started", code="ready-started", details={"name": name, "copies": copies}
+        )
+        cmd = [sys.executable, str(READY_JOB), "--event-log", str(events)]
+        if self.probe_file:
+            cmd += ["--probe-file", self.probe_file]
+        return self.launch_job(req, folder, job, cmd + copies, body.get("password") or "")
+
+    def ready_record(self):
+        """An interrupted attempt mustn't replace the last completed check."""
+        latest = None
+        for folder in jobs.job_dirs():
+            if (jobs.read_job(folder) or {}).get("kind") != "ready":
+                continue
+            job = self.sync_job(folder)
+            latest = latest or job
+            if job["status"] == "finished" and (record := backup.read_json(folder / "ready.json")):
+                return latest, dict(record, job=job["id"], name=job["name"])
+        return latest, None
+
+    def ready_view(self, req, action=None, body=None):
+        latest, record = self.ready_record()
+        extra = {"latest": latest, "lastBackup": self.last_backup()}
+        if not record:
+            if action:
+                return req.send_error_code(404, "ready-check-needed")
+            return req.send_json({**extra, "check": None, "drives": []})
+
+        options = restore_linux.load_options(os.environ.get("HOPOVER_DATA") or TOOL / "data")
+        ticks = jobs.hopover_home() / "ready-confirmed.json"
+        done = set((backup.read_json(ticks) or {}).get("done", []))
+        if action == "drive":
+            disk_id = body.get("id")
+            matches = [d for d in record["probe"]["drives"] if disk_id and d["id"] == disk_id]
+            if not matches or all(d["removable"] for d in matches):
+                return req.send_error_code(400, "drive-unknown")
+            if all(d["system"] or d["removable"] for d in matches):
+                return req.send_error_code(400, "drive-system")
+            marked = [i for i in ready.marked_ids(options) if i != disk_id.lower()]
+            if body.get("wiped") is True:
+                marked.append(disk_id)
+            path = restore_linux.options_path()
+            settings = restore_linux.load_json(path, {}) or {}
+            settings.setdefault("linux", {})["wipedDrives"] = marked
+            save_settings(path, settings)
+            options.setdefault("linux", {})["wipedDrives"] = marked
+
+        view = ready.ready_view(record, options, done)
+        if action == "confirm":
+            item = next((i for i in view["check"]["confirm"] if i["id"] == body.get("id")), None)
+            if not item:
+                return req.send_error_code(404, "confirm-not-found")
+            item["done"] = body.get("done") is True
+            if item["done"]:
+                done.add(item["id"])
+            else:
+                done.discard(item["id"])
+            save_settings(ticks, {"done": sorted(done)})
+        return req.send_json({**extra, **view})
 
     def open_backup(self):
         """Recover the last successful Open until a Restore uses it or its copy goes away."""
@@ -626,17 +752,23 @@ class Hopover:
         # For tests, as on Windows: only these steps of the restore.
         if "steps" in body:
             cmd += ["--steps", ",".join(str(s) for s in body.get("steps") or []) + ","]
+        return self.launch_job(
+            req, folder, job, cmd, None if from_copy else body.get("password") or ""
+        )
+
+    def launch_job(self, req, folder, job, cmd, password):
         try:
             # The password on standard input, never on the command line.
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, preexec_fn=_die_with_parent)
-            if not from_copy:
-                proc.stdin.write((str(body.get("password") or "") + "\n").encode("utf-8"))
+            if password is not None:
+                proc.stdin.write((str(password) + "\n").encode("utf-8"))
             proc.stdin.close()
         except OSError as e:
-            jobs.close_ended_job(folder, "restore-failed", {"reason": str(e)})
+            code = "ready-failed" if job["kind"] == "ready" else "restore-failed"
+            jobs.close_ended_job(folder, code, {"reason": str(e)})
             raise
-        self.running[job_id] = proc
-        print(f"{job['kind'].capitalize()} started: {path}", flush=True)
+        self.running[job["id"]] = proc
+        print(f"{job['kind'].capitalize()} started: {job['name']}", flush=True)
         req.send_json({"job": self.sync_job(folder)})
 
     def start_backup(self, req, body):
@@ -836,6 +968,8 @@ class Hopover:
             return req.send_json(self.state())
         if route == "GET /api/backups":
             return req.send_json({"backups": self.found_backups()})
+        if route == "GET /api/ready":
+            return self.ready_view(req)
         if route == "GET /api/destinations":
             home = os.path.expanduser("~")
             data = os.environ.get("HOPOVER_DATA") or TOOL / "data"
@@ -870,11 +1004,18 @@ class Hopover:
             "POST /api/restore",
             "POST /api/restore/open",
             "POST /api/todo",
+            "POST /api/ready",
+            "POST /api/ready/drive",
+            "POST /api/ready/confirm",
         ):
             if not isinstance(body, dict):
                 return req.send_error_code(400, "not-json")
             if route == "POST /api/backup":
                 return self.start_backup(req, body)
+            if route == "POST /api/ready":
+                return self.start_ready(req, body)
+            if path.startswith("/api/ready/"):
+                return self.ready_view(req, path.rsplit("/", 1)[1], body)
             if route in ("POST /api/restore", "POST /api/restore/open"):
                 return self.start_restore(req, body, opening=path.endswith("/open"))
             return self.set_todo(req, body)
@@ -988,6 +1129,7 @@ def main(argv=None):
     ap.add_argument("--restore-script")
     ap.add_argument("--backup-script")
     ap.add_argument("--scan-script")
+    ap.add_argument("--probe-file")
     args = ap.parse_args(argv)
     if os.geteuid() == 0 and os.environ.get("SUDO_USER"):
         print(
@@ -1027,7 +1169,13 @@ def main(argv=None):
         )
         return 1
 
-    hopover = Hopover(args.search_folder, args.restore_script, args.backup_script, args.scan_script)
+    hopover = Hopover(
+        args.search_folder,
+        args.restore_script,
+        args.backup_script,
+        args.scan_script,
+        args.probe_file,
+    )
     hopover.close_interrupted_jobs()
     server = listen(args.port)
     server.RequestHandlerClass = make_handler(hopover)

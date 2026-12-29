@@ -4,7 +4,7 @@
 
 **Fresh install. Familiar PC.** Hopover backs up your apps, settings and files on Windows or Linux. Restore them on a fresh install of either system, even when you switch from one to the other. On Linux, Hopover finds matching packages for Ubuntu, Debian, Linux Mint, Pop!_OS, Fedora, Arch, CachyOS and other apt, dnf or pacman distros.
 
-Use Hopover's page in your browser to **Back up** on the old PC and **Restore** on the new one. Before you wipe the old PC, run **Check I'm ready** on the Windows page or [run the Ready check in a terminal](#readypy-linux) on Linux. See the [reinstall checklist](CHECKLIST.md) for the steps from a Windows PC.
+Use Hopover's page in your browser to **Back up** on the old PC and **Restore** on the new one. Before you wipe the old PC, run **Check I'm ready** on the old PC's page. See the [reinstall checklist](CHECKLIST.md) for the steps from a Windows PC.
 
 macOS and Windows on ARM aren't supported yet; the layout (`linux\` beside the Windows scripts, per-platform catalogs) leaves room for them.
 
@@ -75,10 +75,12 @@ Hopover builds the Backup first in a folder only you can read, and removes that 
 Before you wipe, **Check I'm ready** on the old PC's page runs the Ready check on the copies of a Backup you tick: the last one Back up made, the ones it finds where Restore looks, or one you choose with **Choose file…**. It starts with the copies your last check tested ticked, or, when Back up has made a Backup since, every copy of that one, its second copy too.
 
 - Type the password again and click **Check**: it tests each copy where it is saved, and shows go or no-go, with every rule's result and what to do about each failure. It says no when every copy is on a drive the reinstall wipes, when a copy that survives doesn't open with the password, when the Backup was made more than a day ago, when Your files are in neither the Backup nor a cloud backup service, and when a repo has work that isn't pushed (the details: [Test-WipeReady.ps1](#test-wipereadyps1-old-pc)).
-- **The drives.** Below that it lists the drives inside this PC, Windows' own always wiped and each other one with a "This drive will be wiped" switch, off until you turn it on. Turn it on for every drive the reinstall formats. A switch saves the `wipedDrives` Option and judges the check again at once, without testing the Backup again. Only the Options and how long ago the Backup was made are judged anew: what the check saw on this PC (a repo you've just pushed, an installer USB you've just plugged in) needs **Check** again.
-- **Confirm yourself.** Last come the items only you can confirm (your password manager, recovery codes, licences, the BitLocker key, and that a copy in a synced folder has finished uploading) as tick boxes Hopover remembers, in `%LOCALAPPDATA%\Hopover\ready-confirmed.json`, so you can work through them over a few days.
+- **The drives.** Turn on the switch for each internal drive you plan to erase. Hopover saves the choice and updates the result without asking for the password again. Run **Check** again after making changes such as pushing a repo or plugging in a USB stick.
+  - On Windows, the Windows drive always counts as wiped. Hopover saves the other drive letters in `wipedDrives`.
+  - On Linux, the installer can erase every partition on a disk. Hopover always counts disks holding the system or your home folder as wiped. Identify the others by model, size and the volumes they hold. Hopover saves their IDs in `linux.wipedDrives`. If Hopover can't identify a disk, don't rely on a copy there.
+- **Confirm yourself.** Tick each item once you've checked it, including whether a synced copy has finished uploading. Hopover remembers these ticks in `ready-confirmed.json` in `%LOCALAPPDATA%\Hopover` on Windows or `~/.local/state/hopover` by default on Linux.
 
-It says **Ready to wipe** once every rule passes and every box is ticked. Don't wipe until it does. On Linux the page doesn't have this yet: run the same check from a terminal, with [ready.py](#readypy-linux).
+It says **Ready to wipe** once every rule passes and every box is ticked. Don't wipe until it does. On Linux you can also [run the check in a terminal](#readypy-linux).
 
 ## Restore
 
@@ -478,7 +480,7 @@ Restores a Backup in one go, with one administrator prompt: what **Restore** on 
 
 ### hopover.sh (Linux)
 
-Hopover's page on Linux, in your browser: the same page as `Hopover.cmd` on Windows, served by `linux/hopover_server.py` (Python 3.10+, standard library only). On Linux it has **Back up** and **Restore** ([Back up on Linux](#back-up-on-linux), [Restore on Linux](#restore-on-linux)). **Customize…** works on a scan for Back up and on the unpacked copy for Restore. Linux has no standalone restore plan view yet, and **Check I'm ready** is a command there, [ready.py](#readypy-linux).
+Hopover's page on Linux, in your browser: the same page as `Hopover.cmd` on Windows, served by `linux/hopover_server.py` (Python 3.10+, standard library only). You can [back up](#back-up-on-linux), [check you're ready](#check-im-ready) and [restore](#restore-on-linux). **Customize…** works on a scan for Back up and on the unpacked copy for Restore. Linux has no standalone restore plan view yet.
 
 ```bash
 bash "/media/$USER/USB/Hopover/hopover.sh"
