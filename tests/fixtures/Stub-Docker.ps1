@@ -11,6 +11,15 @@ if ($env:HOPOVER_STUB_DOCKER_HANGS -and $env:HOPOVER_STUB_DOCKER_HANGS -eq $args
 switch ($args[0]) {
     'info' { '29.10.1' }
     'volume' { 'empty'; 'cache'; ('a' * 64); 'data'; 'missing' }
+    'run' {
+        # A tar that wrote part of its output before failing.
+        $mount = $args | Where-Object { $_ -like '*:/backup' }
+        $file = $args | Where-Object { $_ -like '/backup/*' }
+        if (-not $mount -or -not $file) { exit 1 }
+        $target = Join-Path ($mount -replace ':/backup$', '') ($file -replace '^/backup/', '')
+        [IO.File]::WriteAllText($target, 'partial')
+        exit 1
+    }
     'system' {
         if ($args[1] -ne 'df' -or $args -notcontains '-v') { exit 1 }
         'data 12.34GB'

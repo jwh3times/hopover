@@ -23,6 +23,7 @@ Only you can do these: no check can see them.
 
 1. Start Docker Desktop, if you use it: a Back up needs it running to keep your Docker volumes.
 2. In Hopover, click **Back up**. Turn off any group you don't want back, or **Customize…** item by item. [Check which choices leave items out of the Backup](README.md#choosing-what-to-restore-either-pc). Anything left out can't be restored from that Backup.
+   If the scan says Docker volumes were left out, start or restart Docker and choose **Look again**. If the Back up says so, start or restart Docker and back up again.
    If Hopover warns that it couldn't measure some Docker volumes, choose **Look again** to retry or allow extra space for those volumes on each drive.
    There's no need to export your bookmarks by hand: check that **Customize…** lists each Chrome, Edge and Firefox profile under Settings, with its bookmark and extension counts. A Firefox profile's bookmarks come from Firefox's newest daily bookmark backup, whose date it shows there: bookmarks added after that date are missed. A folder OneDrive or Dropbox syncs starts unticked, since it comes back when you sign in: tick it if you want it in the Backup.
 3. Give the Backup a name and a password. **Write the password down** somewhere other than this PC, such as your password manager: a forgotten one can't be recovered. Keep **Include passwords and keys** ticked, so the restore puts them back.
@@ -68,7 +69,7 @@ Only you can do these: no check can see them.
 3. On the page, click **Restore**, pick the Backup (or **Choose file…**), type its password and click **Open**.
 4. Turn off any group you don't want back or use **Customize…** to untick individual items. **Back to Restore** saves your choices.
 5. Click **Restore** and leave the terminal open until it's done.
-6. Work through the to-do list on Hopover's start page, ticking each item as you go: what has no Linux version (with alternatives), sign-ins, Wi-Fi networks to join by hand, Docker volumes to restore again if Docker didn't answer, bookmarks to import, extensions to install again, printers to set up again, and config files set aside as `*.windows.*` to merge.
+6. Work through the to-do list on Hopover's start page, ticking each item as you go: what has no Linux version (with alternatives), sign-ins, Wi-Fi networks to join by hand, Docker volumes to restore again if Docker was unavailable, bookmarks to import, extensions to install again, printers to set up again, and config files set aside as `*.windows.*` to merge.
 7. Click **I'm done** once the restore is finished, which deletes the unpacked copy, then log out and back in so PATH, secret environment variables and group changes (docker) apply.
 8. Games: launch Steam once and enable Proton; install Battle.net, the EA app and others through Lutris, and Epic/GOG games through Heroic. Copy game settings and addons from the Backup's extras into the Wine prefix if you want them.
 

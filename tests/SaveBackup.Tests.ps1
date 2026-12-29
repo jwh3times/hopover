@@ -73,9 +73,46 @@ Describe 'Docker volume scan' {
                 & (Join-Path $root 'Backup-Extras.ps1') -DataDir $dir -DevRoot (Join-Path $dir 'no-dev') -Destination $out -Only docker-volumes -ListOnly:(-not $BackUp) -Docker $stub -DockerSeconds $DockerSeconds *>&1 | Out-Null
             } finally { $env:HOPOVER_STUB_DOCKER_HANGS = $saved; $env:HOPOVER_STUB_DOCKER_LOG = $null }
             $script:DockerCalls = @(Read-TextLines $log)
+            $script:VolumeScanDir = $dir
             (Read-JsonFile (Join-Path $out 'manifest.json')).Items[0]
         }
     }
+    It 'skips only a missing Docker command in a scan and a Back up' {
+        $dir = New-TestFolder
+        $stopped = Join-Path $dir 'stopped.ps1'
+        [IO.File]::WriteAllText($stopped, 'exit 1')
+        foreach ($docker in 'no-such-docker', $stopped) {
+            foreach ($listing in $true, $false) {
+                $out = New-TestFolder
+                $options = @(if ($listing) { '-ListOnly' })
+                & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $root 'Backup-Extras.ps1') -DataDir $dir -DevRoot (Join-Path $dir 'no-dev') -Destination $out -Only docker-volumes -Docker $docker @options | Out-Null
+                $code = $LASTEXITCODE
+                $item = (Read-JsonFile (Join-Path $out 'manifest.json')).Items[0]
+                if ($docker -eq $stopped) {
+                    $item.Status | Should -Be 'NOT RUN'
+                    $item.Note | Should -Match 'not running'
+                    $code | Should -Be 1
+                } else {
+                    $item.Status | Should -Be 'skipped'
+                    $item.Note | Should -Match 'not installed'
+                    $code | Should -Be 0
+                }
+            }
+        }
+    }
+    It 'explains on the page why Docker volumes were left out of a scan or Back up' {
+        . (Join-Path $root 'lib\Jobs.ps1')
+        foreach ($backup in $true, $false) {
+            $item = Invoke-VolumeScan -BackUp:$backup -Hangs 'volume' -DockerSeconds 2
+            $item.DockerProblem | Should -Be 'no-list'
+            $log = Join-Path $VolumeScanDir 'events.jsonl'
+            Add-CaptureProblem $log 'extras' 1 $VolumeScanDir 'step-problem'
+            $message = Read-JsonFile $log
+            $message.code | Should -Be 'docker-volumes-left-out'
+            $message.details.reason | Should -Be 'no-list'
+        }
+    }
+
     It 'matches decimal sizes to named volumes and keeps an unknown distinct from zero' {
         $item = Invoke-VolumeScan
         $item.Volumes | Should -Be @('empty', 'cache', 'data', 'missing')
@@ -99,6 +136,9 @@ Describe 'Docker volume scan' {
         $item.Status | Should -Be 'PARTIAL'
         $item.Note | Should -Be '0 of 4 named volumes; failed: empty, cache, data, missing'
         @($DockerCalls | Where-Object { $_ -match '^\d+ run ' }).Count | Should -Be 4
+        $target = ($DockerCalls | Where-Object { $_ -match '^\d+ run ' } | Select-Object -First 1) -replace '^.* -v (.*):/backup .*$', '$1'
+        $target | Should -Exist
+        @(Get-ChildItem -LiteralPath $target -File).Count | Should -Be 0
     }
     It 'stops waiting for a Docker that never answers, and says the volumes were not saved' {
         $item = Invoke-VolumeScan -Hangs 'info' -DockerSeconds 2
@@ -410,6 +450,22 @@ Describe 'The Hopover folder and START HERE.txt beside a Backup' {
         Get-ToolFiles (Join-Path $dest 'Hopover') | Should -Be @('.hopover-copy', 'Hopover.cmd', 'lib/7zr.exe', 'lib/Common.ps1', 'lib/version.txt', 'linux/backup.py', 'README.md')
     }
 
+    It 'excludes both nested save folders from a release copy, including short paths, and still copies the tool into itself' {
+        $from = New-TestFolder
+        foreach ($file in 'Hopover.cmd', 'lib\Common.ps1', 'My Backups\holiday.jpg', 'lib\other copy\private.txt') {
+            New-Item -ItemType File -Path (Join-Path $from $file) -Force | Out-Null
+        }
+        $dest = Join-Path $from 'My Backups'
+        $copy = Join-Path $from 'lib\other copy'
+        $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($dest).ShortPath
+        foreach ($place in $dest, $short, $from) {
+            $other = if ($place -eq $from) { @($dest, $copy) } else { @($copy) }
+            (Copy-ToolFolder -Destination $place -ToolRoot $from -SevenZip $SevenZip -SaveFolders $other).Written | Should -BeTrue
+            Get-ToolFiles (Join-Path ([IO.Path]::GetFullPath($place)) 'Hopover') | Should -Be @('.hopover-copy', 'Hopover.cmd', 'lib/7zr.exe', 'lib/Common.ps1', 'lib/version.txt')
+        }
+        Join-Path $dest 'holiday.jpg' | Should -Exist
+    }
+
     It 'leaves alone a Hopover folder it didn''t write, or one holding a data folder' {
         foreach ($case in @(@('Hopover.cmd', 'data\config.json'), @('.hopover-copy', 'Hopover.cmd', 'data\config.json'))) {
             $dest = New-TestFolder
@@ -428,6 +484,29 @@ Describe 'The Hopover folder and START HERE.txt beside a Backup' {
         Join-Path $run.Out 'In pieces.hopover.7z.001' | Should -Exist
         [IO.File]::ReadAllText((Join-Path $run.Out 'START HERE.txt')) | Should -Match 'In pieces\.hopover\.7z\.001'
         Join-Path $run.Out 'Hopover\Hopover.cmd' | Should -Exist
+    }
+
+    It 'points to a previous marked copy after a failure and recommends a download beside an unrelated folder' {
+        $dest = New-TestFolder
+        $tool = Join-Path $dest 'Hopover'
+        New-Item -ItemType File -Path (Join-Path $tool 'Hopover.cmd') -Force | Out-Null
+        $file = Join-Path $dest 'START HERE.txt'
+        Write-StartHere -Destination $dest -ToolThere $false
+        $start = [IO.File]::ReadAllText($file)
+        $start | Should -Match 'releases/latest'
+        $start | Should -Not -Match 'no Hopover folder|beside this file'
+
+        New-Item -ItemType File -Path (Join-Path $tool '.hopover-copy') | Out-Null
+        Write-StartHere -Destination $dest -ToolThere $false
+        $start = [IO.File]::ReadAllText($file)
+        $start | Should -Match 'Open the Hopover folder beside this file'
+        $start | Should -Match 'bash Hopover/hopover.sh'
+        $start | Should -Match 'newer'
+        $start | Should -Match 'needs the network'
+        New-Item -ItemType File -Path (Join-Path $tool 'lib\7zr.exe') -Force | Out-Null
+        Write-StartHere -Destination $dest -ToolThere $false
+        [IO.File]::ReadAllText($file) | Should -Not -Match 'needs the network'
+        $start | Should -Match 'releases/latest'
     }
 
     It 'lists every Backup in the folder, and replaces its own Hopover folder' {
@@ -506,6 +585,58 @@ Describe 'A second copy of the Backup' {
         $end = @($all | Where-Object { $_.type -eq 'job-finished' })[0]
         $end.ok | Should -BeTrue
         @($end.details.copies) | Should -Be @($first, $second)
+    }
+
+    It 'keeps the packed Backup readable on interruption and removes only the pieces this copy created' {
+        . (Join-Path $root 'lib\Jobs.ps1')
+        $run = New-Run
+        $events = Get-JobEventsPath $run.Dir
+        $copy = New-TestFolder
+        $result = Invoke-NewBackup $run 'Saved' @('-EventLog', """$events""", '-CopyTo', """$copy""")
+        $result.ExitCode | Should -Be 0 -Because $result.Out
+        $job = @{ id = '20260101-000000-aaaaaa'; kind = 'backup'; name = 'Saved'; destination = $run.Out }
+        [IO.File]::WriteAllText((Join-Path $run.Dir 'job.json'), (ConvertTo-Json $job), $Utf8)
+        # Replay the real events up to the point where the job has written the copy but
+        # hasn't confirmed it. A file the job didn't create must survive, even a matching piece.
+        $before = [Collections.Generic.List[string]]::new()
+        foreach ($line in (Read-TextLines $events)) {
+            $entry = $line | ConvertFrom-Json
+            if ($entry.step -eq 'copy' -and $entry.type -eq 'step-finished') { break }
+            $before.Add($line)
+        }
+        # If the copy already passed its test, it stays too.
+        [IO.File]::WriteAllLines($events, [string[]]($before.ToArray() + $line), $Utf8)
+        Close-EndedJob $run.Dir 'job-interrupted' | Should -BeTrue
+        Join-Path $copy 'Saved.hopover.7z' | Should -Exist
+        (Read-JobEvents $events).Events[-1].details.copyTo | Should -BeNullOrEmpty
+
+        [IO.File]::WriteAllLines($events, $before.ToArray(), $Utf8)
+        $other = Join-Path $copy 'Saved.hopover.7z.002'
+        [IO.File]::WriteAllText($other, 'mine')
+        Close-EndedJob $run.Dir 'job-ended' @{ exitCode = 9 } | Should -BeTrue
+        Join-Path $copy 'Saved.hopover.7z' | Should -Not -Exist
+        [IO.File]::ReadAllText($other) | Should -Be 'mine'
+        $end = (Read-JobEvents $events).Events[-1]
+        $end.details.exitCode | Should -Be 9
+        $end.details.path | Should -Be (Join-Path $run.Out 'Saved.hopover.7z')
+        $end.details.copyTo | Should -Be $copy
+        $phrase = (New-Object System.Net.NetworkCredential('', 'correct horse battery')).SecurePassword
+        (Test-Backup -Path $end.details.path -Password $phrase -SevenZip $SevenZip).Result | Should -Be 'ok'
+    }
+
+    It 'never overwrites or removes a piece that appeared after the initial name check' {
+        $from = New-TestFolder
+        $copy = New-TestFolder
+        $files = foreach ($part in '001', '002') {
+            $path = Join-Path $from "Test.hopover.7z.$part"
+            [IO.File]::WriteAllText($path, 'piece')
+            $path
+        }
+        $existing = Join-Path $copy 'Test.hopover.7z.002'
+        [IO.File]::WriteAllText($existing, 'mine')
+        (Copy-BackupTo -Files $files -Destination $copy -SevenZip $SevenZip).Ok | Should -BeFalse
+        [IO.File]::ReadAllText($existing) | Should -Be 'mine'
+        Join-Path $copy 'Test.hopover.7z.001' | Should -Not -Exist
     }
 
     It 'copies every piece of a split Backup, and tests the copy from its first piece' {

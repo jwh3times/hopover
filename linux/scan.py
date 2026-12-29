@@ -122,7 +122,7 @@ def _scan(destination, steps, data, home, root, system, run, event):
         event("step-started", step=step)
         code = runs[step]()
         if code:
-            event("message", step=step, code="scan-step-problem", details={"exitCode": code})
+            jobs.capture_problem(event, step, code, out, "scan-step-problem")
         event("step-finished", step=step, ok=not code)
         event("percent", percent=100 * n // len(todo))
     print(f"\nScan written to {out}", flush=True)

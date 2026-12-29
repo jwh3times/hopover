@@ -36,6 +36,7 @@ import socket
 import stat
 import sys
 import tempfile
+import uuid
 import zipfile
 from datetime import datetime
 from fnmatch import fnmatchcase
@@ -369,13 +370,17 @@ def docker_volumes(ex, run):
     if not ex.wanted(name) or ex.left_out(name, "docker", ""):
         return
     problem, vols = docker_volume_names(run)
+    if problem == "missing":
+        ex.save(name, "docker", None, "", 0, "skipped", "Docker is not installed")
+        return
     if problem:
         note = {
             "stopped": "Docker is not running: start it, then back up again",
             "no-answer": "Docker did not answer: wait until it is running, or restart it, then back up again",
             "no-list": "Docker did not list its volumes: restart it, then back up again",
         }[problem]
-        ex.save(name, "docker", None, "", 0, "NOT RUN", note)
+        item = ex.save(name, "docker", None, "", 0, "NOT RUN", note)
+        item["DockerProblem"] = problem
         return
     vols = [v for v in vols if not ANONYMOUS_VOLUME.match(v)]
     if not ex.list_only and ex.plan is not None:
@@ -393,28 +398,34 @@ def docker_volumes(ex, run):
     folder.mkdir(parents=True, exist_ok=True)
     done, failed = 0, []
     for v in vols:
-        code, _ = run(
-            [
-                "docker",
-                "run",
-                "--rm",
-                "-v",
-                f"{v}:/data:ro",
-                "-v",
-                f"{folder}:/backup",
-                "alpine",
-                "tar",
-                "czf",
-                f"/backup/{v}.tgz",
-                "-C",
-                "/data",
-                ".",
-            ]
-        )
-        if code == 0 and (folder / f"{v}.tgz").is_file():
-            done += 1
-        else:
-            failed.append(v)
+        # Restore takes every .tgz, even after an interrupted capture.
+        partial = folder / f"{uuid.uuid4().hex}.part"
+        try:
+            code, _ = run(
+                [
+                    "docker",
+                    "run",
+                    "--rm",
+                    "-v",
+                    f"{v}:/data:ro",
+                    "-v",
+                    f"{folder}:/backup",
+                    "alpine",
+                    "tar",
+                    "czf",
+                    f"/backup/{partial.name}",
+                    "-C",
+                    "/data",
+                    ".",
+                ]
+            )
+            if code == 0 and partial.is_file():
+                partial.replace(folder / f"{v}.tgz")
+                done += 1
+            else:
+                failed.append(v)
+        finally:
+            partial.unlink(missing_ok=True)
     note = f"{done} of {len(vols)} named volumes" + (
         f"; failed: {', '.join(failed)}" if failed else ""
     )

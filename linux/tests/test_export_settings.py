@@ -10,7 +10,6 @@ Standard library only, like the module:
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,8 +37,10 @@ class Machine:
     tool not in it isn't installed."""
 
     def __init__(self, test):
-        self.root = Path(tempfile.mkdtemp(prefix="hopover-export-"))
-        test.addCleanup(shutil.rmtree, self.root, True)
+        # TemporaryDirectory retries read-only Git objects on Windows and reports cleanup errors.
+        scratch = tempfile.TemporaryDirectory(prefix="hopover-export-")
+        test.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
         self.home = self.root / "home"
         self.dev = self.root / "home" / "dev"
         self.out = self.root / "out"
@@ -261,11 +262,42 @@ class Docker(unittest.TestCase):
         for args, seconds in (
             (["docker", "info"], export_settings.DOCKER_SECONDS),
             (["docker", "volume", "ls"], export_settings.DOCKER_SECONDS),
-            (["docker", "run", "--rm"], 300),
         ):
             with mock.patch.object(subprocess, "run", return_value=done) as ran:
                 export_settings.run_command(args)
             self.assertEqual(ran.call_args.kwargs["timeout"], seconds, args)
+
+        # Eleven 30-second waits are more than the old 5-minute limit. The engine keeps answering.
+        with (
+            mock.patch.object(subprocess, "Popen") as start,
+            mock.patch.object(subprocess, "run", return_value=done) as check,
+        ):
+            waited = start.return_value.wait
+            start.return_value.poll.return_value = 0
+            waited.side_effect = [subprocess.TimeoutExpired("docker", 30)] * 11 + [0]
+            self.assertEqual(export_settings.run_command(["docker", "run", "--rm"]), (0, ""))
+            self.assertEqual(waited.call_count, 12)
+            self.assertEqual(check.call_count, 11)
+            self.assertEqual(check.call_args.args[0][:2], ["docker", "info"])
+            self.assertEqual(check.call_args.kwargs["timeout"], export_settings.DOCKER_SECONDS)
+
+    def test_stops_the_volume_client_and_its_container_when_the_engine_stops_answering(self):
+        with (
+            mock.patch.object(subprocess, "Popen") as start,
+            mock.patch.object(
+                subprocess, "run", side_effect=subprocess.TimeoutExpired("docker", 30)
+            ) as check,
+        ):
+            client = start.return_value
+            client.poll.return_value = None
+            client.wait.side_effect = [subprocess.TimeoutExpired("docker", 30), 1]
+            code, _ = export_settings.run_command(["docker", "run", "--rm"])
+            self.assertEqual(code, export_settings.NO_ANSWER)
+            client.kill.assert_called_once()
+            name = start.call_args.args[0][3]
+            self.assertTrue(name.startswith("hopover-"))
+            self.assertEqual(check.call_args.args[0], ["docker", "rm", "-f", name])
+            self.assertEqual(check.call_args.kwargs["timeout"], export_settings.DOCKER_SECONDS)
 
     def test_tells_a_docker_that_never_answered_from_one_that_isnt_installed(self):
         for error, code in (
@@ -728,8 +760,9 @@ class CaptureOptions(unittest.TestCase):
     lists or as one name (appData.include and appData.exclude), for the extras and the scan."""
 
     def options(self, config):
-        root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
         (root / "config.json").write_text(json.dumps(config), encoding="utf-8")
         old = os.environ.get("HOPOVER_OPTIONS")
         os.environ["HOPOVER_OPTIONS"] = str(root / "no-options.json")

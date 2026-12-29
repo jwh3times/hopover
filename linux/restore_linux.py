@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-restore_linux.py: set up a Linux install from a Windows PC's Backup, or the exports
+restore_linux.py: set up a Linux install from a Windows or Linux PC's Backup, or the exports
 in a data folder: the winget app list, package lists, git / VS Code / Claude Code /
 Codex config, the repo list and the extras archives.
 
@@ -46,6 +46,7 @@ import urllib.request
 import uuid
 import zipfile
 from collections import namedtuple
+from contextlib import suppress
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree
 
@@ -71,7 +72,7 @@ STEPS = [
     ("printers", "Printers, put on the to-do list to set up again"),
     ("env-user", "Secret user environment variables from the Backup's passwords and keys"),
     ("dev-packages", "npm, .NET, Go, Cargo, uv and PowerShell packages"),
-    ("git-config", "Git config, translated from Windows"),
+    ("git-config", "Git config and SSH keys"),
     ("repos", "Clone repos into the Linux dev root"),
     ("dev-extras", "Untracked dev folders, .env files and patches from the extras archive"),
     ("vscode", "VS Code settings and extensions"),
@@ -998,8 +999,18 @@ class Resolver:
 # Step: packages
 # ---------------------------------------------------------------------------
 def backup_sources(data, linux):
-    """(id, where it came from) for every app the Windows PC had, plus config linux.extra."""
+    """(plan key, source) for the apps in the Backup, plus config linux.extra."""
     out = []
+    manifest = load_json(data.parent / "hopover.json", {}) or {}
+    if manifest.get("sourceOs") == "linux":
+        for app in manifest.get("apps") or []:
+            key = app.get("catalogKey")
+            if key:
+                out.append((key, "linux"))
+            else:
+                ident = next((v for k, v in app.items() if k != "catalogKey"), None)
+                if ident:
+                    out.append((ident, "unmapped"))
     w = load_json(data / "winget-packages.json", {}) or {}
     for src in w.get("Sources", []):
         for p in src.get("Packages", []):
@@ -1030,7 +1041,7 @@ def resolve_all(ctx, cat):
     res = Resolver(ctx, cat)
     skip_cfg = {str(x).lower() for x in ctx.linux.get("skip") or []}
     choices, seen = [], {}
-    for sid, _src in source_ids(ctx):
+    for sid, source in source_ids(ctx):
         unticked = (
             not ctx.planned("choco", sid[6:])
             if sid.startswith("choco:")
@@ -1039,7 +1050,8 @@ def resolve_all(ctx, cat):
         if sid.lower() in skip_cfg or unticked or not ctx.planned("linux-packages", sid):
             ctx.report["planned"].append(sid)
             continue
-        found = cat.lookup(sid)
+        # A launcher name isn't a package request, even if it resembles a known id.
+        found = None if source == "unmapped" else cat.lookup(sid)
         if not found:
             ctx.report["unmapped"].append(sid)
             continue
@@ -1827,7 +1839,10 @@ def step_git_config(ctx):
     src = ctx.source("dev/gitconfig")
     notes, r1, r2 = [], None, None
     if src.is_file():
-        text, notes = translate_gitconfig(src.read_text(encoding="utf-8-sig", errors="replace"))
+        text = src.read_text(encoding="utf-8-sig", errors="replace")
+        manifest = load_json(ctx.data.parent / "hopover.json", {}) or {}
+        if manifest.get("sourceOs") != "linux":
+            text, notes = translate_gitconfig(text)
         r1 = copy_config(ctx, "dev/gitconfig", ctx.sys.home / ".gitconfig", data=text.encode())
         r2 = copy_config(ctx, "dev/gitignore_global", ctx.sys.home / ".gitignore_global")
     for n in notes:
@@ -2104,6 +2119,38 @@ def step_dev_extras(ctx):
     return f"{total} file(s) from {len(items)} archive(s)"
 
 
+def run_volume(cmd):
+    """Let tar finish while the engine answers. Bound both the probe and container cleanup."""
+    name = "hopover-" + uuid.uuid4().hex
+    quiet = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    client = subprocess.Popen([*cmd[:2], "--name", name, *cmd[2:]], **quiet)
+    try:
+        while True:
+            try:
+                return client.wait(timeout=DOCKER_SECONDS)
+            except subprocess.TimeoutExpired:
+                try:
+                    probe = subprocess.run(["docker", "info"], timeout=DOCKER_SECONDS, **quiet)
+                except (OSError, subprocess.TimeoutExpired):
+                    break
+                if probe.returncode:
+                    break
+        # The transfer may have finished while the probe was running.
+        code = client.poll()
+        return NO_ANSWER if code is None else code
+    finally:
+        if client.poll() is None:
+            client.kill()
+            client.wait()
+            # A stuck engine may not accept the cleanup request either.
+            with suppress(OSError, subprocess.TimeoutExpired):
+                subprocess.run(["docker", "rm", "-f", name], timeout=DOCKER_SECONDS, **quiet)
+
+
 def volume_archives(root):
     """The saved Docker volumes that Customize lists and Restore puts back."""
     folder = root / "docker-volumes"
@@ -2116,12 +2163,14 @@ def step_docker_volumes(ctx):
     root = find_extras(ctx)
     if not root:
         return "skipped: extras archive not found"
-    tgz = volume_archives(root)
+    tgz = [p for p in volume_archives(root) if ctx.planned("docker-volumes", p.stem)]
     if not tgz:
-        return "skipped: no volume archives"
+        return "skipped: no volume archives selected"
     up = ctx.run.query(["docker", "info"], timeout=DOCKER_SECONDS).code if ctx.tool("docker") else 1
     if up not in (0, NO_ANSWER):
-        return "skipped: Docker isn't running (start it, or log out and in after joining the docker group), then restore again"
+        action = "Start Docker, or log out and in after joining the docker group, then restore again for your Docker volumes."
+        ctx.todo("todo-linux-start-docker", {"volumes": len(tgz)}, action)
+        return f"skipped: Docker isn't available. {action}"
     listed = None
     if up == 0:
         listed = ctx.run.query(
@@ -2139,8 +2188,8 @@ def step_docker_volumes(ctx):
     have = set(listed.out.split())
     n = 0
     for t in tgz:
-        v = t.name[:-4]
-        if not ctx.planned("docker-volumes", v) or v in have:
+        v = t.stem
+        if v in have:
             continue
         ctx.run.run(["docker", "volume", "create", v])
         if (
@@ -2840,7 +2889,7 @@ def write_report(ctx, path):
 
 def main():
     ap = argparse.ArgumentParser(
-        description="Set up Linux from a Windows PC's Backup or exports (see the tool's README)."
+        description="Set up Linux from a Windows or Linux PC's Backup or exports (see the tool's README)."
     )
     ap.add_argument(
         "--backup",

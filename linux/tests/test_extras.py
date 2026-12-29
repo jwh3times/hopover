@@ -10,7 +10,6 @@ library only, like the module:
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,8 +45,10 @@ class Machine:
     `docker run` writes the volume's archive where the real one would."""
 
     def __init__(self, test):
-        self.root = Path(tempfile.mkdtemp(prefix="hopover-extras-"))
-        test.addCleanup(shutil.rmtree, self.root, True)
+        # TemporaryDirectory retries read-only Git objects on Windows and reports cleanup errors.
+        scratch = tempfile.TemporaryDirectory(prefix="hopover-extras-")
+        test.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
         self.dev = self.root / "dev"
         self.settings = self.root / "data" / "settings"
         self.dest = self.root / "extras"
@@ -428,6 +429,34 @@ class SshKeys(unittest.TestCase):
 
 
 class DockerVolumes(unittest.TestCase):
+    def test_only_a_missing_docker_command_is_skipped_without_a_warning(self):
+        for error in (
+            FileNotFoundError(),
+            PermissionError(),
+            subprocess.TimeoutExpired("docker", 1),
+            1,
+            127,
+        ):
+            for listing in (True, False):
+                with self.subTest(error=error, listing=listing):
+                    m = Machine(self)
+                    m.run = extras.run_command
+                    result = (
+                        {"return_value": subprocess.CompletedProcess([], error, "")}
+                        if isinstance(error, int)
+                        else {"side_effect": error}
+                    )
+                    with patch.object(subprocess, "run", **result):
+                        bad = m.backup(only=("docker-volumes",), list_only=listing)
+                    item = m.items()["docker-volumes"]
+                    if isinstance(error, FileNotFoundError):
+                        self.assertEqual(bad, [])
+                        self.assertEqual(item["Status"], "skipped")
+                        self.assertIn("not installed", item["Note"])
+                    else:
+                        self.assertEqual(bad, ["docker-volumes"])
+                        self.assertEqual(item["Status"], "NOT RUN")
+
     def test_archives_each_named_volume_and_skips_anonymous_ones(self):
         m = Machine(self)
         m.docker_up = True
@@ -441,6 +470,23 @@ class DockerVolumes(unittest.TestCase):
             sorted(p.name for p in (m.dest / "docker-volumes").iterdir()), ["pgdata.tgz"]
         )
         self.assertIn("pgdata:/data:ro", m.docker_runs[0])
+
+    def test_a_failed_volume_leaves_only_the_complete_archives(self):
+        m = Machine(self)
+        m.docker_up = True
+        m.volumes = ["ok", "broken"]
+        run = m.run
+
+        def failing(args):
+            result = run(args)  # writes even the archive that fails
+            return (1, "") if "broken:/data:ro" in args else result
+
+        m.run = failing
+        self.assertEqual(m.backup(), ["docker-volumes"])
+        item = m.items()["docker-volumes"]
+        self.assertEqual(item["Status"], "PARTIAL")
+        self.assertIn("failed: broken", item["Note"])
+        self.assertEqual([p.name for p in (m.dest / "docker-volumes").iterdir()], ["ok.tgz"])
 
     def test_says_docker_is_not_running(self):
         m = Machine(self)

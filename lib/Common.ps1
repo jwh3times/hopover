@@ -176,6 +176,41 @@ function Read-TextLines([string]$Path) {
 # PS 5.1 returns a top-level JSON array as one object; this always yields the elements.
 function Read-JsonList([string]$Path) { $p = Read-JsonFile $Path; if ($null -eq $p) { return @() }; return @($p | ForEach-Object { $_ }) }
 
+function Get-LinuxSource([string]$DataDir) {
+    if (-not $DataDir) { return }
+    $parent = Split-Path -Parent ([IO.Path]::GetFullPath($DataDir))
+    if (-not $parent) { return }
+    $source = Read-JsonFile (Join-Path $parent 'hopover.json')
+    if ($source.sourceOs -eq 'linux') { return $source }
+}
+
+# Only a key in the local catalog can select a winget id. A raw Linux launcher is for display.
+function Get-WindowsApps($Source) {
+    $catalog = Read-JsonFile (Join-Path $ToolRoot 'catalog\linux-packages.json')
+    $seen = @{}
+    foreach ($app in $Source.apps) {
+        $key = [string]$app.catalogKey
+        $entry = if ($key) { $catalog.packages.PSObject.Properties[$key] }
+        if (-not $key) {
+            $key = [string]($app.PSObject.Properties | Where-Object Name -NE 'catalogKey' | Select-Object -First 1 -ExpandProperty Value)
+        }
+        if (-not $key -or $seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        $id = $null
+        $alternative = $null
+        if ($entry -and $entry.Value.methods) {
+            $id = $catalog.windows.winget.($entry.Name)
+            if (-not $id -and $entry.Name -match '^[A-Za-z0-9_-]+\.') { $id = $entry.Name }
+            $alternative = $catalog.windows.alternatives.($entry.Name)
+        }
+        $name = if ($entry.Value.name) { $entry.Value.name } else { $key }
+        $detail = if ($id) { "winget: $id" }
+            elseif ($alternative) { "Try $alternative on Windows." }
+            else { 'No matching winget package. Check for a Windows installer by hand.' }
+        [pscustomobject]@{ Key = $key; Name = $name; Id = $id; Detail = $detail }
+    }
+}
+
 # A Backup's passwords and keys (GLOSSARY.md) sit in its own part, secrets\, beside data\: the
 # values of the secret environment variables (env-user.json, env-machine.json, as { Variables })
 # and, under settings\, the original of each exported file the settings export redacted, at the

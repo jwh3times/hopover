@@ -72,6 +72,32 @@ alongside a Computers folder, followed by the same location after switching
 modes. Test whether the two is_my_drive fields distinguish those cases and
 whether stale rows survive. Until then, neither field is a detection rule.
 
+## Confirmed streaming observation on 2026-12-28
+
+On a consented Windows build 26300 installation with Drive 135.0.1.0
+running, both shells saw the per-account preference value and one numeric
+profile with a mirror database. The user independently confirmed that
+My Drive was set to **Stream files** in Preferences for this observation.
+The check read no synced files, account values or folder names inside a mirror.
+
+| Shell | Roots / marked My Drive | Configurations / marked My Drive | Root items | Elapsed |
+| --- | --- | --- | --- | --- |
+| Windows PowerShell 5.1 | 0 / 0 | 0 / 0 | 0 | 236 ms |
+| PowerShell 7.7.1 | 0 / 0 | 0 / 0 | 0 | 206 ms |
+
+The same in-memory method counted rows in `roots` and `root_config`,
+then rows where `is_my_drive = 1` in each and `is_root = 1` in
+`mirror_item`. The check considered at most 64 immediate metadata
+directories and four numeric profiles. It skipped redirected database
+files and applied the 16 MiB cap per file. Times exclude shell startup
+and compilation. These single samples do not establish probe deadlines.
+
+The zero counts are consistent with streaming. They cannot identify the
+mode on their own. The roots database again had a nonempty write-ahead
+log, so the main file snapshot can miss current changes.
+The observations cannot establish account continuity or distinguish an
+active mirror from a Computers folder, a paused client or an abandoned root.
+
 ## What stock Windows can resolve
 
 [Windows PowerShell 5.1](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/add-type?view=powershell-5.1)
@@ -101,7 +127,8 @@ Never copy profiles, collect credentials or install a provider.
 
 ## Proposed Windows probe contract
 
-Extend the [probe fixture](../../lib/Probe.ps1) with one optional local
+The [shared test cases](../../tests/fixtures/google-drive-mirrors.json) extend the
+[probe fixture](../../lib/Probe.ps1) with one optional local
 **googleDriveMirrors** array shared by quick and full consumers. Absent means no
 evidence. Keep it separate from syncedFolders, which [Ready](../../lib/Ready.ps1)
 already uses. Example synthetic rows at the probe boundary follow.
@@ -117,6 +144,22 @@ already uses. Example synthetic rows at the probe boundary follow.
 
 Use a scratch directory for the placeholder. These are expected results for
 consumer tests, never proof that a live reader can produce a positive row.
+
+Each `cases[].probe` is a complete input for the quick save-place lookup.
+For the full check, add the same `googleDriveMirrors` array to a scratch PC
+with drives, repos and copies. Replace each distinct bracketed path with a
+separate scratch directory, using the same directory wherever that label
+repeats within a case. The aliases case represents the result *after* resolving
+two aliases to one directory. The conflicting owners case keeps both rows
+for diagnosis. Owner letters are synthetic and local to one case.
+
+The observed **Stream files** case has an empty `googleDriveMirrors` array.
+The December 20 snapshot gave the same result, but its mode remains unknown.
+The separate **Streaming alone** case uses a synthetic stream path and
+account label. The local check established neither. Every positive mirror
+row still needs comparison with a confirmed active mirror.
+Neither probe currently adds these rows to `syncedFolders`. Even a synthetic
+row with `eligible` set must leave capture unchanged.
 
 - **locationVerified** requires a current account-to-root binding, kind my-drive,
   resolved path and connected state (active or demonstrably paused). Other kinds
@@ -148,6 +191,16 @@ yield a negative row for the affected account. Global discovery failure returns
 no mirrors. Quick may omit evidence but may never weaken verification.
 
 ## Reproducing the comparison
+
+| Compare in both shells | Record without personal values | What would invalidate the claim |
+| --- | --- | --- |
+| Client mode and each account's resolved local root | Fixture label, version, quick and full elapsed times, location result | A Computers folder, streamed location or old path matches |
+| Same account after a restart, then a different owner of the same path | Whether the local owner comparison agrees each time | A different account compares equal or a reconnect cannot be distinguished |
+| Pause, disconnect, failed upload and missing volume | Location, eligibility, upload state and reason for each account | A stale result remains eligible or an unrelated account disappears |
+| Quick and full lookups with locked or unrecognised metadata | Per-account outcomes and total time | A timeout promotes a location or the caller waits past its deadline |
+
+Record unobserved configurations as unverified. A match on one build applies
+only to that build. No live reads are needed to use the shared cases.
 
 On a consented test installation record Windows, Drive and shell versions.
 For each already configured case, observe the selected account, mode, location,
