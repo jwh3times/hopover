@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.3] - 2026-12-28
+
+### Fixed
+
+- A Linux Restore now puts the selected Docker volumes on your to-do list when Docker is missing, stopped or refuses access.
+
 ## [0.36.2] - 2026-12-28
 
 ### Changed
