@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-restore_linux.py: set up a Linux install from a Windows PC's Backup, or the exports
+restore_linux.py: set up a Linux install from a Windows or Linux PC's Backup, or the exports
 in a data folder: the winget app list, package lists, git / VS Code / Claude Code /
 Codex config, the repo list and the extras archives.
 
@@ -71,7 +71,7 @@ STEPS = [
     ("printers", "Printers, put on the to-do list to set up again"),
     ("env-user", "Secret user environment variables from the Backup's passwords and keys"),
     ("dev-packages", "npm, .NET, Go, Cargo, uv and PowerShell packages"),
-    ("git-config", "Git config, translated from Windows"),
+    ("git-config", "Git config and SSH keys"),
     ("repos", "Clone repos into the Linux dev root"),
     ("dev-extras", "Untracked dev folders, .env files and patches from the extras archive"),
     ("vscode", "VS Code settings and extensions"),
@@ -998,8 +998,18 @@ class Resolver:
 # Step: packages
 # ---------------------------------------------------------------------------
 def backup_sources(data, linux):
-    """(id, where it came from) for every app the Windows PC had, plus config linux.extra."""
+    """(plan key, source) for the apps in the Backup, plus config linux.extra."""
     out = []
+    manifest = load_json(data.parent / "hopover.json", {}) or {}
+    if manifest.get("sourceOs") == "linux":
+        for app in manifest.get("apps") or []:
+            key = app.get("catalogKey")
+            if key:
+                out.append((key, "linux"))
+            else:
+                ident = next((v for k, v in app.items() if k != "catalogKey"), None)
+                if ident:
+                    out.append((ident, "unmapped"))
     w = load_json(data / "winget-packages.json", {}) or {}
     for src in w.get("Sources", []):
         for p in src.get("Packages", []):
@@ -1030,7 +1040,7 @@ def resolve_all(ctx, cat):
     res = Resolver(ctx, cat)
     skip_cfg = {str(x).lower() for x in ctx.linux.get("skip") or []}
     choices, seen = [], {}
-    for sid, _src in source_ids(ctx):
+    for sid, source in source_ids(ctx):
         unticked = (
             not ctx.planned("choco", sid[6:])
             if sid.startswith("choco:")
@@ -1039,7 +1049,8 @@ def resolve_all(ctx, cat):
         if sid.lower() in skip_cfg or unticked or not ctx.planned("linux-packages", sid):
             ctx.report["planned"].append(sid)
             continue
-        found = cat.lookup(sid)
+        # A launcher name isn't a package request, even if it resembles a known id.
+        found = None if source == "unmapped" else cat.lookup(sid)
         if not found:
             ctx.report["unmapped"].append(sid)
             continue
@@ -1827,7 +1838,10 @@ def step_git_config(ctx):
     src = ctx.source("dev/gitconfig")
     notes, r1, r2 = [], None, None
     if src.is_file():
-        text, notes = translate_gitconfig(src.read_text(encoding="utf-8-sig", errors="replace"))
+        text = src.read_text(encoding="utf-8-sig", errors="replace")
+        manifest = load_json(ctx.data.parent / "hopover.json", {}) or {}
+        if manifest.get("sourceOs") != "linux":
+            text, notes = translate_gitconfig(text)
         r1 = copy_config(ctx, "dev/gitconfig", ctx.sys.home / ".gitconfig", data=text.encode())
         r2 = copy_config(ctx, "dev/gitignore_global", ctx.sys.home / ".gitignore_global")
     for n in notes:
@@ -2842,7 +2856,7 @@ def write_report(ctx, path):
 
 def main():
     ap = argparse.ArgumentParser(
-        description="Set up Linux from a Windows PC's Backup or exports (see the tool's README)."
+        description="Set up Linux from a Windows or Linux PC's Backup or exports (see the tool's README)."
     )
     ap.add_argument(
         "--backup",
