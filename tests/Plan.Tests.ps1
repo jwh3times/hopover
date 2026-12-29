@@ -30,6 +30,25 @@ BeforeAll {
     function Find-Group($Groups, [string]$Id) { @($Groups | Where-Object id -EQ $Id)[0] }
 }
 
+Describe 'Linux Backup on Windows' {
+    It 'offers known apps by catalog key and shows alternatives without installing unknown launchers' {
+        $pc = New-FixturePc
+        $apps = @(
+            @{ catalogKey = 'Git.Git'; apt = 'git' }
+            @{ catalogKey = 'postman'; flatpak = 'com.getpostman.Postman' }
+            @{ catalogKey = 'linux:lutris'; apt = 'lutris' }
+            @{ launcher = 'GitHub.cli' }
+        )
+        [IO.File]::WriteAllText((Join-Path $pc.Root 'hopover.json'), (ConvertTo-Json @{ sourceOs = 'linux'; apps = $apps } -Depth 4), $Utf8)
+        $catalog = Get-FixtureCatalog $pc
+        (Find-PlanItem $catalog winget 'Git.Git').detail | Should -Match 'winget.*Git.Git'
+        (Find-PlanItem $catalog winget 'postman').detail | Should -Match 'Postman.Postman'
+        (Find-PlanItem $catalog winget 'linux:lutris').detail | Should -Match 'Steam'
+        (Find-PlanItem $catalog winget 'GitHub.cli').detail | Should -Match 'by hand'
+        Find-PlanItem $catalog winget 'Mozilla.Firefox' | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Customize file view' {
     It 'shows a file under a data folder reached through a short 8.3 name' {
         $data = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'long-named-data')).FullName
