@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.15] - 2026-12-29
+
+### Changed
+
+- Take the latest shared skills and scripts from `jwh3times/skills` (#215)
+
 ## [0.36.14] - 2026-12-28
 
 ### Fixed
