@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.12] - 2026-12-28
+
+### Fixed
+
+- Linux lets a Docker volume take longer than five minutes to archive while Docker still answers. On both systems, Restore sees only completed volume archives.
+
 ## [0.36.11] - 2026-12-28
 
 ### Added
