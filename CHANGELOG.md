@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.8] - 2026-12-28
+
+### Added
+
+- Restore on Linux uses the new distro’s install methods for apps saved on Linux, reports unmapped launchers and keeps Linux Git credential helpers. Preview restore now shows a dry run of an open Backup.
+
 ## [0.36.7] - 2026-12-28
 
 ### Added
