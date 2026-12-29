@@ -438,6 +438,19 @@ Describe 'A scan lists what a Back up would hold' {
         $out | Should -Match 'extract app-notepadplusplus\.zip'
     }
 
+    It 'keeps separate transcripts in the requested folder when two restores start together' {
+        $pc = New-FixturePc
+        $logs = New-Item -ItemType Directory -Path (Join-Path $pc.Root 'logs')
+        # An empty manifest exercises the transcript without restoring anything.
+        [IO.File]::WriteAllText((Join-Path $pc.Root 'extras\manifest.json'), '{"Items":[]}', $Utf8)
+        foreach ($run in 1, 2) {
+            & $Restore -LogDir $logs.FullName -Steps app-data -DataDir $pc.Data -MigrationRoot $pc.Root -DevRoot $pc.Dev -IgnorePlan *>&1 | Out-Null
+        }
+        $files = @(Get-ChildItem -LiteralPath $logs.FullName -Filter 'restore-*.log')
+        $files.Count | Should -Be 2
+        foreach ($file in $files) { $file.Name | Should -Match '-[a-f0-9]{32}(-admin)?\.log$' }
+    }
+
     It 'is never restored for real: a scan''s items have no archive to restore' {
         $pc = New-FixturePc
         $into = Join-Path $pc.Root 'restored'
@@ -446,7 +459,7 @@ Describe 'A scan lists what a Back up would hold' {
         $m = Read-JsonFile $manifest
         foreach ($i in @($m.Items)) { $i.Status = 'listed'; $i.RestoreTo = Join-Path $into 'App' }
         [IO.File]::WriteAllText($manifest, (ConvertTo-Json -Depth 4 -InputObject $m), $Utf8)
-        $out = & $Restore -Steps app-data -DataDir $pc.Data -MigrationRoot $pc.Root -DevRoot $pc.Dev -IgnorePlan *>&1 | Out-String
+        $out = & $Restore -LogDir $pc.Root -Steps app-data -DataDir $pc.Data -MigrationRoot $pc.Root -DevRoot $pc.Dev -IgnorePlan *>&1 | Out-String
         $out | Should -Match 'no app items'
         $out | Should -Not -Match 'extract app-notepadplusplus'
     }
