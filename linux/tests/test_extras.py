@@ -10,7 +10,6 @@ library only, like the module:
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,8 +45,10 @@ class Machine:
     `docker run` writes the volume's archive where the real one would."""
 
     def __init__(self, test):
-        self.root = Path(tempfile.mkdtemp(prefix="hopover-extras-"))
-        test.addCleanup(shutil.rmtree, self.root, True)
+        # TemporaryDirectory retries read-only Git objects on Windows and reports cleanup errors.
+        scratch = tempfile.TemporaryDirectory(prefix="hopover-extras-")
+        test.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
         self.dev = self.root / "dev"
         self.settings = self.root / "data" / "settings"
         self.dest = self.root / "extras"
