@@ -260,7 +260,7 @@ try {
         $exit = $LASTEXITCODE
         if ($exit) {
             $problems.Add("The $step step reported a problem (exit $exit); see its output above.")
-            Send-Event -Type 'message' -Step $step -Code 'step-problem' -Details @{ exitCode = $exit }
+            Add-CaptureProblem $EventLog $step $exit $staging 'step-problem'
         }
         $captured += $step
         $done++
@@ -300,7 +300,7 @@ try {
 function Save-ToolBeside([string]$Folder) {
     $toolThere = $false
     try {
-        $tool = Copy-ToolFolder -Destination $Folder -ToolRoot $scriptDir -SevenZip $sevenZip -DataDir $DataDir
+        $tool = Copy-ToolFolder -Destination $Folder -ToolRoot $scriptDir -SevenZip $sevenZip -DataDir $DataDir -SaveFolders $savePlaces
         $toolThere = $tool.Written
         if (-not $tool.Written) {
             $problems.Add("There is a Hopover folder in $Folder that isn't Hopover's, so the tool wasn't saved beside the Backup; START HERE.txt says where to download it.")

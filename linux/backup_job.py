@@ -350,7 +350,7 @@ def _make(
             except Exception as e:
                 raise RuntimeError(f"The {step} step failed, so no Backup was made: {e}") from e
             if code:
-                event("message", step=step, code="step-problem", details={"exitCode": code})
+                jobs.capture_problem(event, step, code, staging, "step-problem")
             captured.append(step)
             done += 1
             event("step-finished", step=step, ok=not code)

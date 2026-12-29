@@ -363,7 +363,7 @@ Describe 'Browsers and printers put back by the Windows restore' {
                 Write-Json $file $Plan
                 @{ Plan = $file }
             } else { @{ IgnorePlan = $true } }
-            $out = & (Join-Path $root 'Restore.ps1') -Steps $Steps -DataDir (Join-Path $R.Old.Folder 'data') -MigrationRoot $R.Old.Folder -DevRoot (Join-Path $R.Old.Folder 'no-dev') `
+            $out = & (Join-Path $root 'Restore.ps1') -LogDir $TestDrive -Steps $Steps -DataDir (Join-Path $R.Old.Folder 'data') -MigrationRoot $R.Old.Folder -DevRoot (Join-Path $R.Old.Folder 'no-dev') `
                 -UserFolders @{ Documents = $R.Documents } -BrowserState $State -TodoFile $todo -DryRun:$DryRun @planArgs *>&1 | Out-String -Width 4096
             [pscustomobject]@{ Out = $out; Todo = @(Read-JsonList $todo) }
         }

@@ -18,6 +18,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import export_settings  # noqa: E402
 import jobs  # noqa: E402
 import plan  # noqa: E402
 import scan  # noqa: E402
@@ -222,6 +223,22 @@ class Scans(unittest.TestCase):
             for i in json.loads((m.out / "extras" / "manifest.json").read_text("utf-8"))["Items"]
         }
         self.assertEqual(items["dev-folder-notes"]["Status"], "listed")
+
+    def test_scan_names_docker_and_why_the_volumes_were_left_out(self):
+        for info, reason in (
+            (1, "stopped"),
+            (export_settings.NO_ANSWER, "no-answer"),
+            (0, "no-list"),
+        ):
+            with self.subTest(info=info):
+                m = Machine(self)
+                m.run = lambda args, code=info: (
+                    (code, "29") if args[:2] == ["docker", "info"] else (127, "")
+                )
+                m.scan(steps=["extras"])
+                notes = [e for e in m.events_list() if e["type"] == "message"]
+                self.assertEqual([e["code"] for e in notes], ["docker-volumes-left-out"])
+                self.assertEqual(notes[0]["details"], {"reason": reason})
 
     def test_says_how_it_goes_in_the_jobs_events(self):
         m = Machine(self)

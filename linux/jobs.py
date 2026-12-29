@@ -96,6 +96,26 @@ def add_job_event(path, kind, step=None, code=None, details=None, percent=None, 
         os.close(fd)
 
 
+def capture_problem(event, step, code, folder, fallback):
+    """Give the page a reason for missing volumes. Keep the general warning for other items."""
+    if step == "extras":
+        manifest = backup.read_json(folder / "extras/manifest.json") or {}
+        bad = [
+            i for i in manifest.get("Items", []) if i["Status"] in ("FAILED", "PARTIAL", "NOT RUN")
+        ]
+        for item in bad:
+            if item.get("DockerProblem"):
+                event(
+                    "message",
+                    step=step,
+                    code="docker-volumes-left-out",
+                    details={"reason": item["DockerProblem"]},
+                )
+                if len(bad) == 1:
+                    return
+    event("message", step=step, code=fallback, details={"exitCode": code})
+
+
 def read_job_events(path, since=0):
     """The events from line `since` on: (raw, events, next). raw holds each one's JSON text as
     written, events the same parsed, and next the line to ask for next time. A last line without

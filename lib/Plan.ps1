@@ -224,6 +224,13 @@ $PlanBuilders = @{
         ) -Views @((New-View 'Preferences' 'settings\windows\preferences.md')) -Note "Exported $($data.Exported) from $($data.ComputerName). The computer name isn't applied."
     }
     'winget' = {
+        $source = Get-LinuxSource $DataDir
+        if ($source) {
+            $items = foreach ($app in Get-WindowsApps $source) {
+                New-PlanItem -Key $app.Key -Label $app.Name -Detail $app.Detail
+            }
+            return (New-StepInfo -Groups @((New-Group 'linux-packages' 'Apps' $items)))
+        }
         $w = Read-JsonFile (Join-Path $DataDir 'winget-packages.json')
         # winget export lists apps in no useful order; sort them by id.
         $items = foreach ($src in @($w.Sources)) {
