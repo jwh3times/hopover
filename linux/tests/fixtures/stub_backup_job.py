@@ -3,7 +3,8 @@ for New-Backup.ps1: backup_job.py's parameters and the password on standard inpu
 written the way backup_job.py writes them. HOPOVER_STUB says what it does: "finishes" (the default)
 makes a pretend Backup file (and its copy, given --copy-to) and ends; "copy-fails" makes it and
 ends with its copy failed (copy-failed); "waits" leaves a staging file and a part-written Backup
-behind, then waits to be stopped; "packed" finishes the Backup but waits before saying so. It
+behind, then waits to be stopped; "copying" waits with an unfinished split copy; "packed"
+finishes the Backup but waits before saying so. It
 records what it was given in received.json beside its event log, so tests can see the password
 came on standard input only."""
 
@@ -49,11 +50,23 @@ if mode == "waits":
     (Path(args.staging_dir) / "unencrypted.txt").write_text("a copy of everything\n")
     backup.write_text("half written\n")
 jobs.add_job_event(events, "step-started", step="catalog")
+if mode == "copying":
+    files = [backup.with_name(f"{backup.name}.{piece}") for piece in ("001", "002")]
+    for file in files:
+        file.write_text("whole")
+    info = {"path": str(files[0]), "copyTo": args.copy_to}
+    jobs.add_job_event(events, "step-finished", step="pack", ok=True, details=info)
+    jobs.add_job_event(events, "step-started", step="copy")
+    Path(args.copy_to).mkdir()
+    for file in files:
+        (Path(args.copy_to) / file.name).write_text("copying")
+        details = {"name": file.name, "madeFolder": True}
+        jobs.add_job_event(events, "copy-created", details=details)
 if mode == "packed":
     # The Backup is complete, but the job hasn't said it finished yet.
     backup.write_text("a whole Backup\n")
     jobs.add_job_event(events, "step-finished", step="pack", ok=True)
-if mode in ("waits", "packed"):
+if mode in ("waits", "packed", "copying"):
     while True:
         time.sleep(0.2)
 jobs.add_job_event(events, "step-finished", step="catalog", ok=True)

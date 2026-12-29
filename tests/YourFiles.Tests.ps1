@@ -219,7 +219,7 @@ Describe 'Your files put back by the Windows restore' {
         }
         function Invoke-RestoreFiles($C, [switch]$DryRun, [string]$Plan) {
             $planArgs = if ($Plan) { $p = Join-Path $C.Copy 'plan.json'; [IO.File]::WriteAllText($p, $Plan, $Utf8); @{ Plan = $p } } else { @{ IgnorePlan = $true } }
-            & $Restore -Steps your-files -DataDir (Join-Path $C.Copy 'data') -MigrationRoot $C.Copy -DevRoot (Join-Path $C.Copy 'dev') -UserFolders $C.Folders -DryRun:$DryRun @planArgs *>&1 | Out-String -Width 4096
+            & $Restore -LogDir $TestDrive -Steps your-files -DataDir (Join-Path $C.Copy 'data') -MigrationRoot $C.Copy -DevRoot (Join-Path $C.Copy 'dev') -UserFolders $C.Folders -DryRun:$DryRun @planArgs *>&1 | Out-String -Width 4096
         }
     }
 

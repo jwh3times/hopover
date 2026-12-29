@@ -9,10 +9,11 @@ reconnects by reading it again.
                                      staging/      the job's working copy, removed when it ends
 
 An event is { type, time, step?, code?, details?, percent?, ok? }. Types: job-started,
-step-started, step-finished, item, percent, message, job-finished. Codes name a message in the
+step-started, step-finished, copy-created, item, percent, message, job-finished. Codes name a message in the
 page's string table (ui/index.html); details fill it in. Standard library only, Python 3.10+.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -93,6 +94,26 @@ def add_job_event(path, kind, step=None, code=None, details=None, percent=None, 
         os.write(fd, line)
     finally:
         os.close(fd)
+
+
+def capture_problem(event, step, code, folder, fallback):
+    """Give the page a reason for missing volumes. Keep the general warning for other items."""
+    if step == "extras":
+        manifest = backup.read_json(folder / "extras/manifest.json") or {}
+        bad = [
+            i for i in manifest.get("Items", []) if i["Status"] in ("FAILED", "PARTIAL", "NOT RUN")
+        ]
+        for item in bad:
+            if item.get("DockerProblem"):
+                event(
+                    "message",
+                    step=step,
+                    code="docker-volumes-left-out",
+                    details={"reason": item["DockerProblem"]},
+                )
+                if len(bad) == 1:
+                    return
+    event("message", step=step, code=fallback, details={"exitCode": code})
 
 
 def read_job_events(path, since=0):
@@ -193,9 +214,27 @@ def close_ended_job(folder, code, details=None):
         return False
     remove_staging(folder)
     # A Back up ended before it finished packing leaves part of a Backup, which nothing could open.
-    packed = any(
-        e.get("type") == "step-finished" and e.get("step") == "pack" and e.get("ok") for e in events
-    )
+    finished = {e.get("step"): e for e in events if e.get("type") == "step-finished"}
+    pack = finished.get("pack", {})
+    packed = pack.get("ok")
+    saved = pack.get("details", {})
+    if job.get("kind") == "backup" and packed and saved.get("path"):
+        details = {**(details or {}), "path": saved["path"]}
+        if saved.get("copyTo") and not finished.get("copy", {}).get("ok"):
+            details["copyTo"] = saved["copyTo"]
+            # SIGTERM normally unwinds copy_backup. After a hard kill, remove only files
+            # that the copy created exclusively, never a later collision by name.
+            created = [e["details"] for e in events if e.get("type") == "copy-created"]
+            if "copy" not in finished and created:
+                dest = Path(saved["copyTo"])
+                names = {c["name"] for c in created}
+                for file in backup.backup_files(dest, job["name"]):
+                    if file.name in names:
+                        with contextlib.suppress(OSError):
+                            file.unlink()
+                if created[0]["madeFolder"]:
+                    with contextlib.suppress(OSError):
+                        dest.rmdir()
     if job.get("kind") == "backup" and not packed and job.get("destination") and job.get("name"):
         if Path(job["destination"]).is_dir():
             for f in backup.backup_files(job["destination"], job["name"]):

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# restore-linux.sh: set up a Linux install from a Windows PC's Backup (or the exports in a data
+# restore-linux.sh: set up a Linux install from a Windows or Linux PC's Backup (or the exports in a data
 # folder). Makes sure python3 and curl exist, and 7-Zip for a Backup, then runs restore_linux.py.
 #
 #   linux/restore-linux.sh --backup "/media/me/USB/Laptop 2026-11-27.hopover.7z" --dry-run
