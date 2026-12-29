@@ -14,6 +14,12 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.10] - 2026-12-28
+
+### Fixed
+
+- Stopping a second copy removes its unfinished pieces. The Stop question and the result tell you where the completed Backup was saved.
+
 ## [0.36.9] - 2026-12-28
 
 ### Fixed
