@@ -63,8 +63,9 @@
   changes, the commands, the development flow and the agent skills. Update when a command, a
   folder or a cross-file rule (plan keys, the groups in `catalog/groups.json`, the page API
   contract in `tests/api-cases.json`, PowerShell 5.1 traps, `.gitattributes` line endings)
-  changes, or when `.claude/settings.json` does. The `shared:` blocks are written by `scripts/sync-agents.mjs`;
-  never edit them here.
+  changes, or when either generated hook configuration changes (`.claude/settings.json` and
+  `.codex/hooks.json`). `scripts/sync-agents.mjs` writes both configurations and the `shared:`
+  blocks in `AGENTS.md`. Never edit the generated blocks here.
 - `CLAUDE.md`: imports `AGENTS.md` for Claude Code. `owner-only`.
 - `docs/agents/*.md`: settings the shared skills read. Update when this repository's process
   changes, or the `main` ruleset's required checks do (`open-pr.md` lists them).

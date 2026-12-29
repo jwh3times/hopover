@@ -127,8 +127,9 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   `state.json`, the jobs' records and events, the copy markers, `todo.json` and the logs) in
   `HOPOVER_PAGE_ARTIFACTS` (default `%TEMP%\hopover-page`): read them to see which step went red.
   Worktree: none.
-- `linux/tests/Test-LinuxCatalog.ps1`, `Test-LinuxRestore.ps1` and `Test-HopoverSh.ps1` (with the
-  `check-hopover-sh.sh` it runs in each container) are not unit suites: the first reaches vendor
-  URLs over the network, the other two need Docker Desktop and the network (they restore a fixture
-  Backup they make), so `test-prover` reports them as not proven. So is
-  `tests/Test-PickerInFront.ps1`, a check by hand that needs a person's two clicks.
+- Manual integration checks run separately from CI. `test-prover` reports them as not proven.
+  `linux/tests/Test-LinuxCatalog.ps1` reaches vendor URLs. `linux/tests/Test-LinuxRestore.ps1` and
+  `linux/tests/Test-HopoverSh.ps1` (which runs `check-hopover-sh.sh`) restore fixture Backups with
+  Docker Desktop and network access. With Docker Desktop or Docker Engine and network access,
+  run `bash linux/tests/check-linux-source.sh` from the checkout to check a Backup made on Ubuntu
+  and restored on Fedora and Arch. `tests/Test-PickerInFront.ps1` needs a person's two clicks.

@@ -92,6 +92,12 @@ node --test site/                        # the website builds for a release
 node --test .github/                     # the release App key script
 ```
 
+Run the Linux-to-Linux check by hand from the checkout with Docker Desktop or Docker Engine and network access. CI doesn't run it. Ubuntu makes an encrypted fixture Backup. Fedora and Arch check package choices in a dry run, then restore files, Git settings, SSH keys and a Wi-Fi profile with a stand-in for `nmcli`.
+
+```bash
+bash linux/tests/check-linux-source.sh
+```
+
 Release helpers:
 
 ```bash

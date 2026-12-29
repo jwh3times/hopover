@@ -7,7 +7,7 @@ Hopover moves one PC's apps, settings and files onto a fresh install of Windows 
 ### The Backup
 
 **Backup**:
-The one file Hopover makes of a PC: its apps, settings, app data, drivers and the user's own files, encrypted by default. The user names it and keeps it anywhere, on a drive or in the cloud. Each Backup holds everything a restore needs.
+What Hopover saves of a PC's apps, settings, app data, drivers and files, encrypted by default. A Backup can be one file or a set of numbered pieces that belong together. The user names it and keeps it on a drive or in the cloud.
 _Avoid_: snapshot, export, archive, capsule, migration drive
 
 **Copy**:
