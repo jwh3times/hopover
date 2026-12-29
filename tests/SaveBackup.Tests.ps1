@@ -76,6 +76,29 @@ Describe 'Docker volume scan' {
             (Read-JsonFile (Join-Path $out 'manifest.json')).Items[0]
         }
     }
+    It 'skips only a missing Docker command in a scan and a Back up' {
+        $dir = New-TestFolder
+        $stopped = Join-Path $dir 'stopped.ps1'
+        [IO.File]::WriteAllText($stopped, 'exit 1')
+        foreach ($docker in 'no-such-docker', $stopped) {
+            foreach ($listing in $true, $false) {
+                $out = New-TestFolder
+                $options = @(if ($listing) { '-ListOnly' })
+                & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $root 'Backup-Extras.ps1') -DataDir $dir -DevRoot (Join-Path $dir 'no-dev') -Destination $out -Only docker-volumes -Docker $docker @options | Out-Null
+                $code = $LASTEXITCODE
+                $item = (Read-JsonFile (Join-Path $out 'manifest.json')).Items[0]
+                if ($docker -eq $stopped) {
+                    $item.Status | Should -Be 'NOT RUN'
+                    $item.Note | Should -Match 'not running'
+                    $code | Should -Be 1
+                } else {
+                    $item.Status | Should -Be 'skipped'
+                    $item.Note | Should -Match 'not installed'
+                    $code | Should -Be 0
+                }
+            }
+        }
+    }
     It 'matches decimal sizes to named volumes and keeps an unknown distinct from zero' {
         $item = Invoke-VolumeScan
         $item.Volumes | Should -Be @('empty', 'cache', 'data', 'missing')

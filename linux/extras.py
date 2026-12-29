@@ -369,6 +369,9 @@ def docker_volumes(ex, run):
     if not ex.wanted(name) or ex.left_out(name, "docker", ""):
         return
     problem, vols = docker_volume_names(run)
+    if problem == "missing":
+        ex.save(name, "docker", None, "", 0, "skipped", "Docker is not installed")
+        return
     if problem:
         note = {
             "stopped": "Docker is not running: start it, then back up again",
