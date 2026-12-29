@@ -14,6 +14,13 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.36.16] - 2026-12-29
+
+### Fixed
+
+- The README and reinstall checklist explain which choices leave items out of a Backup and how to open a split Backup.
+- The Linux guide explains how Restore matches apps and handles Git settings, when you can preview a restore and how to retry if Docker volumes were left out.
+
 ## [0.36.15] - 2026-12-29
 
 ### Changed
