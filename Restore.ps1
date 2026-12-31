@@ -588,7 +588,6 @@ $StepList = @(
     "gitconfig $r1; gitignore_global $r2" + $(if ($npmrc -ne 'missing') { "; npmrc $npmrc" } else { '' }) } }
 
 @{ Name = 'repos'; Admin = $false; Text = "Clone repos into $DevRoot"; Run = {
-    if (-not (Test-Tool git)) { return 'FAILED: git missing (winget step installs it)' }
     $repos = Read-JsonArray (Join-Path $S 'dev\repos.json')
     $cloned = 0; $skipped = 0; $notes = @()
     foreach ($r in $repos) {
@@ -596,6 +595,7 @@ $StepList = @(
         if (-not $r.Url) { $notes += "$($r.Path): no remote"; continue }
         $target = Join-Path $DevRoot $r.Path
         if (Test-Path -LiteralPath (Join-Path $target '.git')) { $skipped++; continue }
+        if (-not (Test-Tool git)) { return 'FAILED: git missing (winget step installs it)' }
         $ok = Invoke-Change "git clone $($r.Url) $target" {
             New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
             git clone $r.Url $target 2>&1 | Select-Object -Last 1 | ForEach-Object { Write-Host "    $_" }

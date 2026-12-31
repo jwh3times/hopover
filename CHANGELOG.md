@@ -14,6 +14,14 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.37.4] - 2026-12-31
+
+### Fixed
+
+- On Windows, Restore now reports missing Git only when it needs to clone a repo. The step
+  succeeds without Git if no repos are selected or all selected repos are already on the PC
+  or have no remote.
+
 ## [0.37.3] - 2026-12-30
 
 ### Changed

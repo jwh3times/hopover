@@ -452,7 +452,7 @@ List the steps with `-List`, which also names the group each one belongs to ([ca
 | `env-machine` / `env-user` | elevated / normal | Environment variables and PATH (the secret ones only from a Backup that holds their values; it prints their names, never the values) |
 | `hosts` | elevated | Custom hosts file lines |
 | `git-config` | normal | Git and npm config (`.npmrc` only from a Backup that holds its token). For Linux sources, Git Credential Manager replaces Linux helpers. The original Git config stays beside it as `.gitconfig.linux`. Shell scripts and settings files with Linux paths are saved with a `.linux` suffix for review. |
-| `repos` | normal | Clone repos into the dev root |
+| `repos` | normal | Clone selected repos into the dev root. Hopover skips repos with no remote and those already checked out. This step needs Git only if there's a repo left to clone. |
 | `dev-extras` | normal | Untracked dev folders, `.env` files, uncommitted patches |
 | `dev-packages` | normal | npm, .NET, Go, Cargo, uv and PowerShell packages |
 | `vscode` | normal | VS Code extensions and settings |
