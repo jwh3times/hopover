@@ -60,7 +60,7 @@ Only you can do these: no check can see them.
 7. Launch apps whose data needs their folder to exist (Windows Terminal, Stream Deck, SimHub, games, Docker Desktop). Each one's to-do item then has **I've opened it, finish it**, which runs just that step again.
 8. Sign in to your dev services (`az login`, `gh auth login`, cloud CLIs, Claude Code, Codex, Docker Hub).
 9. Compare startup apps against `data\settings\windows\startup-apps.md` in the Backup's unpacked copy (the to-do list shows where it is).
-10. Click **I'm done** once the restore is finished, which deletes the unpacked copy: it holds your files unencrypted.
+10. Click **I'm done** once the restore is finished. This deletes the unpacked copy, which holds your files unencrypted. If you still need the list of apps winget couldn't install, [find it in the original Backup](README.md#the-to-do-list).
 
 ### On Linux
 
