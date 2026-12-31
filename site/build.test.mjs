@@ -123,8 +123,13 @@ test('cf builds and validates the rendered release as static assets without cred
     assert.equal(config.entrypoint, undefined);
     assert.equal(config.routes, undefined);
     const assets = path.join(worker, 'assets');
-    assert.deepEqual(fs.readdirSync(assets, { recursive: true }).sort(), fs.readdirSync(out, { recursive: true }).sort());
-    for (const file of fs.readdirSync(out, { recursive: true })) {
+    const page = fs.readFileSync(path.join(assets, 'index.html'), 'utf8');
+    assert.match(page, /780 KB zip/);
+    assert.match(page, /<time datetime="2026-12-16">16 December 2026<\/time>/);
+    assert.deepEqual(fs.readFileSync(path.join(assets, '_headers')), fs.readFileSync(path.join(import.meta.dirname, '_headers')));
+    const files = fs.readdirSync(out, { recursive: true }).sort();
+    assert.deepEqual(fs.readdirSync(assets, { recursive: true }).sort(), files);
+    for (const file of files) {
       if (fs.statSync(path.join(out, file)).isFile()) {
         assert.ok(fs.readFileSync(path.join(assets, file)).equals(fs.readFileSync(path.join(out, file))), file);
       }
@@ -145,6 +150,7 @@ test('only the final deployment receives the Cloudflare token after prebuilt val
   const render = steps.find(s => s.run?.includes('node site/build.mjs'));
   const validate = steps.find(s => s.run?.includes('deploy --prebuilt --dry-run'));
   assert.match(render.run, /--out site\/dist\b/);
+  assert.doesNotMatch(render.run, /\|\s*tee/, 'report the renderer exit status directly');
   assert.ok(steps.indexOf(render) < steps.indexOf(validate));
   assert.equal(validate['working-directory'], 'site');
   assert.ok(validate && steps.indexOf(validate) < steps.indexOf(load));
