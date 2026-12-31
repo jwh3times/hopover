@@ -1,5 +1,7 @@
-// Tests for site/build.mjs: node --test site/
+// Install first with npm ci --prefix site --ignore-scripts, then run node --test site/.
 import { test } from 'node:test';
+import { parse } from 'yaml';
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -62,7 +64,7 @@ test('builds the real page with the release in it and every local file it links 
     const css = fs.readFileSync(path.join(out, 'style.css'), 'utf8');
     for (const [, ref] of css.matchAll(/url\("(\/[^"]+)"\)/g)) assert.ok(fs.existsSync(path.join(out, ref.slice(1))), `${ref} is in the built site`);
     for (const f of ['_headers', 'site.webmanifest', 'fonts/OFL-DMSans.txt', 'fonts/OFL-DMMono.txt']) assert.ok(fs.existsSync(path.join(out, f)), f);
-    for (const f of ['build.mjs', 'build.test.mjs', 'partials', 'wrangler.jsonc']) assert.ok(!fs.existsSync(path.join(out, f)), `${f} stays out of the site`);
+    assert.deepEqual(fs.readdirSync(out).sort(), ['_headers', 'fonts', 'img', 'index.html', 'site.webmanifest', 'style.css']);
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
   }
@@ -81,32 +83,84 @@ test('refuses a site URL that is missing or not https', () => {
 test('builds into dist inside the site folder, again and again', () => {
   const src = scratch();
   try {
-    fs.cpSync(import.meta.dirname, src, { recursive: true, filter: (f) => path.basename(f) !== 'dist' });
+    fs.cpSync(import.meta.dirname, src, { recursive: true, filter: (f) => !['dist', 'node_modules', '.cloudflare'].includes(path.basename(f)) });
+    fs.mkdirSync(path.join(src, 'node_modules'));
+    fs.writeFileSync(path.join(src, 'private-tool.config.ts'), 'never publish this');
     const out = path.join(src, 'dist');
     build({ release: release(), out, siteUrl: 'https://hopover.example', src });
     build({ release: release(), out, siteUrl: 'https://hopover.example', src });
     assert.ok(fs.existsSync(path.join(out, 'index.html')));
     assert.ok(!fs.existsSync(path.join(out, 'dist')), 'the build folder is not copied into itself');
+    assert.ok(!fs.existsSync(path.join(out, 'private-tool.config.ts')));
+    assert.ok(!fs.existsSync(path.join(out, 'node_modules')));
   } finally {
     fs.rmSync(src, { recursive: true, force: true });
   }
 });
 
-test('the Worker serves the folder the workflow builds, as static assets only', () => {
-  const config = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'wrangler.jsonc'), 'utf8')
-    .split('\n').filter((line) => !/^\s*\/\//.test(line)).join('\n'));
-  assert.equal(path.resolve(import.meta.dirname, config.assets.directory), path.join(import.meta.dirname, 'dist'));
-  assert.equal(config.main, undefined, 'assets only: no Worker script');
-  assert.equal(config.workers_dev, false, "workers.dev is off: the account's subdomain is personal");
-  assert.equal(config.preview_urls, false);
-  const domains = config.routes.filter((r) => r.custom_domain).map((r) => r.pattern);
-  assert.deepEqual(domains, ['hopover.dev', 'www.hopover.dev']);
-  assert.ok(config.routes.every((r) => r.custom_domain), 'only Custom Domains, no routes in front of another origin');
-  const readme = fs.readFileSync(path.join(import.meta.dirname, '..', 'README.md'), 'utf8');
-  assert.match(readme, /\[Hopover's website\]\(https:\/\/hopover\.dev\)/, "the README's Get Hopover links to the Worker's domain");
-  const workflow = fs.readFileSync(path.join(import.meta.dirname, '..', '.github', 'workflows', 'site.yml'), 'utf8');
-  assert.match(workflow, /node site\/build\.mjs [^\n]*--out site\/dist\b/);
-  assert.match(workflow, /command: deploy --config site\/wrangler\.jsonc\b/);
+test('cf builds and validates the rendered release as static assets without credentials', () => {
+  const dir = scratch();
+  try {
+    for (const file of ['package.json', 'package-lock.json', 'cloudflare.config.ts', 'vite.config.mts', 'index.html']) {
+      fs.copyFileSync(path.join(import.meta.dirname, file), path.join(dir, file));
+    }
+    fs.symlinkSync(path.join(import.meta.dirname, 'node_modules'), path.join(dir, 'node_modules'), 'junction');
+    const out = path.join(dir, 'dist');
+    build({ release: release(), out, siteUrl: 'https://hopover.example' });
+    const env = { ...process.env };
+    for (const key of Object.keys(env)) if (/^(CF_|CLOUDFLARE_)/i.test(key)) delete env[key];
+    const cf = (...args) => execFileSync(process.execPath, ['node_modules/cf/bin/cf', ...args], { cwd: dir, env, timeout: 90000 });
+    cf('build');
+    cf('deploy', '--prebuilt', '--dry-run');
+    const worker = path.join(dir, '.cloudflare', 'output', 'v1', 'workers', 'default');
+    assert.deepEqual(fs.readdirSync(worker).sort(), ['assets', 'worker.config.json']);
+    const config = JSON.parse(fs.readFileSync(path.join(worker, 'worker.config.json'), 'utf8'));
+    assert.equal(config.name, 'hopover');
+    assert.equal(config.workersDev, false);
+    assert.equal(config.previewUrls, false);
+    assert.deepEqual(config.domains, ['hopover.dev', 'www.hopover.dev']);
+    assert.equal(config.assets.htmlHandling, 'auto-trailing-slash');
+    assert.equal(config.entrypoint, undefined);
+    assert.equal(config.routes, undefined);
+    const assets = path.join(worker, 'assets');
+    assert.deepEqual(fs.readdirSync(assets, { recursive: true }).sort(), fs.readdirSync(out, { recursive: true }).sort());
+    for (const file of fs.readdirSync(out, { recursive: true })) {
+      if (fs.statSync(path.join(out, file)).isFile()) {
+        assert.ok(fs.readFileSync(path.join(assets, file)).equals(fs.readFileSync(path.join(out, file))), file);
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('only the final deployment receives the Cloudflare token after prebuilt validation', () => {
+  const workflow = parse(fs.readFileSync(repoFile('.github/workflows/site.yml'), 'utf8'));
+  assert.deepEqual(Object.keys(workflow.on).sort(), ['workflow_call', 'workflow_dispatch']);
+  const { steps, environment, concurrency } = workflow.jobs.deploy;
+  assert.equal(environment, 'site');
+  assert.equal(concurrency.group, 'site-deploy');
+  const deploy = steps.find(s => s.id === 'deploy');
+  const load = steps.find(s => s.id === 'op');
+  const render = steps.find(s => s.run?.includes('node site/build.mjs'));
+  const validate = steps.find(s => s.run?.includes('deploy --prebuilt --dry-run'));
+  assert.match(render.run, /--out site\/dist\b/);
+  assert.ok(steps.indexOf(render) < steps.indexOf(validate));
+  assert.equal(validate['working-directory'], 'site');
+  assert.ok(validate && steps.indexOf(validate) < steps.indexOf(load));
+  assert.ok(steps.indexOf(load) < steps.indexOf(deploy));
+  assert.match(validate.run, /cf build\s+.*cf deploy --prebuilt --dry-run/);
+  assert.equal(deploy.run.trim(), './node_modules/.bin/cf deploy --prebuilt');
+  assert.equal(deploy['working-directory'], 'site');
+  assert.equal(deploy.env.CLOUDFLARE_API_TOKEN, '${{ steps.op.outputs.CLOUDFLARE_API_TOKEN }}');
+  assert.equal(deploy.env.CLOUDFLARE_ACCOUNT_ID, '${{ steps.op.outputs.CLOUDFLARE_ACCOUNT_ID }}');
+  for (const step of [render, load, validate, deploy]) {
+    assert.equal(step.if, "steps.secrets.outputs.ready == 'true'");
+    assert.ok(!step['continue-on-error']);
+  }
+  assert.deepEqual(steps.filter(s => JSON.stringify(s).includes('steps.op.outputs')), [deploy]);
+  assert.ok(!workflow.env && !workflow.jobs.deploy.env);
+  assert.match(fs.readFileSync(repoFile('README.md'), 'utf8'), /\[Hopover's website\]\(https:\/\/hopover\.dev\)/);
 });
 
 // The mark's one source is ui/favicon.svg; the site keeps its own copies of it.

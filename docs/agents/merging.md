@@ -142,6 +142,13 @@ job (`Website`, `.github/workflows/site.yml`) then builds the website from `main
 newest Release and deploys it as a Cloudflare Worker; it runs after every `tag` that succeeds, even
 one that released nothing.
 
+The Website job runs `cf build` with Vite and `cf deploy --prebuilt --dry-run` before
+loading the Cloudflare credentials. Only the final `cf deploy --prebuilt` publishes.
+For the first release after changing this pipeline, verify that both `https://hopover.dev`
+and `https://www.hopover.dev` offer the new zip. Compare the response headers on the page
+and a font with `site/_headers`. Check that the Worker still has only those two Custom
+Domains and that workers.dev and preview URLs remain disabled. A dry run cannot verify live responses.
+
 - **A run that ends "main moved during this run" is not a failure**: the run queued behind it
   releases both merges. Any other `tag` job that fails before its push leaves its merges untagged
   until a later run succeeds, so re-run it once the cause is fixed.

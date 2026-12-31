@@ -39,7 +39,9 @@
 - Repo root: `node scripts/lint-agent-neutrality.mjs`.
 - Repo root: `node scripts/check-docs.mjs`.
 - Repo root: `node --test "scripts/*.test.mjs"`, only when `scripts/` changed.
-- Repo root: `node --test site/`, only when `site/` changed (the website builds for a release).
+- Repo root: `npm ci --prefix site --ignore-scripts`, `npm run typecheck --prefix site`, then
+  `node --test site/` when `site/`, `.github/workflows/site.yml` or `.github/workflows/ci.yml`
+  changed. The fixture release goes through Vite and a credential-free prebuilt dry run.
 - Repo root: `node --test .github/`, only when `.github/release-app-key*.mjs` changed (the release
   App key script).
 

@@ -1,0 +1,17 @@
+{
+  "name": "hopover",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.2.3",
+    "@types/node": "26.6.12",
+    "cf": "1.4.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "yaml": "2.9.1"
+  },
+  "scripts": {
+    "build": "cf build",
+    "typecheck": "tsc --noEmit"
+  }
+}
