@@ -890,7 +890,9 @@ const MSG = {
   'todo-drivers': () => 'Install the current graphics and chipset drivers from their makers\' websites. The drivers Hopover restored are only a fallback.',
   'todo-windows-app': d => `${d.app}: ${d.detail}`,
   'todo-linux-reference': d => `Review Linux settings saved for reference in ${d.file}.`,
-  'todo-apps-by-hand': d => `Install the apps winget can't, listed under "Not Available via winget" in ${d.file} (it goes with the unpacked copy).`,
+  'todo-apps-by-hand': d => d.hasCopy
+    ? `Install the apps winget can't, listed under "Not Available via winget" in ${d.file} (it goes with the unpacked copy).`
+    : 'Open the original Backup in 7-Zip with your password. In data\\Installed-Apps-Catalog.md, find "Not Available via winget" and install those apps by hand.',
   'todo-npm-login': () => 'Sign in to npm: run npm login. Its token wasn\'t saved in the Backup.',
   'todo-gh-login': () => 'Sign in to GitHub: run gh auth login.',
   'todo-repos-local-files': d => `Put back your repos' gitignored local files, listed in ${d.file}.`,
@@ -1378,7 +1380,7 @@ function todoSection() {
     if (!td) { box.replaceChildren(); return; }
     const rows = (td.items || []).map(i => {
       // With a button the words need not say to restore again.
-      const words = t(i.code, { ...(i.details || {}), finish: !!(i.finish && td.copy) });
+      const words = t(i.code, { ...(i.details || {}), hasCopy: !!td.copy, finish: !!(i.finish && td.copy) });
       const tick = el('input', { type: 'checkbox', checked: i.done, 'aria-label': words });
       tick.onchange = async () => {
         tick.disabled = true;

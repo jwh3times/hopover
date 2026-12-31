@@ -381,6 +381,36 @@ test('Restore opens the Backup, offers its choices, and restores from it without
   assert.ok(fs.existsSync(server.restored), 'the fixture app data came back');
 }));
 
+test('Manual apps stay actionable after deleting the unpacked copy', { skip }, () => flow('manual-apps', async () => {
+  const root = path.join(dir, 'appdata', 'Hopover');
+  const copy = path.join(root, 'restore', 'Manual');
+  const file = path.join(copy, 'data', 'Installed-Apps-Catalog.md');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(path.join(copy, '.hopover-unpacked.json'), '{}');
+  fs.writeFileSync(file, '## Not Available via winget');
+  fs.writeFileSync(path.join(root, 'todo.json'), JSON.stringify({
+    backup: { name: 'Manual', path: path.join(dir, 'Manual.7z') }, copy, copyBytes: 100,
+    items: [
+      { id: 'drivers', code: 'todo-drivers', done: true },
+      { id: 'apps', code: 'todo-apps-by-hand', details: { file }, done: false },
+    ],
+  }));
+  await home();
+  await until('the local catalog', shows(file));
+  await click("I'm done");
+  await until('cleanup', shows('The unpacked copy has been deleted.'));
+  assert.ok(!fs.existsSync(copy));
+  const immediate = await text();
+  await home();
+  await until('the remaining task', shows('Still to do after your restore'));
+  for (const page of [immediate, await text()]) {
+    assert.ok(!page.includes(file), 'the instruction still points at the deleted file');
+    assert.ok(page.includes('7-Zip') && page.includes('data\\Installed-Apps-Catalog.md'));
+    assert.ok(page.includes('Not Available via winget'));
+  }
+}));
+
+
 test("Check I'm ready opens on its first view", { skip, timeout: 240000 }, () => flow('ready', async () => {
   await home();
   await click("Check I'm ready");
