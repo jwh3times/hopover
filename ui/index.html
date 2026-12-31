@@ -750,6 +750,9 @@ const MSG = {
     : d.kind === 'restore' ? 'What Hopover has restored so far stays. You can restore again afterwards, and it carries on.'
     : `${d.kind === 'backup' ? 'The Backup won\'t be made, and what' : 'What'} Hopover has done so far is removed. You can start again afterwards.`,
   'docker-size-unknown': d => `The space estimate leaves out ${d.count} Docker volume${d.count === 1 ? '' : 's'} of unknown size. The Backup may need more space.`,
+  'wifi-export-failed': d => d.kind === 'scan'
+    ? 'Windows could not list all your saved Wi-Fi networks. Check Wi-Fi, then choose Look again.'
+    : 'Some or all of your saved Wi-Fi networks may be missing from the Backup. Check Wi-Fi, then back up again.',
   'docker-volumes-left-out': d => {
     const stopped = d.reason === 'stopped';
     const why = stopped ? 'is not running' : d.reason === 'no-answer' ? 'did not answer' : 'could not list its volumes';
@@ -1116,7 +1119,7 @@ function groupsSection(go, open) {
         let end = null;
         for (const e of r.events) {
           if (e.type === 'percent') percent = e.percent;
-          if (e.type === 'message' && e.code === 'docker-volumes-left-out') scanNotes.push(e);
+          if (e.type === 'message' && ['docker-volumes-left-out', 'wifi-export-failed'].includes(e.code)) scanNotes.push(e);
           if (e.type === 'job-finished') end = e;
         }
         if (r.job.status === 'running') { say(el('div', { class: 'hint' }, t('scanning', { percent }))); following = setTimeout(tick, 1000); return; }

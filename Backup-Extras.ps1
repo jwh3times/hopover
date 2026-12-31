@@ -67,6 +67,7 @@ param(
     [object[]]$SyncedFolders,
     # For tests: netsh, or a stand-in for it (tests\fixtures\Stub-Netsh.ps1).
     [string]$Netsh = 'netsh',
+    [scriptblock]$WifiAdapter = { Test-WifiAdapter },
     # For tests: a stand-in for the Docker CLI, and a shorter wait for its answers.
     [string]$Docker = 'docker',
     [int]$DockerSeconds = 30,
@@ -539,19 +540,31 @@ function Backup-Wifi {
     $dir = Join-Path $Work 'wifi'
     try {
         $found = @(Export-WifiNetworks $dir -WithKeys:(-not $ListOnly) -Netsh $Netsh)
-        if (-not $found.Count) { Save-Entry $name 'wifi' $null '' $true 0 'skipped' 'no Wi-Fi networks saved'; return }
+        $exportExit = $LASTEXITCODE
+        # A PC without a wireless adapter can return a nonzero exit and no profiles.
+        # Once netsh wrote any profiles, a nonzero exit means the list may be incomplete.
+        $note = if ($exportExit) { "Wi-Fi export incomplete (netsh exit $exportExit)" } else { '' }
+        if (-not $found.Count) {
+            if ($exportExit -and (& $WifiAdapter)) { Save-Entry $name 'wifi' $null '' $true 0 'FAILED' $note }
+            else { Save-Entry $name 'wifi' $null '' $true 0 'skipped' 'no Wi-Fi networks saved' }
+            return
+        }
         $networks = @(foreach ($n in $found) {
             $leftOut = -not $ListOnly -and (Test-PlanLeavesOut $Plan 'wifi' 'wifi' $n.Name -LinuxStep 'wifi')
             [pscustomobject]@{ Name = $n.Name; Security = $n.Security; Encryption = $n.Encryption; Hidden = $n.Hidden; File = $n.File; LeftOut = [bool]$leftOut }
         })
         $kept = @($networks | Where-Object { -not $_.LeftOut })
         $bytes = [long](@($kept | ForEach-Object { (Get-Item -LiteralPath (Join-Path $dir $_.File)).Length }) | Measure-Object -Sum).Sum
-        if ($ListOnly) { Save-Entry $name 'wifi' "$name.zip" '' $true $kept.Count 'listed' '' $bytes }
-        elseif (-not $kept.Count) { Save-Entry $name 'wifi' $null '' $true 0 'skipped' 'every network unticked' }
-        else {
+        if ($ListOnly) {
+            $status = if ($exportExit) { 'PARTIAL' } else { 'listed' }
+            Save-Entry $name 'wifi' "$name.zip" '' $true $kept.Count $status $note $bytes
+        } elseif (-not $kept.Count) {
+            if ($exportExit) { Save-Entry $name 'wifi' $null '' $true 0 'FAILED' $note }
+            else { Save-Entry $name 'wifi' $null '' $true 0 'skipped' 'every network unticked' }
+        } else {
             $made = Write-FolderZip (Join-Path $Destination "$name.zip") $dir @($kept | ForEach-Object File)
-            $status = if ($made.Written -eq $kept.Count) { 'ok' } else { 'FAILED' }
-            Save-Entry $name 'wifi' "$name.zip" '' $true $kept.Count $status ''
+            $status = if ($made.Written -ne $kept.Count) { 'FAILED' } elseif ($exportExit) { 'PARTIAL' } else { 'ok' }
+            Save-Entry $name 'wifi' "$name.zip" '' $true $kept.Count $status $note
         }
         $entries[$name] | Add-Member -NotePropertyName Networks -NotePropertyValue @($networks) -Force
     } finally {
@@ -638,3 +651,5 @@ if ($bad.Count) {
     Write-Host "Needs attention: $(($bad | ForEach-Object { "$($_.Name) ($($_.Status))" }) -join ', ')" -ForegroundColor Yellow
     exit 1
 }
+# Callers read LASTEXITCODE even when this script finishes normally.
+exit 0

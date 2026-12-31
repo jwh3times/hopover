@@ -4,7 +4,8 @@
 #
 #     wlan export profile folder=<dir> [key=clear]   copies each profile there, its key protected
 #                                                    unless key=clear, as netsh does, and logs
-#                                                    "export" or "export key=clear"
+#                                                    "export" or "export key=clear", then exits
+#                                                    with HOPOVER_STUB_NETSH_EXPORT (default 0)
 #     wlan show profile name=<name>                  exit 0 when the PC has that network, else 1
 #     wlan add profile filename=<file> user=<who>    adds the profile, and logs "add <name> <who>"
 #                                                    to $env:HOPOVER_STUB_NETSH_LOG; exit 1 for a
@@ -34,7 +35,7 @@ switch ($words) {
             }
             [IO.File]::WriteAllText((Join-Path $named['folder'] "Wi-Fi-$($f.Name)"), $text)
         }
-        exit 0
+        exit ([int]$env:HOPOVER_STUB_NETSH_EXPORT)
     }
     'wlan show profile' {
         foreach ($f in @(Get-ChildItem -LiteralPath $store -Filter *.xml -File)) { if ((Get-ProfileName $f.FullName) -eq $named['name']) { exit 0 } }

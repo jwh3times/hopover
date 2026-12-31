@@ -14,6 +14,14 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.37.2] - 2026-12-30
+
+### Fixed
+
+- On Windows, Back up no longer warns that files may be missing just because the PC has no
+  Wi-Fi adapter. If Windows fails to export saved Wi-Fi networks, the scan and Back up now
+  warn you about Wi-Fi specifically.
+
 ## [0.37.1] - 2026-12-30
 
 ### Changed
