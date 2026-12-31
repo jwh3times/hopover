@@ -61,6 +61,20 @@ test by writing or expand permissions. If required access is missing or uncertai
 sandbox recovery would require retrying a refusal, stop before starting or resuming. Skip optional
 diagnostics without a verified route. Give each worker the approved route for its first attempt.
 
+For each role and operation, identify the route allowed by current policy and the resources it
+covers, including Git configuration for both checkouts. Explicit access rules covering those
+resources suffice. Where access depends on the environment, a prior successful run or attended
+fixture without denials also establishes the route if operation, scope, environment and policy
+still match. Discard stale or conflicting evidence. History cannot authorize a route or erase a
+refusal. An established route permits one attempt and does not guarantee automatic approval.
+
+Verify inheritance from the harness's effective worker settings or an explicit inheritance rule
+with no conflicting overrides, including for delegates. Otherwise require independent evidence
+for that role. Pass the route and evidence in the Shell block. Never retry a refusal, suppress
+warnings or override Git configuration. Report the role, operation and denial without paths,
+remote addresses or credentials, even on exit zero. A permission refusal from the helper stops
+preflight immediately, before shell verification or further diagnostics.
+
 Then plan. The harness is `claude` or `codex`. Read `Public repository` from
 `docs/agents/issue-tracker.md` as `.agents/skills/deliver/settings/README.md` says; where it is missing,
 use what its definition's **Discover** line finds, and tell the user:
@@ -98,7 +112,10 @@ node .agents/skills/deliver/deliver.mjs start <n>... --repo <Public repository> 
 
 - Pass the `order` from the plan you showed, joined with commas (for example `4,7,5`), as
   `--preview`. If it no longer matches, return to step 2 and show the fresh plan before starting.
-- **Use the `helper` it returns for every later command.** The script in the checkout may be on the
+- If the run directory already exists without an active record, stop and report its path for
+  inspection. Leave its contents alone.
+- **Use the `helper` it returns for later commands**, except for the record check and recovery in
+  steps 7 and 8. The script in the checkout may be on the
   branch of a ticket that changes it. Below, `event …` stands for
   `node <helper> event … --session <id>`, with `--ticket <n>` for every event but `main-red`.
 - **`stillHeld`** names paths the user asked to lift that stay held: tell them.
@@ -296,13 +313,20 @@ from this run yet:
 
 ## 7. Resume
 
-Run `git rev-parse --path-format=absolute --git-common-dir` directly. The saved helper is
-`deliver/deliver.mjs` under that directory.
+**Check the record first**, also before using a saved helper in step 8. A failed start or forced
+cleanup can leave an unrelated file at the helper's path. Use a trusted installation of
+`node .agents/skills/deliver/deliver.mjs report` to check for a complete run. If the ticket
+changed that installation, use a trusted copy from the default branch. If there is no run, stop.
+If the record is damaged or the saved helper is missing, report the problem and stop. Only when the user
+confirms no run is going and asks to clear it, use that same trusted installation with
+`end --force`. Leave any remaining files for inspection.
 
-With no such file, this clone has no run to resume: say so and stop. When `node <helper> status` shows
-`run.halted`, the run stays halted: give the final report of step 6, end nothing, and ask whether to
+Run `git rev-parse --path-format=absolute --git-common-dir` directly. The saved helper is
+`deliver/deliver.mjs` under that directory. When `node <helper> status` shows `run.halted`,
+the run stays halted: give the final report of step 6, end nothing, and ask whether to
 end it (step 8). Otherwise prove the guard and check capabilities as in step 2. If the saved
-helper lacks shell selection or `--retried`, stop for human review. Never replace it during a run. Then:
+helper lacks shell selection, `--retried` or Git permission warning detection, stop for human
+review. Never replace it during a run. Then:
 
 ```bash
 node <helper> resume --harness <harness> <session options>
@@ -317,6 +341,7 @@ and answers. Anything new takes a new run.
 
 Only on the user's word.
 
+- Check the record as in step 7 before either route.
 - **From the run's own session:** stop the subagent at work, leave its branch and pull request as they
   are, and go through step 6.
 - **From any other**, with the `helper` of step 7: first say that another session may still be working
