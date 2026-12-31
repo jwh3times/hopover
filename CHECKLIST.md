@@ -36,7 +36,7 @@ Only you can do these: no check can see them.
 
 1. Click **Check I'm ready**. Tick every copy of the Backup, type its password again and click **Check**.
 2. Turn on "This drive will be wiped" for every drive the reinstall formats. Windows' own drive always is.
-3. Fix each rule that fails, as it says, then click **Check** again. It fails until a copy survives the wipe and every copy that survives opens with its password, the Backup is less than a day old, Your files are kept somewhere, and every repo is pushed.
+3. Fix each failure, then click **Check** again. At least one copy must survive the wipe. Hopover must be able to open each surviving copy with its password and read the Backup's creation date. If the date is more than five minutes ahead, check both PCs' clocks. If it's missing, unreadable or more than a day old, make a new Backup. Make sure Your files are kept somewhere and every repo is pushed.
 4. Tick each "confirm yourself" item once you've made sure of it (your password manager, recovery codes, licences, the BitLocker key, and that the copy in Google Drive or OneDrive has finished uploading). Hopover remembers your ticks.
 5. Don't wipe until it says **Ready to wipe**.
 6. Shut down. **Unplug the drives you're keeping,** the USB drive with the Backup too, so setup can't erase them.
