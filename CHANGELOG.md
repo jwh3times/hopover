@@ -14,6 +14,13 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.37.5] - 2026-12-31
+
+### Fixed
+
+- On Windows, after you delete the unpacked copy, the manual app installation task now
+  tells you how to find the list in the original Backup with 7-Zip.
+
 ## [0.37.4] - 2026-12-31
 
 ### Fixed
