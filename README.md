@@ -374,7 +374,8 @@ The Ready check: go or no-go before wiping, for one Backup. Give it where the Ba
 
 - **every copy is on a drive that will be wiped.** The Windows drive always is, and `wipedDrives` names the others. A copy on another drive, a network share or in a synced folder (OneDrive, Dropbox, Google Drive) survives; one in a synced folder adds "it finished uploading" to the list you confirm.
 - a copy that survives **doesn't open with the password** where it is saved (7-Zip tests every file in it), or the copies aren't of one Backup
-- the Backup was **made more than a day ago** (`-MaxAgeHours`), by the time in its `hopover.json`
+- Hopover can't read a surviving copy's `hopover.json` or needs a newer version to open it
+- the Backup was **made more than a day ago** (`-MaxAgeHours`), or the creation date in `hopover.json` is missing, unreadable or more than five minutes ahead of this PC's clock
 - the Backup leaves out **Your files** and no cloud backup service (`backup.provider`; Backblaze is the one it can read) has them: not found, not running, its status unreadable, or more than `backup.maxRemainingMB` still to upload. A Backup holds Your files when it carries any of their folders (its `hopover.json` `groups` name `your-files`); one made with every folder synced, empty or turned off leaves them out.
 - a **repo** under `devRoot` has uncommitted changes, unpushed commits, stashes or no remote (`useOnlyRepos` are left out)
 

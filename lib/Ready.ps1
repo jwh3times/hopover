@@ -22,6 +22,8 @@ function Get-PathDrive([string]$Path) {
 # it a date; Windows PowerShell 5.1's leaves the ISO 8601 text.
 function ConvertTo-UtcTime($Value) {
     if ($Value -is [datetime]) { return $Value.ToUniversalTime() }
+    # TryParse alone fills in today's date for a time without a date.
+    if ($Value -isnot [string] -or $Value -cnotmatch '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?$') { return $null }
     $t = [datetime]::MinValue
     if ([datetime]::TryParse([string]$Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AdjustToUniversal, AssumeUniversal', [ref]$t)) { return $t }
     return $null
@@ -38,7 +40,7 @@ function Get-SyncedFolder([string]$Path, $Probe) {
 }
 
 # Tests each copy where it is saved with the password typed again, and reads its hopover.json:
-# { path, result (Test-Backup's: ok, wrong-password, password-needed, missing, damaged), message,
+# { path, result (Test-Backup's or newer), message,
 # and, when its hopover.json could be read, created (UTC, ISO 8601), groups and identity }. A check
 # saves these, so it can be judged again (other drives marked wiped, a later time) without the
 # password and without 7-Zip.
@@ -56,6 +58,8 @@ function Test-ReadyCopies {
         $copy = [ordered]@{ path = $c; result = $t.Result; message = $t.Message; created = $null; groups = @(); identity = $null }
         if ($t.Result -eq 'ok') {
             $m = Read-BackupManifest -Path $c -Password $Password -SevenZip $SevenZip
+            $copy.result = $m.Result
+            $copy.message = $m.Message
             if ($m.Result -eq 'ok') {
                 $created = ConvertTo-UtcTime $m.Manifest.created
                 $copy.created = if ($created) { $created.ToString('o') } else { $null }
@@ -116,9 +120,12 @@ function Test-ReadyCheck {
     $opened = @()
     foreach ($c in $toTest) {
         $t = $byPath[$c]
-        if ($t.result -eq 'ok') {
+        if ($t.result -eq 'ok' -and -not $t.identity) {
+            # Older checks saved an archive test as a success even if the manifest failed.
+            $results.Add((New-ReadyResult 'fail' 'opens' 'copy-damaged' @{ path = $c; message = 'Run the Ready check again to verify hopover.json' }))
+        } elseif ($t.result -eq 'ok') {
             $results.Add((New-ReadyResult 'pass' 'opens' 'copy-opens' @{ path = $c }))
-            if ($t.identity) { $opened += $t }
+            $opened += $t
         } else {
             $results.Add((New-ReadyResult 'fail' 'opens' "copy-$($t.result)" @{ path = $c; message = [string]$t.message }))
         }
@@ -131,10 +138,15 @@ function Test-ReadyCheck {
 
     # The Backup is recent, going by when it was made (a copied file can carry any date).
     $created = if ($first) { ConvertTo-UtcTime $first.created } else { $null }
-    if ($null -eq $created) {
+    $utcNow = $Now.ToUniversalTime()
+    if (-not $first) {
         $results.Add((New-ReadyResult 'info' 'recent' 'backup-age-unknown'))
+    } elseif ($null -eq $created) {
+        $results.Add((New-ReadyResult 'fail' 'recent' 'backup-date-invalid'))
+    } elseif (($created - $utcNow).TotalMinutes -gt 5) {
+        $results.Add((New-ReadyResult 'fail' 'recent' 'backup-future'))
     } else {
-        $hours = [math]::Round(($Now.ToUniversalTime() - $created).TotalHours, 1)
+        $hours = [math]::Round([math]::Max(0.0, ($utcNow - $created).TotalHours), 1)
         $age = @{ hours = $hours; limit = $MaxAgeHours; created = $created.ToString('o') }
         if ($hours -gt $MaxAgeHours) { $results.Add((New-ReadyResult 'fail' 'recent' 'backup-old' $age)) }
         else { $results.Add((New-ReadyResult 'pass' 'recent' 'backup-recent' $age)) }

@@ -179,10 +179,14 @@ def judge(copies, options, probe, tested, now, max_age_hours=24):
 
     # The Backup is recent, going by when it was made (a copied file can carry any date).
     created = utc_time(first["created"]) if first else None
-    if created is None:
+    if first is None:
         add("info", "recent", "backup-age-unknown")
+    elif created is None:
+        add("fail", "recent", "backup-date-invalid")
+    elif created - now > timedelta(minutes=5):
+        add("fail", "recent", "backup-future")
     else:
-        hours = round((now - created).total_seconds() / 3600, 1)
+        hours = round(max(0, (now - created).total_seconds()) / 3600, 1)
         age = {"hours": hours, "limit": max_age_hours, "created": created.isoformat()}
         if hours > max_age_hours:
             add("fail", "recent", "backup-old", **age)
@@ -358,6 +362,8 @@ WORDS = {
     "backup-recent": "made {hours} h ago",
     "backup-old": "made {hours} h ago (limit {limit} h). Make a new Backup.",
     "backup-age-unknown": "its age is known once a copy opens.",
+    "backup-date-invalid": "the Backup's creation date is missing or unreadable. Make a new Backup.",
+    "backup-future": "the Backup is dated more than five minutes ahead. Check both PCs' clocks and run the check again.",
     "your-files-in-backup": "in the Backup",
     "no-cloud-backup": "the Backup doesn't hold Your files (Desktop, Documents, Pictures...). Make "
     "one that does. If a cloud backup service keeps them, name it in the backup.provider Option.",

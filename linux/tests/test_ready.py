@@ -142,6 +142,8 @@ class SharedCases(unittest.TestCase):
                     c.get("backup", "one"),
                 )
             )
+            if "created" in c:
+                records[-1]["created"] = c["created"]
         paths = [p["path"] for p in places]
         probe = pc(
             places,

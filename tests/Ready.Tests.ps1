@@ -17,7 +17,7 @@ BeforeAll {
 
     # A Backup packed by hand from a hopover.json made when and holding what the test says.
     function New-FixtureBackup {
-        param([string]$Folder, [datetime]$Created = $Made, [string[]]$Groups = @('settings'), [string]$Name = 'Fixture PC', [string]$With = $Phrase)
+        param([string]$Folder, [datetime]$Created = $Made, [string[]]$Groups = @('settings'), [string]$Name = 'Fixture PC', [string]$With = $Phrase, [int]$FormatVersion = 1)
         if (-not $Folder) { $Folder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')) }
         $staging = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $Folder, (Join-Path $staging 'data') -Force | Out-Null
@@ -25,7 +25,10 @@ BeforeAll {
             formatVersion = 1; hopoverVersion = 'v0.6.1'; created = $Created.ToUniversalTime().ToString('o'); sourceOs = 'windows'
             computerName = 'FIXTURE-PC'; encrypted = $true; includesPasswordsAndKeys = $false; captured = @('settings'); groups = @($Groups); apps = @()
         }
-        Set-Content -LiteralPath (Join-Path $staging 'hopover.json') -Value (ConvertTo-Json $manifest) -Encoding ASCII
+        if ($FormatVersion) {
+            $manifest.formatVersion = $FormatVersion
+            Set-Content -LiteralPath (Join-Path $staging 'hopover.json') -Value (ConvertTo-Json $manifest) -Encoding ASCII
+        }
         Set-Content -LiteralPath (Join-Path $staging 'data\note.txt') -Value ([guid]::NewGuid().ToString()) -Encoding ASCII
         $file = Join-Path $Folder "$Name.hopover.7z"
         Push-Location $staging
@@ -129,6 +132,15 @@ Describe 'The Ready check: the Backup survives the wipe' {
 Describe 'The Ready check: the Backup opens with the password typed again' {
     BeforeAll { $DataDriveProbe = New-Probe @{ drives = Get-DrivesWithDataDrive } }
 
+    It 'rejects an intact archive with a <Problem> manifest' -ForEach @(
+        @{ Problem = 'missing'; Version = 0; Code = 'copy-damaged' }
+        @{ Problem = 'newer'; Version = 999; Code = 'copy-newer' }
+    ) {
+        $check = Invoke-Check -Copies (New-FixtureBackup -FormatVersion $Version) -Probe $DataDriveProbe
+        $check.ready | Should -BeFalse
+        (Get-Rule $check 'opens').code | Should -Be $Code
+    }
+
     It 'passes when the copy where it is saved opens with the password' {
         $file = New-FixtureBackup
         $r = Get-Rule (Invoke-Check -Copies $file -Probe $DataDriveProbe) 'opens'
@@ -204,6 +216,16 @@ Describe 'The Ready check: judged again from what a check saved' {
             foreach ($k in $Options.Keys) { $opt[$k] = $Options[$k] }
             return Test-ReadyCheck -Copies $Copies -Tested $Tested -Options $opt -Probe $Probe -Now $Now -SevenZip (Join-Path $TestDrive 'no-7zip.exe')
         }
+    }
+
+    It 'rejects an older saved success without a manifest identity' {
+        $file = New-FixtureBackup
+        $saved = Save-Copies $file
+        $saved.identity = $null
+        $saved.created = $null
+        $check = Invoke-Again $file $saved
+        $check.ready | Should -BeFalse
+        (Get-Rule $check 'opens').code | Should -Be 'copy-damaged'
     }
 
     It 'judges a copy that opened, and how old it is, without the password' {
@@ -435,6 +457,8 @@ Describe 'The Ready check: the rules Windows and Linux share (ready-cases.json)'
     }
 
     It '<Title>' -ForEach $SharedCases {
+        # Match the shared cases' clock in linux/tests/test_ready.py.
+        $Now = [datetime]'2026-12-24T12:00:00Z'
         $paths = @(); $tested = @()
         foreach ($c in @($Case.copies)) {
             $path = "$($Places[$c.on])\Laptop $($paths.Count).hopover.7z"
@@ -444,7 +468,8 @@ Describe 'The Ready check: the rules Windows and Linux share (ready-cases.json)'
             $ok = $result -eq 'ok'
             $tested += [pscustomobject]@{
                 path = $path; result = $result; message = [string](Get-Prop $c 'message' '')
-                created = $(if ($ok) { $made.ToUniversalTime().ToString('o') }); groups = $(if ($ok) { @(Get-Prop $c 'groups' 'your-files') } else { @() })
+                created = $(if ($ok) { Get-Prop $c 'created' $made.ToUniversalTime().ToString('o') })
+                groups = $(if ($ok) { @(Get-Prop $c 'groups' 'your-files') } else { @() })
                 identity = $(if ($ok) { Get-Prop $c 'backup' 'one' })
             }
         }

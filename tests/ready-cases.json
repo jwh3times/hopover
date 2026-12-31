@@ -1,10 +1,63 @@
 {
   "$comment": [
+    "An explicit created value overrides hoursOld. Both runners judge these cases at 2026-12-24T12:00:00Z.",
     "The Ready check's rules that Windows and Linux share (seam 1 of the spec #175). tests/Ready.Tests.ps1 runs each case on lib/Ready.ps1 and linux/tests/test_ready.py on linux/ready.py, so the two can't drift apart: a change to a shared rule changes this file and both.",
     "A case's 'copies' are the copies of a Backup, as the check found them, so no 7-Zip is needed: 'on' is where each is saved ('system': the drive that is always wiped, 'marked': one the user's Options mark as wiped, 'kept': an internal drive that isn't wiped, 'network': a network share, 'synced': Dropbox's folder, on the system's drive); 'result' and 'message' are what testing it gave (default 'ok'); 'hoursOld' (default 2), 'groups' (default your-files) and 'backup' (which Backup it is a copy of) come from its hopover.json, which only a copy that opened has. 'cloudBackup' (default none) and 'repos' (default none) are the system probe's, 'options' go over the default Options, and 'maxAgeHours' is the age limit.",
     "'expect': 'ready' is go or no-go. 'results' are all the results of the shared rules, in order: each has the status, rule and code given, and at least the details given. A result only one system has (lib/Ready.ps1's installer media and dynamic volumes, linux/ready.py's reasons a copy doesn't count) isn't listed here, and its runner leaves it out. 'confirm' are items among those to confirm, in this order, with others allowed between them. '{0}' is the first copy's path, '{1}' the second's."
   ],
   "cases": [
+    {
+      "name": "rejects an opened Backup with a missing date",
+      "copies": [{"on":"kept","created":null}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"fail","rule":"recent","code":"backup-date-invalid"},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "rejects an opened Backup with an unreadable date",
+      "copies": [{"on":"kept","created":"12:00:00"}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"fail","rule":"recent","code":"backup-date-invalid"},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "rejects an opened Backup with a date just beyond five minutes ahead",
+      "copies": [{"on":"kept","created":"2026-12-24T12:05:01Z"}],
+      "expect": {
+        "ready": false,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"fail","rule":"recent","code":"backup-future"},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
+    {
+      "name": "accepts an opened Backup with a date five minutes ahead",
+      "copies": [{"on":"kept","created":"2026-12-24T12:05:00Z"}],
+      "expect": {
+        "ready": true,
+        "results": [
+          {"status":"pass","rule":"survives-wipe","code":"backup-survives","details":{"copies":["{0}"]}},
+          {"status":"pass","rule":"opens","code":"copy-opens","details":{"path":"{0}"}},
+          {"status":"pass","rule":"recent","code":"backup-recent","details":{"hours":0}},
+          {"status":"pass","rule":"your-files","code":"your-files-in-backup"}
+        ]
+      }
+    },
     {
       "name": "passes a copy on a drive that isn't wiped",
       "copies": [{"on":"kept"}],

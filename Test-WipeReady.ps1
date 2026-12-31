@@ -115,10 +115,13 @@ function Get-ReadyText($Result) {
         'copy-wrong-password'      { "that password doesn't open $($d.path). Type the one you chose when you made it." }
         'copy-password-needed'     { "$($d.path) is encrypted: type its password." }
         'copy-missing'             { "there is no Backup at $($d.path)." }
+        'copy-newer'               { "a newer Hopover made $($d.path). Check it with that version." }
         'copy-damaged'             { "$($d.path) is damaged ($($d.message)). Copy it again, or make a new Backup." }
         'copies-differ'            { "these aren't copies of one Backup: $(@($d.copies) -join ', '). Give only the copies of the Backup you'll restore." }
         'backup-recent'            { "made $($d.hours) h ago" }
         'backup-old'               { "made $($d.hours) h ago (limit $($d.limit) h). Make a new Backup." }
+        'backup-date-invalid'      { "the Backup's creation date is missing or unreadable. Make a new Backup." }
+        'backup-future'            { "the Backup is dated more than five minutes ahead. Check both PCs' clocks and run the check again." }
         'backup-age-unknown'       { "its age is known once a copy opens." }
         'your-files-in-backup'     { 'in the Backup' }
         'no-cloud-backup'          { "the Backup doesn't hold Your files (Desktop, Documents, Pictures...) and no cloud backup service was found. Copy them somewhere that survives the wipe, or set backup.provider in $($Options['_file'])." }
