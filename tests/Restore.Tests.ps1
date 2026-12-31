@@ -68,6 +68,36 @@ BeforeAll {
     }
 }
 
+Describe 'Restore without Git' -Skip:$ElevatedAtDiscovery {
+    It 'checks for Git only when cloning: <Case>' -ForEach @(
+        @{ Case = 'empty'; Expected = 'cloned 0, already there 0' }
+        @{ Case = 'deselected'; Expected = '1 item\(s\) skipped by plan' }
+        @{ Case = 'local only'; Expected = 'site: no remote' }
+        @{ Case = 'present'; Expected = 'cloned 0, already there 1' }
+        @{ Case = 'selected'; Expected = 'FAILED: git missing' }
+    ) {
+        $p = New-Profile
+        $data = Join-Path $p.Home 'data'
+        $dev = Join-Path $data 'settings\dev'
+        New-Item -ItemType Directory -Path $dev | Out-Null
+        $repos = '[{"Path":"site","Url":"https://example.invalid/site.git"}]'
+        if ($Case -eq 'empty') { $repos = '[]' }
+        if ($Case -eq 'local only') { $repos = '[{"Path":"site"}]' }
+        if ($Case -eq 'present') { New-Item -ItemType Directory -Path (Join-Path $p.Home 'site\.git') | Out-Null }
+        if ($Case -eq 'deselected') {
+            Set-Content (Join-Path $data 'restore-plan.json') '{"Skip":{"repos":["site"]}}' -Encoding ASCII
+        }
+        Set-Content (Join-Path $dev 'repos.json') $repos -Encoding ASCII
+        $savedPath = $env:Path
+        try {
+            $env:Path = "$env:SystemRoot\System32"
+            $out = & $Shell -NoProfile -ExecutionPolicy Bypass -File $Restore -DryRun -Steps repos -DataDir $data -MigrationRoot $p.Home -DevRoot $p.Home -LogDir $p.Home | Out-String
+        } finally { $env:Path = $savedPath }
+        $out | Should -Match $Expected
+        if ($Case -ne 'selected') { $out | Should -Not -Match 'FAILED' }
+    }
+}
+
 Describe 'Linux Backup on Windows' {
     BeforeAll {
         $stage = Join-Path $TestDrive 'linux'
