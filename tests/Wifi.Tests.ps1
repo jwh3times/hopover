@@ -36,10 +36,11 @@ BeforeAll {
         $env:HOPOVER_STUB_NETSH = $store
         $env:HOPOVER_STUB_NETSH_LOG = Join-Path $pc 'netsh.log'
         $env:HOPOVER_STUB_NETSH_FAIL = ''
+        $env:HOPOVER_STUB_NETSH_EXPORT = '0'
         [pscustomobject]@{ Folder = $pc; Store = $store; Log = $env:HOPOVER_STUB_NETSH_LOG }
     }
     # -Include wifi, as a Back up that includes passwords and keys passes it ($SecretOptional).
-    function Invoke-WifiBackup($Pc, $Plan = @{ SkipSteps = @(); Skip = @{} }, [switch]$ListOnly, [switch]$NoPasswordsAndKeys, [string[]]$Include = @('wifi')) {
+    function Invoke-WifiBackup($Pc, $Plan = @{ SkipSteps = @(); Skip = @{} }, [switch]$ListOnly, [switch]$NoPasswordsAndKeys, [string[]]$Include = @('wifi'), [scriptblock]$WifiAdapter = { $true }) {
         $data = Join-Path $Pc.Folder 'data'
         # settings\ too: Restore.ps1 reads this data folder as a Backup's.
         New-Item -ItemType Directory -Path (Join-Path $data 'settings') -Force | Out-Null
@@ -47,9 +48,11 @@ BeforeAll {
         [IO.File]::WriteAllText((Join-Path $data 'config.json'), (ConvertTo-Json -Depth 5 -InputObject $config), $Utf8)
         [IO.File]::WriteAllText((Join-Path $data 'restore-plan.json'), (ConvertTo-Json -Depth 5 -InputObject $Plan), $Utf8)
         $out = Join-Path $Pc.Folder 'extras'
-        & (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination $out -Only 'wifi' -Include $Include -Netsh $Netsh -UserFolders @{} -SyncedFolders @() -ListOnly:$ListOnly -NoPasswordsAndKeys:$NoPasswordsAndKeys *>&1 | Out-Null
+        $global:LASTEXITCODE = 0
+        & (Join-Path $root 'Backup-Extras.ps1') -DataDir $data -Destination $out -Only 'wifi' -Include $Include -Netsh $Netsh -WifiAdapter $WifiAdapter -UserFolders @{} -SyncedFolders @() -ListOnly:$ListOnly -NoPasswordsAndKeys:$NoPasswordsAndKeys *>&1 | Out-Null
+        $code = $LASTEXITCODE
         $item = @((Read-JsonFile (Join-Path $out 'manifest.json')).Items | Where-Object Name -EQ 'wifi')[0]
-        [pscustomobject]@{ Item = $item; Folder = $out }
+        [pscustomobject]@{ Item = $item; Folder = $out; ExitCode = $code }
     }
     # The profile files a Back up's wifi archive holds, read back.
     function Get-ArchivedNetworks([string]$Zip) {
@@ -60,10 +63,56 @@ BeforeAll {
 }
 
 AfterAll {
-    Remove-Item Env:\HOPOVER_STUB_NETSH, Env:\HOPOVER_STUB_NETSH_LOG, Env:\HOPOVER_STUB_NETSH_FAIL -ErrorAction SilentlyContinue
+    Remove-Item Env:\HOPOVER_STUB_NETSH, Env:\HOPOVER_STUB_NETSH_LOG, Env:\HOPOVER_STUB_NETSH_FAIL, Env:\HOPOVER_STUB_NETSH_EXPORT -ErrorAction SilentlyContinue
 }
 
 Describe 'Wi-Fi networks in a Back up' {
+
+    It 'skips an empty Wi-Fi export (scan: <Scan>, netsh: <Code>)' -ForEach @(
+        @{ Scan = $true; Code = 1; Adapter = { $false } }
+        @{ Scan = $false; Code = 1; Adapter = { $false } }
+        @{ Scan = $false; Code = 0; Adapter = { $true } }
+    ) {
+        $pc = New-Pc
+        $env:HOPOVER_STUB_NETSH_EXPORT = $Code
+        $r = Invoke-WifiBackup $pc -ListOnly:$Scan -WifiAdapter $Adapter
+        $r.Item.Status | Should -Be 'skipped'
+        $r.ExitCode | Should -Be 0
+    }
+
+    It 'warns about an incomplete Wi-Fi export (profiles: <Count>, scan: <Scan>)' -ForEach @(
+        @{ Count = 0; Scan = $false; Status = 'FAILED' }
+        @{ Count = 0; Scan = $true; Status = 'FAILED' }
+        @{ Count = 1; Scan = $false; Status = 'PARTIAL' }
+        @{ Count = 1; Scan = $true; Status = 'PARTIAL' }
+    ) {
+        . (Join-Path $root 'lib\Jobs.ps1')
+        $pc = New-Pc
+        if ($Count) { New-Network $pc.Store 'Home' }
+        $env:HOPOVER_STUB_NETSH_EXPORT = '1'
+        $r = Invoke-WifiBackup $pc -ListOnly:$Scan
+        $r.Item.Status | Should -Be $Status
+        $r.Item.Note | Should -Match 'netsh exit 1'
+        $r.Item.Files | Should -Be $Count
+        Test-Path (Join-Path $r.Folder 'wifi.zip') | Should -Be ($Count -gt 0 -and -not $Scan)
+        $r.ExitCode | Should -Be 1
+        $log = Join-Path $pc.Folder 'events.jsonl'
+        Add-CaptureProblem $log 'extras' $r.ExitCode $pc.Folder 'step-problem'
+        (Read-JsonFile $log).code | Should -Be 'wifi-export-failed'
+    }
+
+    It 'keeps the general warning when another item also failed' {
+        . (Join-Path $root 'lib\Jobs.ps1')
+        $pc = New-Pc
+        $env:HOPOVER_STUB_NETSH_EXPORT = '1'
+        $r = Invoke-WifiBackup $pc
+        $manifest = Join-Path $r.Folder 'manifest.json'
+        $items = @($r.Item, @{ Name = 'files-documents'; Status = 'FAILED' })
+        [IO.File]::WriteAllText($manifest, (ConvertTo-Json @{ Items = $items } -Depth 5), $Utf8)
+        $log = Join-Path $pc.Folder 'events.jsonl'
+        Add-CaptureProblem $log 'extras' $r.ExitCode $pc.Folder 'step-problem'
+        @((Read-JobEvents $log).Events | ForEach-Object code) | Should -Be @('wifi-export-failed', 'step-problem')
+    }
 
     It 'archives every saved network with its key, naming each and its security in the manifest' {
         $pc = New-Pc
