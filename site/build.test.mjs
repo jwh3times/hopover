@@ -121,7 +121,7 @@ test('cf builds and validates the rendered release as static assets without cred
     assert.deepEqual(config.domains, ['hopover.dev', 'www.hopover.dev']);
     assert.equal(config.assets.htmlHandling, 'auto-trailing-slash');
     assert.equal(config.entrypoint, undefined);
-    assert.equal(config.routes, undefined);
+    assert.deepEqual(config.triggers ?? [], [], 'the static site needs no extra triggers');
     const assets = path.join(worker, 'assets');
     const page = fs.readFileSync(path.join(assets, 'index.html'), 'utf8');
     assert.match(page, /780 KB zip/);
