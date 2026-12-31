@@ -14,6 +14,13 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.37.7] - 2026-12-31
+
+### Fixed
+
+- On Windows, **Check I'm ready** now stops if it can't read a surviving copy's `hopover.json` or the copy needs a newer Hopover, even when 7-Zip can open the archive.
+- On Windows and Linux, **Check I'm ready** now stops if the Backup's creation date is missing, unreadable or more than five minutes ahead of this PC's clock.
+
 ## [0.37.6] - 2026-12-31
 
 ### Changed
