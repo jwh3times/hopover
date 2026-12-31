@@ -18,18 +18,23 @@ function Get-HopoverHome { Split-Path -Parent (Get-OptionsPath) }
 function Get-JobsRoot { Join-Path (Get-HopoverHome) 'jobs' }
 $JobIdPattern = '^\d{8}-\d{6}-[0-9a-f]{6}$'
 
-# The extras manifest can explain a Docker problem. Keep the general warning for other items.
+# Explain known capture problems and keep the general warning for any others.
 function Add-CaptureProblem($EventLog, $Step, $ExitCode, $Folder, $Fallback) {
     if (-not $EventLog) { return }
     if ($Step -eq 'extras') {
         $manifest = Read-JsonFile (Join-Path $Folder 'extras\manifest.json')
         $bad = @($manifest.Items | Where-Object { $_.Status -in 'FAILED', 'PARTIAL', 'NOT RUN' })
+        $explained = 0
         foreach ($item in $bad) {
             if ($item.DockerProblem) {
                 Add-JobEvent -Path $EventLog -Type 'message' -Step $Step -Code 'docker-volumes-left-out' -Details @{ reason = $item.DockerProblem }
-                if ($bad.Count -eq 1) { return }
+                $explained++
+            } elseif ($item.Name -eq 'wifi') {
+                Add-JobEvent -Path $EventLog -Type 'message' -Step $Step -Code 'wifi-export-failed'
+                $explained++
             }
         }
+        if ($explained -and $explained -eq $bad.Count) { return }
     }
     Add-JobEvent -Path $EventLog -Type 'message' -Step $Step -Code $Fallback -Details @{ exitCode = $ExitCode }
 }

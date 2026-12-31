@@ -299,7 +299,7 @@ test('Back up warns only for selected Docker volumes of unknown size', { skip, t
   await until('the warning to return', warning);
 }));
 
-test('Back up explains missing Docker volumes until a fresh scan succeeds', { skip, timeout: 240000 }, () => flow('docker-warning', async () => {
+test('Back up explains missing Docker volumes and Wi-Fi networks until a fresh scan succeeds', { skip, timeout: 240000 }, () => flow('docker-warning', async () => {
   await home();
   await js(`(() => {
     const fetchPage = window.fetch;
@@ -309,6 +309,7 @@ test('Back up explains missing Docker volumes until a fresh scan succeeds', { sk
       const batch = await response.json();
       if (batch.job.status === 'finished') {
         batch.events.unshift({type: 'message', step: 'extras', code: 'docker-volumes-left-out', details: {reason: 'stopped'}});
+        batch.events.unshift({type: 'message', step: 'extras', code: 'wifi-export-failed'});
         window.fetch = fetchPage;
       }
       return new Response(JSON.stringify(batch));
@@ -319,8 +320,10 @@ test('Back up explains missing Docker volumes until a fresh scan succeeds', { sk
   const warning = shows('Docker volumes were left out because Docker is not running.');
   assert.ok(await js(warning));
   assert.ok(await js(shows('Start Docker, then choose Look again.')));
+  const wifiWarning = shows('Windows could not list all your saved Wi-Fi networks.');
+  assert.ok(await js(wifiWarning));
   await click('Look again');
-  await until('fresh scan results', `${shows('Developer tools')} && !${warning}`);
+  await until('fresh scan results', `${shows('Developer tools')} && !${warning} && !${wifiWarning}`);
 }));
 
 test('Back up waits for the catalog and warns if it cannot show the estimate', { skip, timeout: 240000 }, () => flow('catalog-error', async () => {
