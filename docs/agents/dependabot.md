@@ -15,6 +15,10 @@ PowerShell 5.1 and PowerShell 7 with built-in modules only, and the Python in `l
 Python's standard library on whatever `python3` the distro ships (3.10 and up). Dependabot updates
 only the development tools and the workflows' actions.
 
+- **Website tools** are pinned in `site/package.json` and its npm lockfile. Update them in
+  reviewed PRs with `npm install --prefix site --save-dev --save-exact --ignore-scripts <package>@<version>`.
+  Check the lockfile diff, typecheck both configs and run the website tests before merging.
+  These packages stay out of the release zip.
 - **uv, `/`:** `pyproject.toml` and `uv.lock` pin the dev group: `ruff` (lint and format) and
   `shellcheck-py` (the shellcheck binary). `python-minor-and-patch` groups minor and patch updates;
   each major is its own PR.
@@ -34,10 +38,10 @@ with `.github/build-release-zip.sh`, and the unit tests again on 3.10, the floor
 (`node scripts/check-changelog.mjs`) and `agents` (the repository scripts, and the website's build tests, `node --test site/`, on the Node in `.nvmrc`).
 `release.yml` runs on a push to `main` and stamps, tags and releases each merge, then calls
 `site.yml`, which builds the website in `site/` (`site/build.mjs`, on the Node in `.nvmrc`) and
-deploys it as a Cloudflare Worker with `cloudflare/wrangler-action`, reading the Cloudflare token from
+packages it with Vite and deploys the validated prebuilt Worker with `cf`, reading the Cloudflare token from
 1Password with `1password/load-secrets-action`. No pull request runs `site.yml`,
 so a bump to an action it uses first runs in the release after its merge (the `agents` job's
-`node --test site/` tests only the build).
+`node --test site/` tests the build, dry run, Worker settings and workflow without deploying).
 
 ## Review triggers
 
@@ -81,10 +85,7 @@ so a bump to an action it uses first runs in the release after its merge (the `a
   `ref: main`, `token`), `actions/setup-node` (`node-version-file: .nvmrc`),
   `actions/upload-artifact` (`name`, `path`, `if-no-files-found: ignore`), `astral-sh/setup-uv`
   (none: uv reads `.python-version`), `actions/create-github-app-token` (`client-id`,
-  `private-key`, `permission-contents: write`), `cloudflare/wrangler-action` (`apiToken`,
-  `accountId`, `command`, and its `deployment-url` output; its `command` runs
-  `deploy --config site/wrangler.jsonc` on the Wrangler major the action installs by default, so
-  a major that moves Wrangler's own major can also break that command or the config's keys)
+  `private-key`, `permission-contents: write`)
   and `1password/load-secrets-action` (no `with:` inputs: its `env` carries `OP_SERVICE_ACCOUNT_TOKEN` and the `op://` references, and its outputs, one per
   reference's variable name, carry the values; a major that changes outputs to environment
   variables by default breaks the deploy).

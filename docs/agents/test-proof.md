@@ -111,8 +111,9 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   `node --test --test-name-pattern="<name>" <file>`. Worktree: none (the scripts need no
   dependencies).
 - Repo root: `site/build.test.mjs`, node's runner. All of it: `node --test site/`; one test:
-  `node --test --test-name-pattern="<name>" site/build.test.mjs`. Worktree: none (no
-  dependencies; it builds the real `site/` into a temporary folder).
+  `node --test --test-name-pattern="<name>" site/build.test.mjs`. Worktree: link
+  `site/node_modules` after `npm ci --prefix site --ignore-scripts` in the checkout.
+  The fixture builds in a temporary directory and dry-runs the prebuilt Worker without credentials.
 - Repo root: `.github/release-app-key.test.mjs`, node's runner. All of it: `node --test .github/`;
   one test: `node --test --test-name-pattern="<name>" .github/release-app-key.test.mjs`. Worktree:
   none (no dependencies; it makes its own RSA key and never calls `op` or GitHub).

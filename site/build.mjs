@@ -8,8 +8,7 @@
 // The page (site/index.html) is a template: {{name}} placeholders take the latest release's version,
 // its zip's address and size, and the release date, so the Download button fetches the zip itself
 // with no script on the page and no call to GitHub's API. {{> name}} inlines site/partials/<name>.svg.
-// Everything else in site/ is copied beside it, except this script, its tests, the partials, the
-// Worker's config and the build folder.
+// Copy only public assets so a new build tool or configuration cannot become a download.
 // The build fails rather than publish a page with a placeholder left in it.
 
 import fs from 'node:fs';
@@ -18,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO = 'https://github.com/jwh3times/hopover';
-const SKIP = new Set(['build.mjs', 'build.test.mjs', 'index.html', 'partials', 'wrangler.jsonc', 'dist']);
+const ASSETS = ['_headers', 'fonts', 'img', 'site.webmanifest', 'style.css'];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
   'October', 'November', 'December'];
 
@@ -75,8 +74,7 @@ export function build({ release, out, siteUrl, src = HERE }) {
   const page = render(fs.readFileSync(path.join(src, 'index.html'), 'utf8'), values, partials);
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
-  for (const entry of fs.readdirSync(src)) {
-    if (SKIP.has(entry)) continue;
+  for (const entry of ASSETS) {
     fs.cpSync(path.join(src, entry), path.join(out, entry), { recursive: true });
   }
   fs.writeFileSync(path.join(out, 'index.html'), page);
