@@ -14,6 +14,13 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.37.9] - 2026-12-31
+
+### Changed
+
+- Hopover now builds its download page with Vite and checks the finished site with
+  Cloudflare’s `cf` CLI before publishing those same files. A failed check stops deployment.
+
 ## [0.37.8] - 2026-12-31
 
 ### Changed
