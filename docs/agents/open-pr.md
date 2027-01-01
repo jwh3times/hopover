@@ -18,15 +18,17 @@
   `linux/tests/test_restore_linux.py` reads the catalog).
 - Repo root: `uv run --isolated --no-project --python 3.10 python -m unittest discover -s linux/tests`,
   with the same condition: the unit tests on the 3.10 floor, without touching the project's venv.
-- Repo root: `powershell -NoProfile -File tests/Invoke-PowerShellChecks.ps1`, only when a `*.ps1`
+- Repo root, from a native PowerShell prompt:
+  `powershell -NoProfile -File tests/Invoke-PowerShellChecks.ps1`, only when a `*.ps1`
   or `*.psd1` file, `linux/backup.py`, `catalog/`, `tests/api-cases.json`, `tests/ready-cases.json`
   or `ui/` changed (parse, PSScriptAnalyzer and Pester in Windows PowerShell 5.1;
   `tests/Backup.Tests.ps1` opens a Backup with `linux/backup.py`, so it needs `uv` on `PATH`,
   `tests/Api.Tests.ps1` runs the API cases and checks the page's string table,
   `tests/Ready.Tests.ps1` runs the Ready check's shared cases, `tests/Plan.Tests.ps1` reads the
   catalog, and `tests/Icons.Tests.ps1` checks the mark in `ui/`).
-- Repo root: `pwsh -NoProfile -File tests/Invoke-PowerShellChecks.ps1`, with the same condition, in
-  PowerShell 7.
+- Repo root, from the same prompt: `pwsh -NoProfile -File tests/Invoke-PowerShellChecks.ps1`,
+  with the same condition, in PowerShell 7. If either run cannot find `Get-FileHash`, follow
+  [Windows module discovery](test-proof.md#windows-module-discovery) before retrying.
 - Repo root: `node --test tests/page/`, only when a `*.ps1` file, `ui/` or `tests/page/` changed
   (the page in headless Microsoft Edge against a scratch `Hopover.ps1` started in Windows
   PowerShell 5.1; it skips without Edge, and on a failure leaves a screenshot, the page's text and
