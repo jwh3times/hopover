@@ -407,7 +407,7 @@ class Hopover:
         self.probe_file = probe_file
 
     def expire_picker(self):
-        if self.picker and time.monotonic() - self.picker.last_poll >= 120:
+        if self.picker and time.monotonic() >= self.picker.last_poll + 120:
             self.picker.close()
             self.picker = None
 

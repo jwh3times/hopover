@@ -16,6 +16,7 @@ Linux runner installs the 7zip package.
 import contextlib
 import fnmatch
 import json
+import math
 import os
 import random
 import re
@@ -1137,14 +1138,16 @@ class ServerOwnTests(ServerTest):
             if shutdown:
                 server.stop_all()
             else:
+                # At this start time, subtracting it from the deadline rounds below 120.
+                picker.last_poll = 60.003
+                deadline = picker.last_poll + 120
                 with unittest.mock.patch.object(
-                    time, "monotonic", return_value=picker.last_poll + 119
+                    time, "monotonic", return_value=math.nextafter(deadline, -math.inf)
                 ):
                     server.expire_picker()
+                self.assertIs(server.picker, picker)
                 self.assertIsNone(picker.proc.poll())
-                with unittest.mock.patch.object(
-                    time, "monotonic", return_value=picker.last_poll + 120
-                ):
+                with unittest.mock.patch.object(time, "monotonic", return_value=deadline):
                     server.expire_picker()
             self.assertIsNone(server.picker)
             self.assertIsNotNone(picker.proc.poll())
