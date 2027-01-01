@@ -44,6 +44,7 @@
                          (same parameters, the password on standard input)
         -AdminHelper     for tests: the script a job runs instead of the administrator helper,
                          Invoke-AdminSteps.ps1, without asking for administrator rights
+        -PickerScript    for tests: a stand-in for the native file and folder dialogs
         -ScanScript      for tests: the script a scan runs instead of Measure-Backup.ps1
                          (same parameters)
         -SearchFolder    for tests: look for Backups in this folder (two folders deep) instead
@@ -69,6 +70,7 @@ param(
     [string]$BackupScript,
     [string]$AdminHelper,
     [string]$ScanScript,
+    [string]$PickerScript,
     [string]$SearchFolder,
     [string]$ProbeFile,
     [switch]$Resume,
@@ -93,14 +95,14 @@ $RestoreScript = Join-Path $scriptDir 'Restore-Backup.ps1'
 $ReadyScript = Join-Path $scriptDir 'Test-WipeReady.ps1'
 if (-not $RunOnceKey) { $RunOnceKey = $DefaultRunOnceKey }
 if (-not $ScanScript) { $ScanScript = Join-Path $scriptDir 'Measure-Backup.ps1' }
+if (-not $PickerScript) { $PickerScript = Join-Path $scriptDir 'lib\Picker.ps1' }
 $PagePath   = Join-Path $scriptDir 'ui\index.html'
 $HopoverDir = Get-HopoverHome
 $ServerFile = Join-Path $HopoverDir 'server.json'
 if (-not (Test-Path -LiteralPath $PagePath)) { throw "Missing $PagePath." }
 
 # ---------------------------------------------------------------------------
-# One Hopover per user: a named mutex says one is running, whether or not it answers just now (its
-# folder dialog may be open). A second start opens that one's page, and never touches its jobs.
+# One Hopover per user. A second start opens that one's page and never touches its jobs.
 # ---------------------------------------------------------------------------
 $mutexKey = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($Utf8.GetBytes($HopoverDir.ToLowerInvariant()))).Replace('-', '')
 $script:Mutex = New-Object System.Threading.Mutex($false, "Local\Hopover-$($mutexKey.Substring(0, 32))")
@@ -640,12 +642,8 @@ function Send-JobEvents($Ctx, [string]$Dir) {
     Send-Text $Ctx 200 'application/json; charset=utf-8' $json
 }
 
-# A folder chosen in Windows' own dialog, in front of the browser, or $null.
-function Get-PickedFolder([string]$Start) { Invoke-Picker 'folder' $Start }
-
 # A Backup chosen in Windows' own file dialog, whatever it's called, or $null.
-function Get-PickedFile([string]$Start) {
-    $path = Invoke-Picker 'file' $Start
+function Get-PickedFile([string]$Path) {
     if (-not $path) { return $null }
     $f = Get-Item -LiteralPath $path
     $split = $f.Name -match '\.001$'
@@ -654,17 +652,45 @@ function Get-PickedFile([string]$Start) {
     ConvertTo-BackupEntry ([pscustomobject]@{ Name = (Get-BackupName $path); Path = $f.FullName; Size = $size; Split = $split; Modified = $f.LastWriteTime })
 }
 
-# Runs lib\Picker.ps1's dialog (folder or file) in a Windows PowerShell of its own, since the
-# dialogs need a single-threaded apartment, starting at $Start: what it picked, or $null.
-function Invoke-Picker([string]$Kind, [string]$Start) {
-    $env:HOPOVER_PICK_START = $Start
+# One picker per server, independent of the running job. Only the caller gets its polling ID.
+$script:Picker = $null
+function Start-Picker($Ctx, [string]$Kind, [string]$Start) {
+    if ($script:Picker) { Send-Error $Ctx 409 'picker-busy'; return }
+    $child = Start-PickerProcess $PickerScript $Kind $Start
+    $script:Picker = @{
+        Id = [guid]::NewGuid().ToString('N'); Kind = $Kind; Child = $child
+        Idle = [Diagnostics.Stopwatch]::StartNew()
+    }
+    Send-Json $Ctx @{ pending = $script:Picker.Id } 202
+}
+
+function Close-Picker {
+    if (-not $script:Picker) { return }
+    $child = $script:Picker.Child
+    $script:Picker = $null
+    Close-JobProcess $child
+    $child.Process.Dispose()
+}
+
+function Send-PickerResult($Ctx, [string]$Id) {
+    $pick = $script:Picker
+    if (-not $pick -or $pick.Id -cne $Id) { Send-Error $Ctx 404 'picker-missing'; return }
+    $child = $pick.Child
+    if (-not $child.Process.HasExited -or -not $child.Out.IsCompleted) {
+        $pick.Idle.Restart()
+        Send-Json $Ctx @{ pending = $Id } 202
+        return
+    }
     try {
-        $exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $out = & $exe -NoProfile -STA -ExecutionPolicy Bypass -File (Join-Path $scriptDir 'lib\Picker.ps1') -Kind $Kind
-    } finally { Remove-Item Env:\HOPOVER_PICK_START -ErrorAction SilentlyContinue }
-    $path = (@($out) -join '').Trim()
-    if ($path) { return $path }
-    return $null
+        if ($child.Process.ExitCode -ne 0) { Send-Error $Ctx 500 'picker-failed'; return }
+        $selected = $child.Out.GetAwaiter().GetResult().Trim()
+        if ($pick.Kind -eq 'file') {
+            Send-Json $Ctx @{ backup = (Get-PickedFile $selected); picker = $true }
+        } else {
+            $folder = if ($selected -and (Test-Path -LiteralPath $selected -PathType Container)) { $selected }
+            Send-Json $Ctx @{ path = $folder; picker = $true }
+        }
+    } finally { Close-Picker }
 }
 
 # ---------------------------------------------------------------------------
@@ -703,6 +729,10 @@ function Invoke-Request($Ctx) {
         return
     }
 
+    if ($method -eq 'GET' -and $path -match '^/api/pickers/([^/]+)$') {
+        Send-PickerResult $Ctx $Matches[1]
+        return
+    }
     if ($path -match '^/api/jobs/([^/]+)/(events|stop)$') {
         $dir = Get-JobDir $Matches[1]
         $action = $Matches[2]
@@ -735,11 +765,11 @@ function Invoke-Request($Ctx) {
         }
         'POST /api/backup' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-BackupJob $Ctx $body } }
         'POST /api/scan' { Start-ScanJob $Ctx }
-        'POST /api/pick-folder' { Send-Json $Ctx @{ path = (Get-PickedFolder ([string]$body.start)); picker = $true } }
+        'POST /api/pick-folder' { Start-Picker $Ctx 'folder' ([string]$body.start) }
         'GET /api/backups' { Send-Json $Ctx @{ backups = @(Get-FoundBackups) } }
         'GET /api/destinations' { Send-Json $Ctx @{ places = @(Get-HopoverSavePlaces) } }
         # picker: Windows always has its file dialog (the Linux server may have none, and says so).
-        'POST /api/pick-file' { Send-Json $Ctx @{ backup = (Get-PickedFile ([string]$body.start)); picker = $true } }
+        'POST /api/pick-file' { Start-Picker $Ctx 'file' ([string]$body.start) }
         'POST /api/restore' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-RestoreJob $Ctx $body } }
         'POST /api/restore/open' { if ($null -eq $body) { Send-Error $Ctx 400 'not-json' } else { Start-OpenJob $Ctx $body } }
         'POST /api/restore/finish' { Complete-HopoverRestore $Ctx }
@@ -774,7 +804,10 @@ Write-Host "Hopover: $url" -ForegroundColor Cyan
 Write-Host 'Leave this window open while Hopover works. Closing it stops Hopover, and anything it is doing.'
 if (-not $NoBrowser) { Start-Process "$url#token=$Token" }
 try {
-    Invoke-LocalServer $server.Listener { param($ctx) Invoke-Request $ctx } { $true }
+    Invoke-LocalServer $server.Listener { param($ctx) Invoke-Request $ctx } { $true } {
+        if ($script:Picker -and $script:Picker.Idle.Elapsed.TotalSeconds -ge 120) { Close-Picker }
+    }
 } finally {
+    Close-Picker
     Remove-Item -LiteralPath $ServerFile -Force -ErrorAction SilentlyContinue
 }

@@ -147,7 +147,10 @@ try {
         if ($start) { $dialog.InitialDirectory = $start }
         $path = if ($dialog.ShowDialog($owner) -eq 'OK') { $dialog.FileName } else { $null }
     }
-    if ($path) { [Console]::Out.Write($path) }
+    if ($path) {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        [Console]::Out.Write($path)
+    }
 } finally {
     $owner.Close()
 }

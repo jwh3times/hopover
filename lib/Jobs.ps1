@@ -433,8 +433,22 @@ function Stop-HeldAdminSteps($Helper) { if ($Helper -and $Helper.Signals) { [IO.
 # going to $LogFile as well as this window once it ends. Returns the running step: Wait-StepProcess
 # waits for it.
 function Start-StepProcess([string]$ScriptPath, [string[]]$Arguments, [string]$LogFile) {
-    Initialize-JobObjectType
     $psi = New-ScriptStartInfo $ScriptPath $Arguments
+    Start-CapturedProcess $psi $LogFile
+}
+
+# The native picker needs an STA in Windows PowerShell even when the server uses PowerShell 7.
+function Start-PickerProcess([string]$ScriptPath, [string]$Kind, [string]$Start) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $psi.Arguments = Join-ProcessArguments @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath, '-Kind', $Kind)
+    $psi.EnvironmentVariables['HOPOVER_PICK_START'] = $Start
+    Start-CapturedProcess $psi
+}
+
+# Drain both pipes while the child runs. Closing the server closes the job handle too.
+function Start-CapturedProcess($psi, [string]$LogFile) {
+    Initialize-JobObjectType
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
@@ -442,9 +456,15 @@ function Start-StepProcess([string]$ScriptPath, [string[]]$Arguments, [string]$L
     $psi.StandardOutputEncoding = $Utf8
     $psi.StandardErrorEncoding = $Utf8
     $handle = [Hopover.JobObject]::Create()
-    $p = [System.Diagnostics.Process]::Start($psi)
-    try { [Hopover.JobObject]::Assign($handle, $p.Handle) }
-    catch { try { $p.Kill() } catch { }; [Hopover.JobObject]::Close($handle); throw }
+    $p = $null
+    try {
+        $p = [System.Diagnostics.Process]::Start($psi)
+        [Hopover.JobObject]::Assign($handle, $p.Handle)
+    } catch {
+        if ($p) { try { $p.Kill() } catch { }; $p.Dispose() }
+        [Hopover.JobObject]::Close($handle)
+        throw
+    }
     [pscustomobject]@{ Process = $p; Handle = $handle; Out = $p.StandardOutput.ReadToEndAsync(); Err = $p.StandardError.ReadToEndAsync(); Log = $LogFile }
 }
 

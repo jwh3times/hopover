@@ -1097,6 +1097,11 @@ class ServerOwnTests(ServerTest):
         (bin_dir / "zenity").write_text(
             "#!/bin/sh\n"
             f'case "$(cat {mode})" in\n'
+            f"  hold) touch '{profile.dir}/opened'\n"
+            "    for i in $(seq 1 400); do\n"
+            f"      [ -f '{profile.dir}/release' ] && exit 1\n"
+            "      sleep .05\n"
+            "    done; exit 2 ;;\n"
             f"  choose) echo '{profile.backups / 'old' / 'renamed.7z'}' ;;\n"
             "  cancel) exit 1 ;;\n"
             "  *) echo 'cannot open display' >&2; exit 255 ;;\n"
@@ -1106,6 +1111,69 @@ class ServerOwnTests(ServerTest):
         os.chmod(bin_dir / "zenity", 0o755)
         profile.env["PATH"] = f"{bin_dir}:{profile.env['PATH']}"
         return mode
+
+    def poll_picker(self, server, response):
+        self.assertEqual(response.status, 202)
+        path = "/api/pickers/" + response.json["pending"]
+        deadline = time.monotonic() + 10
+        while response.status == 202 and time.monotonic() < deadline:
+            time.sleep(0.05)
+            response = self.api(server, "GET", path)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(self.api(server, "GET", path).status, 404)
+        return response
+
+    def test_picker_expires_after_two_idle_minutes_or_at_shutdown(self):
+        import hopover_server
+
+        profile = self.new_profile()
+        self.with_stand_in_zenity(profile).write_text("hold", encoding="utf-8")
+        server = hopover_server.Hopover()
+        self.addCleanup(server.stop_all)
+        for shutdown in (False, True):
+            with unittest.mock.patch.dict(os.environ, {"PATH": profile.env["PATH"]}):
+                picker = hopover_server.Picker("zenity", str(profile.dir), "path")
+            server.picker = picker
+            if shutdown:
+                server.stop_all()
+            else:
+                with unittest.mock.patch.object(
+                    time, "monotonic", return_value=picker.last_poll + 119
+                ):
+                    server.expire_picker()
+                self.assertIsNone(picker.proc.poll())
+                with unittest.mock.patch.object(
+                    time, "monotonic", return_value=picker.last_poll + 120
+                ):
+                    server.expire_picker()
+            self.assertIsNone(server.picker)
+            self.assertIsNotNone(picker.proc.poll())
+
+    def test_picker_allows_state_job_events_and_stop_while_open(self):
+        profile = self.new_profile()
+        self.with_stand_in_zenity(profile).write_text("hold", encoding="utf-8")
+        profile.env["DISPLAY"] = ":99"
+        server = self.start_server(profile, waits=True)
+        pick = self.api(server, "POST", "/api/pick-file", {})
+        self.assertEqual(pick.status, 202)
+        poll = "/api/pickers/" + pick.json["pending"]
+        deadline = time.monotonic() + 10
+        opened = profile.dir / "opened"
+        while not opened.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(opened.exists())
+        self.assertEqual(self.api(server, "GET", poll, token=False).status, 403)
+        self.assertEqual(self.api(server, "GET", "/api/pickers/other").status, 404)
+        self.assertEqual(self.api(server, "POST", "/api/pick-folder", {}).status, 409)
+        self.assertEqual(self.api(server, "GET", "/api/state").status, 200)
+        job = self.start_waiting_restore(server)
+        events = self.api(server, "GET", f"/api/jobs/{job}/events?since=0")
+        self.assertTrue(any(e["type"] == "step-started" for e in events.json["events"]))
+        stopped = self.api(server, "POST", f"/api/jobs/{job}/stop", {"confirm": True})
+        self.assertEqual(stopped.json["job"]["status"], "stopped")
+        self.assertEqual(self.api(server, "GET", poll).status, 202)
+        (profile.dir / "release").touch()
+        self.assertEqual(self.poll_picker(server, pick).json, {"picker": True, "backup": None})
 
     def test_browses_the_folders_without_a_display_though_zenity_is_installed(self):
         profile = self.new_profile()
@@ -1120,6 +1188,7 @@ class ServerOwnTests(ServerTest):
         profile.env["WAYLAND_DISPLAY"] = "wayland-0"
         server = self.start_server(profile)
         r = self.api(server, "POST", "/api/pick-file", {"start": str(profile.backups)})
+        r = self.poll_picker(server, r)
         chosen = str(profile.backups / "old" / "renamed.7z")
         self.assertEqual(
             (r.json["backup"] and r.json["backup"]["path"], r.json["picker"]), (chosen, True)
@@ -1145,6 +1214,7 @@ class ServerOwnTests(ServerTest):
         for m in ("choose", "cancel", "fails"):
             mode.write_text(m, encoding="utf-8")
             r = self.api(server, "POST", "/api/pick-file", {"start": str(profile.backups)})
+            r = self.poll_picker(server, r)
             answers[m] = (r.json["backup"] and r.json["backup"]["path"], r.json["picker"])
         self.assertEqual(
             answers,

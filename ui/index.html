@@ -706,6 +706,9 @@ const MSG = {
     (d.kind === 'backup' ? (d.path ? ' ' + t('backup-kept', d) : ' No Backup was made, unless it had finished packing it.') : ''),
   // the API's refusals
   'job-running': () => 'Hopover is already doing something. Wait for it to finish, or stop it first.',
+  'picker-busy': () => 'A dialog is already open. Finish choosing there first.',
+  'picker-missing': () => 'The dialog has expired. Choose again.',
+  'picker-failed': () => 'The dialog could not open. Try again.',
   'name-missing': () => 'Give the Backup a name.',
   'name-invalid': () => 'A Backup\'s name can\'t contain any of \\ / : * ? " < > |, or start or end with a dot.',
   'destination-missing': () => 'Choose where to save the Backup.',
@@ -1279,8 +1282,20 @@ function browseFolders(start, pick, folder) {
 }
 
 // Restore and Check I'm ready both fall back to the page's browser without a desktop dialog.
-async function chooseBackup(start, pick) {
-  const r = await (await api('/api/pick-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start }) })).json();
+// Poll only while the original control is on the page. The server expires abandoned dialogs.
+async function nativePicker(kind, start, button) {
+  let r = await (await api('/api/pick-' + kind, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start }) })).json();
+  while (r.pending) {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    if (!button.isConnected) return null;
+    r = await (await api('/api/pickers/' + encodeURIComponent(r.pending))).json();
+  }
+  return button.isConnected ? r : null;
+}
+
+async function chooseBackup(start, button, pick) {
+  const r = await nativePicker('file', start, button);
+  if (!r) return;
   if (r.backup) pick(r.backup);
   else if (r.picker === false) browseFolders(start, pick);
 }
@@ -1315,7 +1330,7 @@ function renderRestoreForm(chosen, problem) {
     choose.disabled = true;
     try {
       const start = picked ? picked.path.replace(/[\\/][^\\/]*$/, '') : '';
-      await chooseBackup(start, b => { picked = b; draw(); });
+      await chooseBackup(start, choose, b => { picked = b; draw(); });
     } catch (e) { say(e.message); }
     finally { choose.disabled = false; }
   } }, 'Choose file…');
@@ -1460,7 +1475,7 @@ function renderReady(job) {
     choose.disabled = true;
     try {
       const start = picked.length ? picked[0].replace(/[\\/][^\\/]*$/, '') : '';
-      await chooseBackup(start, b => {
+      await chooseBackup(start, choose, b => {
         if (!found.some(f => samePath(f.path, b.path))) found.unshift(b);
         if (!isPicked(b.path)) picked.push(b.path);
         drawList();
@@ -1679,7 +1694,9 @@ function renderBackupForm(values) {
     const b = el('button', { class: 'btn', onclick: async () => {
       b.disabled = true;
       try {
-        const r = await (await api('/api/pick-folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: input.value }) })).json();
+        const start = input.value;
+        const r = await nativePicker('folder', start, b);
+        if (!r || input.value !== start) return;
         if (r.path) input.value = r.path;
         else if (r.picker === false) browseFolders(input.value, null, p => { input.value = p; });
       }
