@@ -14,6 +14,13 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.37.10] - 2026-12-31
+
+### Changed
+
+- The Windows test guide now explains how to rerun checks from PowerShell when a child
+  job cannot find `Get-FileHash` and how to recognize a genuine SHA-256 mismatch.
+
 ## [0.37.9] - 2026-12-31
 
 ### Changed
