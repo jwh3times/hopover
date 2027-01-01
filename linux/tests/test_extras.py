@@ -150,6 +150,26 @@ class YourFiles(unittest.TestCase):
         self.assertFalse(child["LeftOut"])
         self.assertEqual(child["Bytes"], 5)
 
+    def test_firefox_profiles_stay_private_when_browser_capture_is_off(self):
+        m = Machine(self)
+        ini = m.home / ".config/mozilla/firefox/profiles.ini"
+        ini.parent.mkdir(parents=True)
+        roots = [m.home / "Documents", m.dev / "Work"]
+        for root in roots:
+            (root / "profile").mkdir(parents=True)
+            (root / "profile/cookies.sqlite").write_bytes(b"private")
+            (root / "letter").write_bytes(b"keep")
+        ini.write_text(
+            "".join(
+                f"[Profile{i}]\nName=Work\nIsRelative=0\nPath={root / 'profile'}\n"
+                for i, root in enumerate(roots)
+            ),
+            encoding="utf-8",
+        )
+        m.backup(only=["files-*", "dev-*"])
+        self.assertEqual(m.zipped("files-documents"), ["letter"])
+        self.assertEqual(m.zipped("dev-folder-work"), ["Work/letter"])
+
     def test_custom_xdg_profiles_and_keyrings_stay_out_of_documents(self):
         m = Machine(self)
         docs = m.home / "Documents"

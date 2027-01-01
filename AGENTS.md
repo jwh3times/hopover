@@ -38,6 +38,8 @@ The Ready check on Linux runs `linux/ready.py` from the terminal or as the page'
 
 Linux Back up uses `linux/browsers.py` to find Chrome, Edge and Firefox profiles and write the same `browsers.zip` and profile fields as `lib/Browsers.ps1`. Keep the capture limited to bookmarks and extension lists. `linux/export_settings.py` lists CUPS queues in `windows/printers.json` with their transport type, never device URIs. `linux/tests/test_scan.py` and `linux/tests/test_backup_job.py` exercise both with scratch profiles and a stand-in for `lpstat`.
 
+Keep Firefox discovery in the same order for the scan and Back up. In `linux/browsers.py`, `profiles` yields each resolved Firefox directory once and checks the XDG location last. Order matters because `capture` numbers repeated names and the plan uses those keys to remember exclusions.
+
 ## The private companion at `data\`
 
 A user's exports and `config.json` live in `data\`, which is usually a separate private git repository checked out there. This repo ignores the whole folder and must work when it's absent.
