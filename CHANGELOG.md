@@ -14,6 +14,13 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.37.14] - 2027-01-01
+
+### Fixed
+
+- On Linux, Back up now finds Firefox profiles in the current configuration folder as well as
+  the older location. If both point to the same profile, Customize lists it once (#236).
+
 ## [0.37.13] - 2027-01-01
 
 ### Fixed
