@@ -95,6 +95,7 @@ BeforeAll {
         if ($ProbeFile) { $arguments += @('-ProbeFile', """$ProbeFile""") }
         if ($RestartAfter) { $arguments += @('-RestartAfter', $RestartAfter) }
         if ($Resume) { $arguments += '-Resume' }
+        $arguments += @('-PickerScript', """$(Join-Path $PSScriptRoot 'fixtures\Stub-Picker.ps1')""")
         $p = Invoke-AsUser $Where { Start-Process -FilePath $Shell -ArgumentList $arguments -WindowStyle Hidden -PassThru } $Mode $HelperMode
         $file = Join-Path $Where.AppData 'Hopover\server.json'
         $deadline = (Get-Date).AddSeconds(60)
@@ -259,6 +260,25 @@ BeforeAll {
         $m = (Read-BackupManifest -Path $File -Password $BackupPassword -SevenZip $SevenZip).Manifest
         $m.PSObject.Properties.Remove('created')
         $m
+    }
+
+    function Wait-OpenPicker($Where) {
+        $opened = Join-Path $Where.Out 'opened'
+        $deadline = (Get-Date).AddSeconds(10)
+        while (-not (Test-Path $opened) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50 }
+        $opened | Should -Exist
+        Get-Process -Id ([int][IO.File]::ReadAllText($opened))
+    }
+
+    function Wait-PickerResult($Server, $Poll) {
+        $deadline = (Get-Date).AddSeconds(10)
+        do {
+            Start-Sleep -Milliseconds 50
+            $result = Invoke-Api $Server 'GET' $Poll
+        } while ($result.Status -eq 202 -and (Get-Date) -lt $deadline)
+        $result.Status | Should -Be 200
+        (Invoke-Api $Server 'GET' $Poll).Status | Should -Be 404
+        $result.Json
     }
 
     function Wait-HopoverJob($Server, [string]$Id, [scriptblock]$Until) {
@@ -480,6 +500,53 @@ Describe 'Server startup' {
 Describe 'Hopover.ps1 jobs' {
     BeforeEach { $server = $null }
     AfterEach { Stop-Server $server }
+
+    It 'closes a held file picker when the server exits' {
+        $where = New-Profile
+        $server = Start-Server $where
+        (Invoke-Api $server 'POST' '/api/pick-file' @{ start = $where.Out }).Status | Should -Be 202
+        $child = Wait-OpenPicker $where
+        $child.HasExited | Should -BeFalse
+        Stop-Server $server
+        $child.WaitForExit(5000) | Should -BeTrue
+    }
+
+    It 'serves state, job events and Stop while the folder picker stays open' {
+        $where = New-Profile
+        $server = Start-Server $where 'waits'
+        $pick = Invoke-Api $server 'POST' '/api/pick-folder' @{ start = $where.Out }
+        $pick.Status | Should -Be 202
+        $poll = "/api/pickers/$($pick.Json.pending)"
+        [void](Wait-OpenPicker $where)
+        (Invoke-Api $server 'GET' $poll $null $false).Status | Should -Be 403
+        (Invoke-Api $server 'GET' '/api/pickers/other').Status | Should -Be 404
+        (Invoke-Api $server 'POST' '/api/pick-file' @{}).Status | Should -Be 409
+        (Invoke-Api $server 'GET' '/api/state').Status | Should -Be 200
+        $id = Start-Backup $server 'Waiting PC'
+        [void](Wait-HopoverJob $server $id { param($r) @($r.events | Where-Object { $_.type -eq 'step-started' }).Count })
+        (Invoke-Api $server 'POST' "/api/jobs/$id/stop" @{ confirm = $true }).Json.job.status | Should -Be 'stopped'
+        (Invoke-Api $server 'GET' $poll).Status | Should -Be 202
+        New-Item -ItemType File -Path (Join-Path $where.Out 'release') | Out-Null
+        (Wait-PickerResult $server $poll).path | Should -Be $where.Out
+    }
+
+    It 'clears the file picker after cancellation and returns a Backup on retry' {
+        $where = New-Profile
+        $server = Start-Server $where
+        $old = Join-Path $where.Backups 'old'
+        foreach ($folder in $where.Out, $old) {
+            New-Item -ItemType File -Path (Join-Path $folder 'release') | Out-Null
+        }
+        $first = Invoke-Api $server 'POST' '/api/pick-file' @{ start = $where.Out }
+        $poll = "/api/pickers/$($first.Json.pending)"
+        $cancel = Wait-PickerResult $server $poll
+        $cancel.picker | Should -BeTrue
+        $cancel.backup | Should -BeNullOrEmpty
+        $next = Invoke-Api $server 'POST' '/api/pick-file' @{ start = $old }
+        (Invoke-Api $server 'GET' $poll).Status | Should -Be 404
+        $picked = Wait-PickerResult $server "/api/pickers/$($next.Json.pending)"
+        $picked.backup.path | Should -Be (Join-Path $old 'renamed.7z')
+    }
 
     It 'reports a split Backup name collision in either folder before starting a job' {
         $where = New-Profile

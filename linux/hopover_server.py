@@ -232,13 +232,7 @@ def file_dialog():
     return next((d for d in ("zenity", "kdialog") if shutil.which(d)), None)
 
 
-def picked_file(start):
-    """A Backup chosen in the desktop's file dialog: (its entry, or None when it was cancelled;
-    whether there was a dialog to show)."""
-    dialog = file_dialog()
-    if not dialog:
-        return None, False
-    start = start if start and os.path.isdir(start) else os.path.expanduser("~")
+def file_command(dialog, start):
     if dialog == "zenity":
         cmd = ["zenity", "--file-selection", "--title=Choose a Backup"]
         cmd += [f"--filename={start.rstrip('/')}/"]
@@ -249,37 +243,56 @@ def picked_file(start):
         cmd += [
             "Hopover Backups (*.hopover.7z *.hopover.7z.001)\n7-Zip files (*.7z *.7z.001)\nAll files (*)"
         ]
-    r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    # Both end 1 when cancelled; anything else is a dialog that couldn't be shown, so the page
-    # browses the folders itself instead.
-    if r.returncode not in (0, 1):
-        return None, False
-    path = r.stdout.strip()
-    if r.returncode != 0 or not path or not os.path.isfile(path):
-        return None, True
-    return file_entry(path), True
+    return cmd
 
 
-def picked_folder(start):
-    """A folder chosen in the desktop's folder dialog, for Back up's Choose...: (its path, or None
-    when it was cancelled; whether there was a dialog to show)."""
-    dialog = file_dialog()
-    if not dialog:
-        return None, False
-    start = start if start and os.path.isdir(start) else os.path.expanduser("~")
+def folder_command(dialog, start):
     title = "Choose where to save the Backup"
     if dialog == "zenity":
         cmd = ["zenity", "--file-selection", "--directory", f"--title={title}"]
         cmd += [f"--filename={start.rstrip('/')}/"]
     else:
         cmd = ["kdialog", "--title", title, "--getexistingdirectory", start]
-    r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    if r.returncode not in (0, 1):
-        return None, False
-    path = r.stdout.strip()
-    if r.returncode != 0 or not path or not os.path.isdir(path):
-        return None, True
-    return path, True
+    return cmd
+
+
+class Picker:
+    """One native dialog per server. Only its initiating page knows the polling ID."""
+
+    def __init__(self, dialog, start, key):
+        self.key = key
+        self.id = secrets.token_hex(16)
+        self.last_poll = time.monotonic()
+        start = start if start and os.path.isdir(start) else os.path.expanduser("~")
+        command = file_command if key == "backup" else folder_command
+        self.proc = subprocess.Popen(
+            command(dialog, start),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            preexec_fn=_die_with_parent,
+        )
+
+    def close(self):
+        if self.proc.poll() is None:
+            # An abandoned picker must not hold up the request loop during cleanup.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(self.proc.pid, signal.SIGKILL)
+            self.proc.wait()
+        self.proc.stdout.close()
+
+    def result(self):
+        # Exit 1 means Cancel. Other failures use the page's own folder browser.
+        code = self.proc.returncode
+        value = None
+        if code == 0:
+            # A desktop helper might keep the pipe open after the dialog exits.
+            os.set_blocking(self.proc.stdout.fileno(), False)
+            path = os.fsdecode(self.proc.stdout.read() or b"").removesuffix("\n")
+            if self.key == "backup" and os.path.isfile(path):
+                value = file_entry(path)
+            elif self.key == "path" and os.path.isdir(path):
+                value = path
+        return {"picker": code in (0, 1), self.key: value}
 
 
 def browse(text):
@@ -385,12 +398,43 @@ class Hopover:
         probe_file=None,
     ):
         self.token = secrets.token_hex(16)
+        self.picker = None
         self.running = {}  # job id -> the Popen of a job this server started
         self.search_folder = search_folder
         self.restore_script = restore_script
         self.backup_script = backup_script
         self.scan_script = scan_script
         self.probe_file = probe_file
+
+    def expire_picker(self):
+        if self.picker and time.monotonic() - self.picker.last_poll >= 120:
+            self.picker.close()
+            self.picker = None
+
+    def start_picker(self, req, key, body):
+        if self.picker:
+            return req.send_error_code(409, "picker-busy")
+        dialog = file_dialog()
+        if dialog:
+            start = str(body.get("start") or "") if isinstance(body, dict) else ""
+            with contextlib.suppress(OSError):  # Fall back to the page browser on launch failure.
+                self.picker = Picker(dialog, start, key)
+        if not self.picker:
+            return req.send_json({"picker": False, key: None})
+        return req.send_json({"pending": self.picker.id}, 202)
+
+    def poll_picker(self, req, picker_id):
+        picker = self.picker
+        if not picker or picker.id != picker_id:
+            return req.send_error_code(404, "picker-missing")
+        if picker.proc.poll() is None:
+            picker.last_poll = time.monotonic()
+            return req.send_json({"pending": picker.id}, 202)
+        self.picker = None
+        try:
+            return req.send_json(picker.result())
+        finally:
+            picker.close()
 
     # ---------------------------------------------------------------- jobs
     def sync_job(self, folder):
@@ -701,6 +745,9 @@ class Hopover:
 
     def stop_all(self):
         """Ends every job this server started, as closing its terminal does."""
+        if self.picker:
+            self.picker.close()
+            self.picker = None
         for job_id, proc in list(self.running.items()):
             stop_process(proc)
             folder = jobs.job_dir(job_id)
@@ -975,15 +1022,11 @@ class Hopover:
 
             return req.send_json({"places": probe.save_places(quick, home, marked=marked)})
         if route == "POST /api/pick-file":
-            start = str(body.get("start") or "") if isinstance(body, dict) else ""
-            entry, shown = picked_file(start)
-            # picker false: no dialog to show here, so the page browses the folders itself.
-            return req.send_json({"backup": entry, "picker": shown})
+            return self.start_picker(req, "backup", body)
         if route == "POST /api/pick-folder":
-            start = str(body.get("start") or "") if isinstance(body, dict) else ""
-            path, shown = picked_folder(start)
-            # picker false: no dialog to show here, so the page browses the folders itself.
-            return req.send_json({"path": path, "picker": shown})
+            return self.start_picker(req, "path", body)
+        if route.startswith("GET /api/pickers/"):
+            return self.poll_picker(req, path.removeprefix("/api/pickers/"))
         if route == "GET /api/browse":
             listing, problem = browse((parse_qs(url.query).get("path") or [""])[0])
             if problem:
@@ -1130,8 +1173,7 @@ def main(argv=None):
 
     home = jobs.ensure_home()
     record = home / "server.json"
-    # One Hopover per user: a lock says one is running, whether or not it answers just now (its
-    # file dialog may be open). A second start opens that one's page, and never touches its jobs.
+    # One Hopover per user. A second start opens that one's page and never touches its jobs.
     import fcntl  # here, so the rest of this module (its search places) imports on any OS
 
     lock = open(home / "server.lock", "a")  # noqa: SIM115 - held for the server's life
@@ -1169,6 +1211,7 @@ def main(argv=None):
     hopover.close_interrupted_jobs()
     server = listen(args.port)
     server.RequestHandlerClass = make_handler(hopover)
+    server.service_actions = hopover.expire_picker
     port = server.server_address[1]
     url = f"http://127.0.0.1:{port}/"
     fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

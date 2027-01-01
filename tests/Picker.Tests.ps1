@@ -1,6 +1,6 @@
 # Pester 6 tests for lib\Picker.ps1, Windows' own dialogs behind Back up's Choose... and Restore's
 # Choose file...: each has its title, prints the whole path picked, and prints nothing when cancelled,
-# and Hopover.ps1's Get-PickedFolder and Get-PickedFile each open the right one.
+# using the server's own background launcher for both dialogs.
 #
 # They open real dialogs on the desktop, so they run only when HOPOVER_DESKTOP_TESTS is 1:
 #
@@ -17,19 +17,16 @@ Describe 'lib\Picker.ps1' -Skip:(-not $desktop) {
     BeforeAll {
         $root = Split-Path -Parent $PSScriptRoot
         $picker = Join-Path $root 'lib\Picker.ps1'
-        $exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        . (Join-Path $root 'lib\Common.ps1')
+        . (Join-Path $root 'lib\Jobs.ps1')
         Add-Type -Path (Join-Path $root 'tests\fixtures\PickerDesktop.cs')
 
-        # Starts the picker, as Invoke-Picker in Hopover.ps1 does, and waits for its dialog.
+        # Wait for the window while the launcher drains the child's output.
         function Open-Picker([string]$Kind, [string]$Start) {
-            $info = New-Object System.Diagnostics.ProcessStartInfo -Property @{
-                FileName = $exe; UseShellExecute = $false; RedirectStandardOutput = $true; CreateNoWindow = $true
-                Arguments = "-NoProfile -STA -ExecutionPolicy Bypass -File `"$picker`" -Kind $Kind"
-            }
-            $info.EnvironmentVariables['HOPOVER_PICK_START'] = $Start
-            $process = [System.Diagnostics.Process]::Start($info)
-            $script:started += @($process)
-            $out = $process.StandardOutput.ReadToEndAsync()
+            $child = Start-PickerProcess $picker $Kind $Start
+            $script:started += @($child)
+            $process = $child.Process
+            $out = $child.Out
             $dialog = [IntPtr]::Zero
             $deadline = (Get-Date).AddSeconds(30)
             while ($dialog -eq [IntPtr]::Zero) {
@@ -71,11 +68,6 @@ Describe 'lib\Picker.ps1' -Skip:(-not $desktop) {
             $Opened.Output.Result
         }
 
-        # Hopover.ps1's own picker functions, which the page's pick-folder and pick-file run.
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'Hopover.ps1'), [ref]$null, [ref]$null)
-        $functions = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Invoke-Picker', 'Get-PickedFolder', 'Get-PickedFile' }, $true)
-        $hopoverPickers = "`$scriptDir = '$($root -replace "'", "''")'`n" + ((@($functions) | ForEach-Object { $_.Extent.Text }) -join "`n")
-
         $start = Join-Path $TestDrive 'My Backups'
         New-Item -ItemType Directory -Path $start | Out-Null
         $backup = Join-Path $start 'Old PC 2026-11-30.hopover.7z'
@@ -85,7 +77,10 @@ Describe 'lib\Picker.ps1' -Skip:(-not $desktop) {
     BeforeEach { $script:started = @() }
 
     AfterEach {
-        foreach ($p in $script:started) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
+        foreach ($child in $script:started) {
+            Close-JobProcess $child
+            $child.Process.Dispose()
+        }
     }
 
     It 'titles the <kind> dialog "<title>", and Cancel picks nothing' -ForEach @(
@@ -105,33 +100,5 @@ Describe 'lib\Picker.ps1' -Skip:(-not $desktop) {
     It 'prints the whole path of the Backup picked' {
         $opened = Open-Picker 'file' $start
         Close-Picker $opened $backup | Should -BeExactly $backup
-    }
-
-    It 'opens "<title>" from Hopover.ps1''s <name>, which returns nothing when cancelled' -ForEach @(
-        @{ name = 'Get-PickedFolder'; title = 'Where to save the Backup' }
-        @{ name = 'Get-PickedFile'; title = 'Choose the Backup to restore' }
-    ) {
-        $ps = [PowerShell]::Create()
-        try {
-            [void]$ps.AddScript($hopoverPickers + "`n$name `$args[0]").AddArgument($start)
-            $async = $ps.BeginInvoke()
-            # Invoke-Picker's Windows PowerShell, a child of this one.
-            $dialog = [IntPtr]::Zero
-            $deadline = (Get-Date).AddSeconds(30)
-            while ($dialog -eq [IntPtr]::Zero) {
-                if ((Get-Date) -gt $deadline -or $async.IsCompleted) { throw "$name opened no dialog." }
-                Start-Sleep -Milliseconds 200
-                foreach ($child in @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $PID")) {
-                    $found = [PickerDesktop]::FindDialog([uint32]$child.ProcessId)
-                    if ($found -ne [IntPtr]::Zero) { $dialog = $found; $process = Get-Process -Id $child.ProcessId; $script:started += @($process) }
-                }
-            }
-            [PickerDesktop]::TextOf($dialog) | Should -BeExactly $title
-            Close-Dialog $process { [void][PickerDesktop]::Cancel($dialog) }
-            $async.AsyncWaitHandle.WaitOne(20000) | Should -BeTrue -Because "$name returns once its dialog closes"
-            @($ps.EndInvoke($async) | Where-Object { $null -ne $_ }) | Should -BeNullOrEmpty
-        } finally {
-            $ps.Dispose()
-        }
     }
 }

@@ -206,6 +206,41 @@ async function flow(name, body) {
   }
 }
 
+test('Choose polls only its own picker and keeps the folder on cancel or failure', { skip, timeout: 120000 }, () => flow('picker', async () => {
+  await home();
+  await click('Back up');
+  await until('the suggested places', `document.querySelectorAll('.places button').length > 0`);
+  const field = `document.querySelector('input[aria-label="Where to save it"]')`;
+  await js(`(() => {
+    const original = window.fetch;
+    window.polls = 0;
+    window.starts = [];
+    window.fetch = async (url, options) => {
+      if (url === '/api/pick-folder') {
+        starts.push(JSON.parse(options.body).start);
+        return Response.json({pending:'folder-' + starts.length}, {status:202});
+      }
+      if (url === '/api/pickers/folder-' + starts.length && options.headers['X-Token']) {
+        polls++;
+        if (polls === 1) return Response.json({pending:'folder-1'}, {status:202});
+        if (polls === 4) return Response.json({error:'picker-missing'}, {status:404});
+        return Response.json({picker:true, path:polls === 3 ? null : 'selected-' + polls});
+      }
+      return original(url, options);
+    };
+  })()`);
+  for (const n of [2, 3, 4, 5]) {
+    await click('Choose…');
+    await until('picker finishes and allows retry', `window.polls === ${n} && [...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Choose…' && !b.disabled && b.offsetParent)`, 5000);
+    assert.equal(await js(`${field}.value`), n === 5 ? 'selected-5' : 'selected-2');
+  }
+  assert.deepEqual(await js('window.starts.slice(1)'), ['selected-2', 'selected-2', 'selected-2']);
+    await click('Choose…');
+    await js(`${field}.value = 'typed while choosing'`);
+    await until('the late choice arrives', 'window.polls === 6', 5000);
+    assert.equal(await js(`${field}.value`), 'typed while choosing');
+}));
+
 test('Back up lists the suggested places in order, and a copy gets a field of its own', { skip, timeout: 240000 }, () => flow('back-up', async () => {
   await home();
   await click('Back up');

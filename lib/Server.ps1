@@ -52,12 +52,15 @@ function Start-LocalListener([int]$Port) {
 }
 
 # Serves requests one at a time until $KeepRunning says stop. $OnRequest gets each context.
-function Invoke-LocalServer($Listener, [scriptblock]$OnRequest, [scriptblock]$KeepRunning) {
+function Invoke-LocalServer($Listener, [scriptblock]$OnRequest, [scriptblock]$KeepRunning, [scriptblock]$OnTick) {
     try {
         while ((& $KeepRunning) -and $Listener.IsListening) {
             $task = $Listener.GetContextAsync()
             # Short waits keep Ctrl+C working; a blocking GetContext() ignores it.
-            while (-not $task.AsyncWaitHandle.WaitOne(300)) { }
+            do {
+                $received = $task.AsyncWaitHandle.WaitOne(300)
+                if ($OnTick) { & $OnTick }
+            } until ($received)
             $ctx = $task.GetAwaiter().GetResult()
             try { & $OnRequest $ctx | Out-Null }
             catch {

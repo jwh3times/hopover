@@ -26,6 +26,8 @@
       "name": "refuses an API request without this run's token",
       "steps": [
         { "request": { "method": "GET", "path": "/api/state", "token": false }, "expect": { "status": 403 } },
+        { "request": { "method": "GET", "path": "/api/pickers/unknown", "token": false }, "expect": { "status": 403 } },
+        { "request": { "method": "GET", "path": "/api/pickers/unknown" }, "expect": { "status": 404, "json": { "error": "picker-missing" } } },
         { "request": { "method": "POST", "path": "/api/backup", "token": false, "body": { "name": "Test PC", "password": "correct horse battery", "passwordAgain": "correct horse battery", "destination": "{destination}" } }, "expect": { "status": 403 } }
       ]
     },
