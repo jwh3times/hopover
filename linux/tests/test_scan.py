@@ -18,6 +18,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import browsers  # noqa: E402
 import export_settings  # noqa: E402
 import jobs  # noqa: E402
 import plan  # noqa: E402
@@ -82,6 +83,57 @@ class Machine:
 
 
 class Scans(unittest.TestCase):
+    def test_firefox_uses_the_configuration_directory_of_the_scanned_home(self):
+        m = Machine(self)
+        custom = m.root / "custom"
+        for base in (m.home / ".config", custom):
+            root = base / "mozilla/firefox"
+            m.write(root / "profiles.ini", "[Profile0]\nName=Work\nIsRelative=1\nPath=work\n")
+            (root / "work").mkdir()
+
+        def check(expected):
+            errors = []
+            found = list(browsers.profiles(m.home, errors))
+            self.assertEqual(
+                found,
+                [browsers.Profile("firefox", "Work", expected / "mozilla/firefox/work", "Native")],
+            )
+            self.assertEqual(errors, [])
+
+        with mock.patch.dict(os.environ, XDG_CONFIG_HOME=str(custom)):
+            check(m.home / ".config")  # A supplied home ignores the caller's configuration.
+            with mock.patch.object(Path, "home", return_value=m.home):
+                check(custom)
+                for value in ("relative", "", None):
+                    if value is None:
+                        del os.environ["XDG_CONFIG_HOME"]
+                    else:
+                        os.environ["XDG_CONFIG_HOME"] = value
+                    check(m.home / ".config")
+
+    def test_firefox_scan_counts_directories_once_and_keeps_distinct_namesakes(self):
+        m = Machine(self)
+        legacy = m.home / ".mozilla/firefox"
+        current = m.home / ".config/mozilla/firefox"
+        entry = "[Profile0]\nName=Work\nIsRelative=1\nPath=work\n"
+        m.write(legacy / "profiles.ini", entry)
+        m.write(
+            current / "profiles.ini",
+            entry + f"[Profile1]\nName=Alias\nIsRelative=0\nPath={legacy / 'work/../work'}\n",
+        )
+        for root in (legacy, current):
+            m.write(
+                root / "work/extensions.json",
+                '{"addons":[{"id":"reader","location":"app-profile","type":"extension"}]}',
+            )
+        m.scan()
+        catalog = plan.scan_catalog(m.out, m.data / "restore-plan.json")
+        step = next(s for s in catalog["steps"] if s["name"] == "browsers")
+        self.assertCountEqual(
+            [item["key"] for item in step["groups"][0]["items"]],
+            ["firefox/Work", "firefox/Work (2)"],
+        )
+
     def test_printers_are_choices_without_device_credentials(self):
         m = Machine(self)
         m.run = lambda args: (

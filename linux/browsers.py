@@ -42,12 +42,14 @@ def profiles(home, errors):
                     and not path.is_symlink()
                 ):
                     yield Profile(browser, path.name, path, package)
-    for folder, package in (
-        (".mozilla/firefox", "Native"),
-        ("snap/firefox/common/.mozilla/firefox", "Snap"),
-        (".var/app/org.mozilla.firefox/.mozilla/firefox", "Flatpak"),
+    # Check the new native location last so existing choices keep their capture keys.
+    seen_paths = set()
+    for root, package in (
+        (home / ".mozilla/firefox", "Native"),
+        (home / "snap/firefox/common/.mozilla/firefox", "Snap"),
+        (home / ".var/app/org.mozilla.firefox/.mozilla/firefox", "Flatpak"),
+        (config / "mozilla/firefox", "Native"),
     ):
-        root = home / folder
         ini = root / "profiles.ini"
         if not ini.is_file() or ini.is_symlink() or root.is_symlink():
             continue
@@ -69,6 +71,10 @@ def profiles(home, errors):
                     continue
                 path = root / path
             if path.is_absolute() and path.is_dir() and not path.is_symlink():
+                resolved = path.resolve()
+                if resolved in seen_paths:
+                    continue
+                seen_paths.add(resolved)
                 yield Profile("firefox", entry["name"], path, package)
 
 

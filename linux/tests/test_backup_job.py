@@ -325,9 +325,7 @@ class MakesTheBackup(NeedsSevenZip):
         self.assertEqual(details, {"name": "Laser", "driver": "CUPS", "port": "IPPS", "shared": ""})
         self.assertFalse(any(b"PRIVATE" in f.read_bytes() for f in out.rglob("*") if f.is_file()))
 
-    def test_firefox_restores_newest_bookmarks_and_only_user_extensions(self):
-        m = Machine(self)
-        base = "snap/firefox/common/.mozilla/firefox"
+    def write_firefox_profile(self, m, base):
         m.file(f"{base}/profiles.ini", "[Profile0]\nName=Work\nIsRelative=1\nPath=abc.work\n")
         profile = f"{base}/abc.work"
         m.file(f"{profile}/places.sqlite", "PRIVATE")
@@ -370,6 +368,35 @@ class MakesTheBackup(NeedsSevenZip):
         m.file(f"{profile}/bookmarkbackups/bookmarks-2025-01-01.jsonlz4", "old")
         latest = m.home / profile / "bookmarkbackups/bookmarks-2026-02-03_2_hash.jsonlz4"
         latest.write_bytes(b"mozLz40\0" + len(data).to_bytes(4, "little") + block)
+
+    def test_native_firefox_backup_keeps_legacy_exclusions_and_saves_the_new_profile_once(self):
+        m = Machine(self)
+        legacy = m.home / ".mozilla/firefox"
+        m.write(legacy / "profiles.ini", "[Profile0]\nName=Work\nIsRelative=1\nPath=work\n")
+        m.write(
+            legacy / "work/extensions.json",
+            '{"addons":[{"id":"omitted","location":"app-profile","type":"extension"}]}',
+        )
+        base = ".config/mozilla/firefox"
+        self.write_firefox_profile(m, base)
+        with (m.home / base / "profiles.ini").open("a", encoding="utf-8") as f:
+            f.write("[Profile1]\nName=Alias\nIsRelative=1\nPath=abc.work\n")
+        m.write(m.data / "restore-plan.json", '{"Skip":{"browsers":["firefox/Work"]}}')
+        out = m.unpack(m.back_up().path)
+        entries = json.loads((out / "extras/manifest.json").read_text("utf-8"))["Items"]
+        keys = [p["Key"] for i in entries if i["Name"] == "browsers" for p in i["Profiles"]]
+        self.assertEqual(keys, ["firefox/Work (2)"])
+        with zipfile.ZipFile(out / "extras/browsers.zip") as z:
+            self.assertCountEqual(
+                z.namelist(), ["profile-0/bookmarks.html", "profile-0/extensions.html"]
+            )
+            self.assertIn(b"ReadRead", z.read("profile-0/bookmarks.html"))
+            self.assertIn(b"Reader", z.read("profile-0/extensions.html"))
+            self.assertNotIn(b"omitted", z.read("profile-0/extensions.html"))
+
+    def test_firefox_restores_newest_bookmarks_and_only_user_extensions(self):
+        m = Machine(self)
+        self.write_firefox_profile(m, "snap/firefox/common/.mozilla/firefox")
         out = m.unpack(m.back_up().path)
         ctx = self.restore_context(m, out)
         with mock.patch.object(restore_linux, "browser_state", return_value={}):
