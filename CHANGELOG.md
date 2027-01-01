@@ -14,6 +14,13 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.37.11] - 2027-01-01
+
+### Changed
+
+- The website build tools now use `ws` 8.23.4. This dependency stays out of the
+  published website and the Hopover download.
+
 ## [0.37.10] - 2026-12-31
 
 ### Changed
