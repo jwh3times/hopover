@@ -14,6 +14,13 @@ _`v0.0.0` marks the last commit before this changelog and has no section._
 
 No unreleased changes.
 
+## [0.37.15] - 2027-01-01
+
+### Fixed
+
+- On Linux, Hopover closes an abandoned file or folder dialog when it checks at the two-minute
+  deadline. A rounding error could leave the dialog open until the next check.
+
 ## [0.37.14] - 2027-01-01
 
 ### Fixed
