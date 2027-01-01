@@ -72,9 +72,16 @@ CI runs these checks on every pull request. On branches where `Restore.ps1` name
 by the second without a unique suffix, run the two PowerShell suites one after the other.
 Concurrent runs can otherwise compete for the same transcript.
 
-```bash
+Run the first two commands from a native PowerShell prompt at the repository root.
+If a test or child job cannot find `Get-FileHash`, see
+[Windows module discovery](docs/agents/test-proof.md#windows-module-discovery).
+
+```powershell
 powershell -NoProfile -File tests/Invoke-PowerShellChecks.ps1   # parse, PSScriptAnalyzer, Pester in 5.1 (Backup.Tests.ps1 needs uv)
 pwsh -NoProfile -File tests/Invoke-PowerShellChecks.ps1         # the same in PowerShell 7
+```
+
+```bash
 node --test tests/page/                                         # the page in headless Edge (Windows; downloads 7zr.exe)
 uv sync --frozen                                                # ruff and shellcheck, pinned in uv.lock
 uv run ruff check . && uv run ruff format --check .             # Python lint and format

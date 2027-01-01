@@ -134,3 +134,41 @@ How `test-prover` runs one test on its own here. The suites and their CI jobs ar
   Docker Desktop and network access. With Docker Desktop or Docker Engine and network access,
   run `bash linux/tests/check-linux-source.sh` from the checkout to check a Backup made on Ubuntu
   and restored on Fedora and Arch. `tests/Test-PickerInFront.ps1` needs a person's two clicks.
+
+## Windows module discovery
+
+If Windows PowerShell says `Get-FileHash` is “not recognized”, it could not run the hash
+check. A refusal showing both the actual and pinned SHA-256 means the check ran and found
+a mismatch. Stop and investigate that file. Keep the pin and verification in place.
+
+For a missing command, check the last `job-finished` event in the affected job's
+`events.jsonl`. If the fixture failed before starting a job, look for the first Pester
+setup error in `Get-SevenZip`. Several Backup and Restore failures can share that cause.
+
+If you started the checks from Git Bash, open PowerShell directly from Windows. From the
+root of the same checkout, rerun the identical failing command from
+[Commands](../../AGENTS.md#commands). Run each required edition separately and check
+`$LASTEXITCODE` immediately after each run. Expect zero and `All PowerShell checks passed`
+for that edition.
+
+If the failure persists, compare these results in the parent PowerShell and the failing
+child at a debugger breakpoint before the hash check. A command available in the parent
+can be missing in its child. Inspect loaded modules first because command lookup can load one.
+
+```powershell
+$PSVersionTable.PSVersion
+Get-Module Microsoft.PowerShell.Utility | Select-Object Version, Path
+Get-Module -ListAvailable Microsoft.PowerShell.Utility | Select-Object Version, Path
+$env:PSModulePath -split ';'
+Get-Command Get-FileHash | Select-Object Name, Source, Version
+```
+
+Record the launcher, edition, first error, module versions and differences in search order.
+Remove personal paths before sharing. Leave the machine's module path unchanged.
+
+In [#228](https://github.com/jwh3times/hopover/issues/228), the API case selected by
+`HOPOVER_API_CASE='runs the administrator steps in one helper*'` reported a missing
+`Get-FileHash` in `job-finished` under Git Bash. The same case passed from native
+PowerShell on the same checkout. On that machine, Windows PowerShell 5.1 probes loaded
+`Microsoft.PowerShell.Utility` 7.0.0.0 under Git Bash and 3.1.0.0 from native PowerShell.
+The inherited module path explained the difference in those probes. Other setups can differ.
