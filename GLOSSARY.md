@@ -47,7 +47,9 @@ The go/no-go test before wiping. It says no unless a copy of the Backup will sur
 _Avoid_: wipe check, preflight
 
 **Synced folder**:
-A folder that comes back when the user signs in to the cloud service that keeps it online. A **Backup** lists it but leaves it out unless the user ticks it, and the plan remembers that tick.
+A folder that comes back when the user signs in to the cloud service that keeps it online. For OneDrive and Dropbox, a **Backup** lists the folder but leaves it out unless the user ticks it, and the plan remembers that tick.
+
+On Windows, Hopover suggests where to save a **Backup** in Proton Drive and searches there for a **Restore**. It keeps selected folders in **Your files** even when Proton Drive syncs them.
 
 For Google Drive, only a verified, active My Drive mirror meets the [rule for local mirrors](docs/adr/0004-cloud-folder-exclusions.md). A folder listed only under Computers stays included. Hopover does not yet detect local mirrors.
 _Avoid_: cloud folder, OneDrive folder
