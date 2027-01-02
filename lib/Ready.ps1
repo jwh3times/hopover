@@ -87,6 +87,8 @@ function Test-ReadyCheck {
         [datetime]$Now = (Get-Date),
         # How old the Backup may be.
         [int]$MaxAgeHours = 24,
+        [string]$CheckId,
+        [string[]]$ConfirmedIds,
         [string]$SevenZip
     )
     $results = New-Object System.Collections.Generic.List[object]
@@ -98,21 +100,43 @@ function Test-ReadyCheck {
     $system = @(@($Probe.drives) | Where-Object { $_.system } | ForEach-Object { $_.letter })
     if (-not $system.Count) { $system = @($env:SystemDrive) }
     $wiped = @(Get-WipedDrives $Options $system)
+    $pending = @()
+    $uploads = @()
+    $confirmed = @()
     $surviving = @(foreach ($c in $Copies) {
         $synced = Get-SyncedFolder $c $Probe
+        if ($synced.service -eq 'proton-drive') {
+            if ($wiped -notcontains (Get-PathDrive $c)) { $c; continue }
+            if ($synced.uploadFailed) { continue }
+            $item = New-ReadyResult 'confirm' 'survives-wipe' 'confirm-upload' @{ path = $c; service = $synced.service; job = $CheckId }
+            $uploads += $item
+            if ($CheckId -and $ConfirmedIds -contains (Get-TodoId $item.code $item.details)) { $confirmed += $c }
+            else { $pending += $c }
+            continue
+        }
         if ($synced) { $confirm.Add((New-ReadyResult 'confirm' 'survives-wipe' 'confirm-upload' @{ path = $c; service = $synced.service })) }
         # A network path has no drive letter, so it is never on a wiped drive.
         if ($synced -or $wiped -notcontains (Get-PathDrive $c)) { $c }
     })
+    # A surviving independent copy needs no Proton upload. Keep a confirmed
+    # copy visible so the user can untick it without confirming other uploads.
+    if (-not $surviving.Count) {
+        foreach ($upload in $uploads) {
+            if (-not $confirmed.Count -or $confirmed -contains $upload.details.path) { $confirm.Add($upload) }
+        }
+    }
+    $surviving += $confirmed
     if ($surviving.Count) {
         $results.Add((New-ReadyResult 'pass' 'survives-wipe' 'backup-survives' @{ copies = $surviving }))
+    } elseif ($pending.Count) {
+        $results.Add((New-ReadyResult 'warn' 'survives-wipe' 'upload-pending'))
     } else {
         $results.Add((New-ReadyResult 'fail' 'survives-wipe' 'all-copies-wiped' @{ copies = @($Copies); wiped = $wiped }))
     }
 
     # The Backup opens with the password typed again, where it is saved: every copy that survives,
     # or every copy when none does, since the password is worth knowing either way.
-    $toTest = @(if ($surviving.Count) { $surviving } else { $Copies })
+    $toTest = @(if ($surviving.Count) { $surviving } elseif ($pending.Count) { $pending } else { $Copies })
     $byPath = @{}
     foreach ($t in @($Tested | Where-Object { $_ })) { $byPath[[string]$t.path] = $t }
     $untested = @($toTest | Where-Object { -not $byPath.ContainsKey($_) })
@@ -218,7 +242,7 @@ function Test-ReadyCheck {
     }
 
     return [pscustomobject]@{
-        ready   = -not @($results | Where-Object { $_.status -eq 'fail' }).Count
+        ready   = ($surviving.Count -gt 0) -and -not @($results | Where-Object { $_.status -eq 'fail' }).Count
         wiped   = $wiped
         results = $results.ToArray()
         confirm = $confirm.ToArray()
@@ -275,8 +299,8 @@ function Set-WipedDrive($Options, [string]$Letter, [bool]$Wiped) {
 function Get-ReadyView($Record, $Options, [datetime]$Now = (Get-Date)) {
     if (-not $Record) { return [ordered]@{ check = $null; drives = @() } }
     $maxAge = if ($Record.maxAgeHours) { [int]$Record.maxAgeHours } else { 24 }
-    $check = Test-ReadyCheck -Copies @($Record.copies) -Tested @($Record.tested) -Options $Options -Probe $Record.probe -Now $Now -MaxAgeHours $maxAge
     $ticked = @(Read-ReadyConfirmed)
+    $check = Test-ReadyCheck -Copies @($Record.copies) -Tested @($Record.tested) -Options $Options -Probe $Record.probe -Now $Now -MaxAgeHours $maxAge -CheckId $Record.job -ConfirmedIds $ticked
     $confirm = @(foreach ($c in $check.confirm) {
         $id = Get-TodoId $c.code $c.details
         [ordered]@{ id = $id; status = $c.status; rule = $c.rule; code = $c.code; details = $c.details; done = $ticked -contains $id }

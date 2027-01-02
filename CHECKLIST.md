@@ -30,14 +30,14 @@ Only you can do these: no check can see them.
 4. **Save it on a USB drive,** and **Also save a copy to** the `My Drive\Hopover Backups` folder Back up suggests in Google Drive (or the `Hopover Backups` folder in OneDrive). The USB copy restores at once on the new PC, and the cloud copy covers a lost drive. Back up tests the copy with the password before it says it's done.
 5. Choose Yes when Windows asks for administrator rights (for the drivers), and leave Hopover's window open until it says the Backup is made.
 6. Check the `Hopover` folder and `START HERE.txt` are beside the Backup, and beside its copy: Back up leaves them there, the folder with the 7-Zip that opens the Backup on Windows, so the new PC needs no network to open it. Copy them with each copy you make yourself. Where there's no `Hopover` folder (Back up said it couldn't leave one), keep the release zip (`hopover-<version>.zip`, from the latest release) on the drive beside the Backup instead.
-7. Wait until Google Drive (or OneDrive) shows the copy has finished uploading.
+7. Check online that your cloud service has finished uploading the copy, including every piece of a split Backup.
 
 ## 2. Check I'm ready until it passes
 
 1. Click **Check I'm ready**. Tick every copy of the Backup, type its password again and click **Check**.
 2. Turn on "This drive will be wiped" for every drive the reinstall formats. Windows' own drive always is.
 3. Fix each failure, then click **Check** again. At least one copy must survive the wipe. Hopover must be able to open each surviving copy with its password and read the Backup's creation date. If the date is more than five minutes ahead, check both PCs' clocks. If it's missing, unreadable or more than a day old, make a new Backup. Make sure Your files are kept somewhere and every repo is pushed.
-4. Tick each "confirm yourself" item once you've made sure of it (your password manager, recovery codes, licences, the BitLocker key, and that the copy in Google Drive or OneDrive has finished uploading). Hopover remembers your ticks.
+4. Tick each "confirm yourself" item once you've made sure of it (your password manager, recovery codes, licences, the BitLocker key, and that the cloud copy has finished uploading). Hopover remembers your ticks. If the Backup depends on a Proton Drive upload, verify it and tick its box again for each new check.
 5. Don't wipe until it says **Ready to wipe**.
 6. Shut down. **Unplug the drives you're keeping,** the USB drive with the Backup too, so setup can't erase them.
 
@@ -85,7 +85,7 @@ Only you can do these: no check can see them.
 - **Mail stores** (Thunderbird, Outlook PST): from the cloud backup service, or add `app-thunderbird-*` to the `appData.include` Option before you back up.
 - **Video and photo editor projects:** export project archives from the app before the wipe.
 - **Cloud-synced apps** (Adobe, game launchers, peripherals software): sign in again.
-- **Synced folders** (OneDrive, Dropbox, Google Drive): check they're fully uploaded. A Backup leaves OneDrive and Dropbox folders out unless you tick them in **Customize…**, since they come back when you sign in.
+- **Synced folders** (OneDrive, Dropbox, Google Drive, Proton Drive): check they're fully uploaded. A Backup leaves OneDrive and Dropbox folders out unless you tick them in **Customize…**, since they come back when you sign in. Hopover keeps the folders you select under **Your files** even when Proton Drive syncs them.
 - **Python packages:** reinstall per project.
 
 ## From the command line
@@ -94,7 +94,7 @@ The same order, with the scripts (see the [README](README.md#for-developers) for
 
 - **Get the tool:** the release zip, or a clone. On Windows: `winget install Git.Git GitHub.cli`, `gh auth login`, then `git clone https://github.com/jwh3times/hopover.git C:\dev\hopover`. On Linux: `sudo apt install git` (or `sudo dnf install git` / `sudo pacman -S git`), then `git clone https://github.com/jwh3times/hopover.git ~/hopover`.
 - **Back up:** `New-Backup.ps1 -Destination <USB drive> -CopyTo "<Google Drive>:\My Drive\Hopover Backups"`. It runs the four capture scripts, saves the copy and tests it with the password.
-- **Check I'm ready:** `Test-WipeReady.ps1 -Backup <file>,<copy>` must print **READY**; then tick off its "confirm yourself" list. Without the page, list the drives the reinstall wipes in the `wipedDrives` Option.
+- **Check I'm ready:** `Test-WipeReady.ps1 -Backup <file>,<copy>` must print **READY**; then tick off its "confirm yourself" list. Without the page, list the drives the reinstall wipes in the `wipedDrives` Option. If it exits 2, run **Check I'm ready** on the page and confirm the Proton Drive upload after checking it online.
 - **Restore on Windows:** run `.\Restore.ps1 -Backup "<path>\<name>.hopover.7z"` twice, from the tool folder. Each run asks for the Backup's password, and they share one unpacked copy, which you delete once the restore is finished (the run says where it is, and **I'm done** on Hopover's page deletes it for you). Optional first: `.\Show-RestorePlan.ps1` to check or change the plan; **Preview restore** shows what will happen.
   1. **Elevated** PowerShell: drivers, Wi-Fi networks, drive letters, machine preferences and Windows features, Chocolatey, machine env vars, hosts and app data (`app-data` runs at both prompts). When a step needs Windows to restart (a driver, a Windows feature or an installer), the run stops after it and says so: restart, then run it again.
   2. **Normal** PowerShell: Wi-Fi networks (any the elevated run didn't add), winget apps, Your files, browser bookmarks and extension lists, printers (to the to-do list), preferences, env vars and PATH, git config, cloning repos, dev extras, dev packages, VS Code, Terminal, Claude Code, Codex, app data and Docker volumes. An installer that needs a restart stops it the same way.

@@ -65,6 +65,25 @@ BeforeAll {
 }
 
 Describe 'The Ready check: the Backup survives the wipe' {
+    It 'returns exit two for an unconfirmed Proton upload on the command line' {
+        $file = New-FixtureBackup -Created (Get-Date) -Groups @('your-files')
+        $probe = New-Probe @{ syncedFolders = @(@{ service = 'proton-drive'; path = (Split-Path $file) }) }
+        $fixture = Join-Path $TestDrive 'proton.json'
+        [IO.File]::WriteAllText($fixture, (ConvertTo-Json $probe -Depth 6), $Utf8)
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = (Get-Process -Id $PID).Path
+        $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}\Test-WipeReady.ps1" -DataDir "{1}" -ProbeFile "{2}" -Backup "{3}"' -f $root, $TestDrive, $fixture, $file
+        $psi.EnvironmentVariables['HOPOVER_OPTIONS'] = Join-Path $TestDrive 'options.json'
+        $psi.RedirectStandardOutput = $true
+        $proc = Start-InputProcess $psi
+        Send-ProcessPassword $proc $Password
+        $output = $proc.StandardOutput.ReadToEnd()
+        $proc.WaitForExit()
+        $proc.ExitCode | Should -Be 2 -Because $output
+        $output | Should -Match 'Proton Drive'
+        $output | Should -Not -Match '(?m)^READY to wipe'
+    }
+
     It 'fails when the only copy is on the Windows drive' {
         $check = Invoke-Check -Copies (New-FixtureBackup)
         $check.ready | Should -BeFalse

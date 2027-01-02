@@ -19,6 +19,9 @@
       - the Backup leaves out Your files and no cloud backup service (Backblaze) has them, or it
         hasn't caught up
       - a repo under the dev root has uncommitted changes, unpushed commits, stashes or no remote
+    Exits 2 if the only surviving copy depends on confirming a Proton Drive upload.
+    A failed check takes precedence (exit 1).
+
     Warns when no installer USB is plugged in, and lists what only you can confirm: a copy in a
     synced folder adds "it finished uploading". Defaults come from the Options.
 
@@ -101,13 +104,14 @@ if ($ResultFile) {
 # The check's results in words, for the command line. The page words the same codes in its own
 # table (MSG in ui\index.html).
 function Get-ServiceName([string]$Service) {
-    switch ($Service) { 'onedrive' { 'OneDrive' } 'dropbox' { 'Dropbox' } 'google-drive' { 'Google Drive' } 'backblaze' { 'Backblaze' } default { $Service } }
+    switch ($Service) { 'onedrive' { 'OneDrive' } 'dropbox' { 'Dropbox' } 'proton-drive' { 'Proton Drive' } 'google-drive' { 'Google Drive' } 'backblaze' { 'Backblaze' } default { $Service } }
 }
 function Format-Size([long]$Bytes) { if ($Bytes -ge 1GB) { '{0:N1} GB' -f ($Bytes / 1GB) } else { '{0:N0} MB' -f ($Bytes / 1MB) } }
 function Get-ReadyText($Result) {
     $d = $Result.details
     $svc = Get-ServiceName $d.service
     switch ($Result.code) {
+        'upload-pending'           { 'Verify the Backup has finished uploading to Proton Drive before wiping.' }
         'backup-survives'          { "a copy survives: $(@($d.copies) -join ', ')" }
         'all-copies-wiped'         { "every copy is on a drive that will be wiped ($((@($d.wiped) | ForEach-Object { "${_}:" }) -join ', ')). Copy the Backup to an external drive, a network share, a synced folder or a drive you'll keep." }
         'unplug-drive'             { "$($d.drive): ($($d.label)) holds the Backup: unplug it before starting the installer, so setup can't erase it." }
@@ -168,6 +172,10 @@ foreach ($c in $check.confirm) { Write-Host "  [ ] $(Get-ReadyText $c)" }
 Write-Host ''
 Send-Event -Type 'job-finished' -Ok $true -Code 'ready-checked' -Details @{ name = (Get-BackupName $Backup[0]); ready = [bool]$check.ready }
 if (-not $check.ready) {
+    if ($check.results.code -contains 'upload-pending' -and $check.results.status -notcontains 'fail') {
+        Write-Host 'NOT READY: Proton Drive upload needs confirmation. Check the copy online before wiping.' -ForegroundColor Yellow
+        exit 2
+    }
     Write-Host "NOT READY: $(@($check.results | Where-Object status -eq 'fail').Count) check(s) failed." -ForegroundColor Red
     exit 1
 }

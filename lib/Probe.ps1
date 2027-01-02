@@ -2,7 +2,7 @@
 # #12). Dot-source it after lib\Common.ps1. Tests give the check a fixture of the same shape:
 #
 #     drives          letter, label, sizeBytes, freeBytes, fileSystem, system, removable, dynamicDisks
-#     syncedFolders   service (onedrive, dropbox, google-drive), path
+#     syncedFolders   service (onedrive, dropbox, google-drive, proton-drive), path, optional uploadFailed (Proton)
 #     cloudBackup     $null, or service, supported, readable, remainingBytes, remainingFiles,
 #                     reportTime, serviceStatus, volumes (path, remainingBytes)
 #     repos           path, name (below the dev root), readable, remotes, uncommitted, unpushed, stashes
@@ -43,7 +43,7 @@ function Get-ProbeDrives([object[]]$Volumes) {
     }
 }
 
-# Folders a cloud service keeps online: OneDrive's accounts, Dropbox's, and Google Drive's drive.
+# Locations reported by sync clients. Proton Drive cannot establish upload completion.
 function Get-ProbeSyncedFolders([object[]]$Volumes) {
     $found = @()
     foreach ($v in 'OneDrive', 'OneDriveConsumer', 'OneDriveCommercial') {
@@ -54,6 +54,7 @@ function Get-ProbeSyncedFolders([object[]]$Volumes) {
         $p = (Get-ItemProperty -LiteralPath $a.PSPath -Name UserFolder -ErrorAction SilentlyContinue).UserFolder
         if ($p) { $found += [pscustomobject]@{ service = 'onedrive'; path = $p } }
     }
+    foreach ($p in @(Get-ProtonDriveFolders)) { $found += [pscustomobject]@{ service = 'proton-drive'; path = $p } }
     foreach ($p in @(Get-DropboxFolders)) { $found += [pscustomobject]@{ service = 'dropbox'; path = $p } }
     foreach ($v in @($Volumes)) {
         if ($v.FileSystemLabel -eq $GoogleDriveLabel) { $found += [pscustomobject]@{ service = 'google-drive'; path = "$($v.DriveLetter):\" } }
