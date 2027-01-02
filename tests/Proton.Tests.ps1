@@ -54,7 +54,7 @@ Describe 'Proton Drive on Windows' {
         (Get-ReadyView $record $options).check.results.code | Should -Contain 'all-copies-wiped'
         $test.path = 'E:\safe.hopover.7z'
         $record.copies = @($test.path, $file)
-        $record.tested += [pscustomobject]@{ path = $file; result = 'ok'; identity = 'one' }
+        $record.tested += [pscustomobject]@{ path = $file; result = 'damaged' }
         $record.job = 'third'
         $independent = (Get-ReadyView $record $options).check
         $independent.ready | Should -BeTrue
@@ -131,6 +131,14 @@ Describe 'Proton Drive on Windows' {
         $places.Count | Should -Be 2
         $places.path | Should -Contain "$homeRoot\Hopover Backups"
         $places.path | Should -Contain "$custom\Hopover Backups"
+        # Same mapping and registration while paused. Even an idle provider
+        # cannot establish that a file has finished uploading.
+        $probe.drives = @(@{ letter = $homeRoot.Substring(0, 1); system = $true })
+        $copy = "$homeRoot\Hopover Backups\sample.hopover.7z"
+        $tested = @{ path = $copy; result = 'ok'; identity = 'one'; groups = @('your-files'); created = (Get-Date) }
+        $check = Test-ReadyCheck -Copies $copy -Probe $probe -Options (Get-ConfigDefaults) -Tested $tested
+        $check.ready | Should -BeFalse
+        $check.results.code | Should -Contain 'upload-pending'
         $folder = "$custom\Hopover Backups"
         New-Item -ItemType Directory -Path $folder -Force | Out-Null
         $file = "$folder\sample.hopover.7z"
@@ -138,5 +146,14 @@ Describe 'Proton Drive on Windows' {
         $search = @(Get-BackupSearchPlaces -Drives @() | Where-Object Path -eq $folder)
         $search.Count | Should -Be 1
         (Find-BackupInPlaces $search).Path | Should -Be $file
+
+        # Switching accounts must drop old registrations, even on the same PC.
+        $registrations += @{ name = "ProtonDrive!$sid!second!1"; path = $homeRoot }
+        [IO.File]::WriteAllText("$dir\UserSettings.json", '{"UserId":"second"}')
+        New-Item -ItemType Directory -Path "$homeRoot\Hopover Backups" -Force | Out-Null
+        [IO.File]::WriteAllText($copy, 'fixture')
+        $search = @(Get-BackupSearchPlaces -Drives @())
+        $search.Path | Should -Not -Contain $folder
+        (Find-BackupInPlaces @($search | Where-Object Path -eq "$homeRoot\Hopover Backups")).Path | Should -Be $copy
     }
 }

@@ -136,7 +136,7 @@ function Test-ReadyCheck {
 
     # The Backup opens with the password typed again, where it is saved: every copy that survives,
     # or every copy when none does, since the password is worth knowing either way.
-    $toTest = @(if ($surviving.Count -or $pending.Count) { $surviving + $pending } else { $Copies })
+    $toTest = @(if ($surviving.Count) { $surviving } elseif ($pending.Count) { $pending } else { $Copies })
     $byPath = @{}
     foreach ($t in @($Tested | Where-Object { $_ })) { $byPath[[string]$t.path] = $t }
     $untested = @($toTest | Where-Object { -not $byPath.ContainsKey($_) })

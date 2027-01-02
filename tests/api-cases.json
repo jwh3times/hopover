@@ -897,6 +897,31 @@
       ]
     },
     {
+      "name": "requires a new Proton upload confirmation for each Ready check",
+      "os": [ "windows" ],
+      "probe": {
+        "drives": [ { "letter": "{here}", "label": "Windows", "system": true } ],
+        "syncedFolders": [ { "service": "proton-drive", "path": "{backups}" } ],
+        "cloudBackup": { "service": "crashplan", "supported": false },
+        "repos": [],
+        "installerMedia": []
+      },
+      "steps": [
+        { "request": { "method": "POST", "path": "/api/ready", "body": { "paths": [ "{backups}/Fixture PC.hopover.7z" ], "password": "correct horse battery" } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200 } },
+        {
+          "request": { "method": "GET", "path": "/api/ready" },
+          "expect": { "status": 200, "json": { "check": { "ready": false, "results": [ { "code": "upload-pending", "status": "warn" } ], "confirm": [ { "code": "confirm-upload", "details": { "path": "{backups}/Fixture PC.hopover.7z", "service": "proton-drive", "job": "{job}" }, "done": false } ] } } },
+          "save": { "upload": "check.confirm.0.id" }
+        },
+        { "request": { "method": "POST", "path": "/api/ready/confirm", "body": { "id": "{upload}", "done": true } }, "expect": { "status": 200, "json": { "check": { "ready": true } } } },
+        { "request": { "method": "GET", "path": "/api/ready" }, "expect": { "status": 200, "json": { "check": { "ready": true, "confirm": [ { "id": "{upload}", "done": true } ] } } } },
+        { "request": { "method": "POST", "path": "/api/ready", "body": { "paths": [ "{backups}/Fixture PC.hopover.7z" ], "password": "correct horse battery" } }, "expect": { "status": 200 }, "save": { "job": "job.id" } },
+        { "request": { "method": "GET", "path": "/api/jobs/{job}/events?since=0" }, "until": { "job": { "status": "finished" } }, "expect": { "status": 200 } },
+        { "request": { "method": "GET", "path": "/api/ready" }, "expect": { "status": 200, "json": { "check": { "ready": false, "confirm": [ { "code": "confirm-upload", "done": false } ] } } } }
+      ]
+    },
+    {
       "name": "counts a copy in a synced folder as surviving, and remembers the tick boxes, its upload's among them",
       "probe": {
         "drives": [ { "letter": "{here}", "label": "Windows", "sizeBytes": 500000000000, "freeBytes": 100000000000, "fileSystem": "NTFS", "system": true, "removable": false, "dynamicDisks": [] } ],
