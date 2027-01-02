@@ -298,6 +298,86 @@ function Get-SyncedBackupFolder([string]$Service, [string]$Path) {
     return "$folder\$SyncedBackupFolder"
 }
 
+# Proton Drive 3.2.0 registered ProtonDrive!SID!UserId!MappingId. In the Windows
+# observation for #127, pausing and resuming left both paths and mapping Status
+# unchanged. Status 1 means setup completed, not that uploads completed.
+# Stale registrations are modelled by mismatched accounts, missing folders or
+# a disconnected provider. A live sign-out was not tested. Never infer that a
+# copy is safe from these fields or use this list to exclude personal files.
+function Get-ProtonRegistrations {
+    $manager = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager'
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    foreach ($key in @(Get-ChildItem -LiteralPath $manager -ErrorAction Stop | Where-Object PSChildName -Like "ProtonDrive!$sid!*" | Select-Object -First 32)) {
+        $roots = $key.OpenSubKey('UserSyncRoots')
+        if ($roots) {
+            try { [pscustomobject]@{ name = $key.PSChildName; path = $roots.GetValue($sid) } }
+            finally { $roots.Dispose() }
+        }
+    }
+}
+
+# CF_SYNC_ROOT_INFO_PROVIDER (cfapi.h): status followed by two WCHAR[256] fields.
+# A connected provider is evidence about this location only, never the upload.
+function Get-ProtonProviderState([string]$Path) {
+    if (-not ('Hopover.CloudFiles' -as [type])) {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+using System.Runtime.InteropServices;
+namespace Hopover {
+    public static class CloudFiles {
+        [DllImport("cldapi.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+        public static extern int CfGetSyncRootInfoByPath(string path, int kind,
+            [Out] byte[] buffer, int size, out int length);
+    }
+}
+'@
+    }
+    $buffer = New-Object byte[] 1028
+    $length = 0
+    $hr = [Hopover.CloudFiles]::CfGetSyncRootInfoByPath($Path, 2, $buffer, $buffer.Length, [ref]$length)
+    if ($hr -eq 0 -and $length -eq $buffer.Length -and
+        [Text.Encoding]::Unicode.GetString($buffer, 4, 512).Split([char]0)[0] -match '^Proton ?Drive$') {
+        return [BitConverter]::ToUInt32($buffer, 0)
+    }
+}
+
+function Get-ProtonDriveFolders {
+    try {
+        $dir = Join-Path $env:LOCALAPPDATA 'Proton\Proton Drive'
+        foreach ($file in 'UserSettings.json', 'Mappings.json') {
+            $info = [IO.FileInfo]::new("$dir\$file")
+            if (-not $info.Exists -or $info.Length -gt 1MB -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+        }
+        $userId = (Read-JsonFile "$dir\UserSettings.json").UserId
+        if ($userId -isnot [string] -or -not $userId -or $userId.Contains('!')) { return }
+        $maps = (Read-JsonFile "$dir\Mappings.json").Mappings
+        if ($maps -isnot [array] -or $maps.Count -gt 32) { return }
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $seen = @{}
+        foreach ($reg in Get-ProtonRegistrations) {
+            foreach ($map in $maps) {
+                if ($map.Id -isnot [long] -and $map.Id -isnot [int]) { continue }
+                if ($reg.name -cne "ProtonDrive!$sid!$userId!$($map.Id)") { continue }
+                $folder = $map.Local.RootFolderPath
+                # Accept only the writable My files mapping shape observed on 3.2.
+                $fields = @($map.Status, $map.Type, $map.SyncMethod, $map.Remote.RootItemType)
+                if (@($fields | Where-Object { ($_ -isnot [int] -and $_ -isnot [long]) -or $_ -ne 1 }).Count) { continue }
+                if ($map.Remote.IsReadOnly -isnot [bool] -or $map.Remote.IsReadOnly) { continue }
+                if ($folder -isnot [string] -or $folder -notmatch '^[A-Za-z]:\\[^\\]' -or
+                    $folder -ne $reg.path -or $seen[$folder] -or [IO.Path]::GetFullPath($folder) -ne $folder) { continue }
+                if ([IO.DriveInfo]::new($folder.Substring(0, 1)).DriveType -ne 'Fixed' -or
+                    -not [IO.Directory]::Exists($folder)) { continue }
+                # UserSettings can remember the previous account after sign-out.
+                # Require Windows to report the provider connected and idle (1).
+                # Disconnected (0), errors and unfamiliar states give no credit.
+                if ((Get-ProtonProviderState $folder) -eq 1) {
+                    $seen[$folder] = $true
+                    $folder
+                }
+            }
+        }
+    } catch { return }
+}
+
 # Each Dropbox account's folder, from Dropbox's own info.json in LOCALAPPDATA or APPDATA. A file that
 # isn't JSON gives none, so a damaged one never stops the probe or Restore's search.
 function Get-DropboxFolders {

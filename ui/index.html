@@ -719,7 +719,7 @@ const MSG = {
   'copy-folder-missing': () => 'Choose where to save the copy, or untick Also save a copy to.',
   'place-removable': () => 'USB drive',
   'place-drive': () => 'Drive',
-  'place-synced': d => ({ onedrive: 'OneDrive', dropbox: 'Dropbox', 'google-drive': 'Google Drive' })[d.service] || 'Synced folder',
+  'place-synced': d => ({ 'proton-drive': 'Proton Drive', onedrive: 'OneDrive', dropbox: 'Dropbox', 'google-drive': 'Google Drive' })[d.service] || 'Synced folder',
   'place-free': d => `${size(d.bytes)} free`,
   'place-pieces': () => 'saved in 4 GB pieces (FAT32)',
   'place-uploads': () => 'kept once it has uploaded',
@@ -984,6 +984,7 @@ const MSG = {
   'marked-drive-not-found': d => `No disk here has the ID ${d.id} saved in linux.wipedDrives. Check which disks you'll erase.`,
   'copy-newer': d => `A newer Hopover made ${d.path}. Check it with that version.`,
   'confirm-passphrase': d => `You can unlock the encrypted drive holding ${d.path} with its passphrase and without a key file kept on this PC.`,
+  'upload-pending': () => 'Confirm that your Backup finished uploading to Proton Drive before wiping.',
   'backup-survives': d => `A copy survives the wipe: ${(d.copies || []).join(', ')}.`,
   'all-copies-wiped': d => onLinux() ? "No copy is sure to survive. Copy the Backup to a USB drive, network share or Dropbox folder, tick that copy and check again."
     : `Every copy is on a drive that will be wiped (${drives(d.wiped)}). Copy the Backup to a USB drive, a network share, a synced folder or a drive you'll keep, tick that copy, and check again.`,
@@ -1026,7 +1027,7 @@ const MSG = {
 };
 // The Ready check's words: drive letters, cloud services, hours ago and sizes.
 const drives = l => (l || []).map(x => onLinux() ? x : `${x}:`).join(', ');
-const SERVICE = { onedrive: 'OneDrive', dropbox: 'Dropbox', 'google-drive': 'Google Drive', backblaze: 'Backblaze' };
+const SERVICE = { 'proton-drive': 'Proton Drive', onedrive: 'OneDrive', dropbox: 'Dropbox', 'google-drive': 'Google Drive', backblaze: 'Backblaze' };
 const service = s => SERVICE[s] || s;
 const ago = h => h < 1 ? 'less than an hour' : `${Math.round(h)} hour${Math.round(h) === 1 ? '' : 's'}`;
 const bytes = b => b ? size(b) : 'nothing';
@@ -1549,7 +1550,8 @@ function renderReady(job) {
     if (!c) { result.replaceChildren(); return; }
     const fails = c.results.filter(r => r.status === 'fail').length;
     const open = c.confirm.filter(i => !i.done).length;
-    const verdict = !c.ready ? el('div', { class: 'error' }, t('ready-no-go', { count: fails }))
+    const verdict = !fails && c.results.some(r => r.code === 'upload-pending') ? el('div', { class: 'warn' }, t('upload-pending'))
+      : !c.ready ? el('div', { class: 'error' }, t('ready-no-go', { count: fails }))
       : open ? el('div', { class: 'warn' }, t('ready-nearly', { count: open })) : el('div', { class: 'ok-box' }, t('ready-go'));
     const inside = (R.drives || []).filter(d => d.system || !d.removable);
     // A newer check that didn't finish: what's shown is the one before it.

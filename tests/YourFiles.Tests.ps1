@@ -44,6 +44,16 @@ BeforeAll {
 }
 
 Describe 'Your files in a Back up' {
+    It 'keeps selected files under Proton Drive in both scan and capture' {
+        $pc = New-Profile
+        $synced = @([pscustomobject]@{ service = 'proton-drive'; path = $pc })
+        $scan = Invoke-YourFiles $pc -Synced $synced -ListOnly
+        $scan.Items['files-documents'].Status | Should -Be 'listed'
+        $scan.Items['files-documents'].Synced | Should -BeNullOrEmpty
+        $backup = Invoke-YourFiles $pc -Synced $synced
+        Get-ZipFiles (Join-Path $backup.Folder 'files-documents.zip') | Should -Contain 'letter.txt'
+    }
+
 
     It 'archives each folder as one item, its files stored relative to the folder' {
         $r = Invoke-YourFiles (New-Profile)

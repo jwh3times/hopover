@@ -431,7 +431,8 @@ if (-not $PSBoundParameters.ContainsKey('SyncedFolders')) {
     $volumes = @(Get-CimInstance Win32_LogicalDisk -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ FileSystemLabel = [string]$_.VolumeName; DriveLetter = ([string]$_.DeviceID).TrimEnd(':') } })
     $SyncedFolders = @(Get-ProbeSyncedFolders $volumes)
 }
-$syncedRoots = @(@($SyncedFolders) | Where-Object { $_ -and $_.path } | ForEach-Object { [pscustomobject]@{ Service = [string]$_.service; Path = ([string]$_.path).TrimEnd('\') } })
+# A Proton location is useful for finding Backups, never for omitting personal files.
+$syncedRoots = @(@($SyncedFolders) | Where-Object { $_ -and $_.path -and $_.service -ne 'proton-drive' } | ForEach-Object { [pscustomobject]@{ Service = [string]$_.service; Path = ([string]$_.path).TrimEnd('\') } })
 $devRootFull = if ($DevRoot) { [IO.Path]::GetFullPath($DevRoot).TrimEnd('\') } else { '' }
 
 # The service that syncs $Path (it is a synced folder, or inside one), or ''.
